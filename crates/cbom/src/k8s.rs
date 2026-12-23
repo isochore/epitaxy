@@ -7,6 +7,7 @@
 //! read here: a cert-manager request maps to pods through `Certificate.spec.secretName`.
 
 use std::collections::{BTreeMap, HashSet};
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -17,6 +18,7 @@ use k8s_openapi::api::admissionregistration::v1::{
 };
 use k8s_openapi::api::certificates::v1::PodCertificateRequest;
 use k8s_openapi::api::core::v1::{Namespace, Pod, Service};
+use k8s_openapi::api::networking::v1::ServiceCIDR;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{LabelSelector, ObjectMeta};
 use k8s_openapi::kube_aggregator::pkg::apis::apiregistration::v1::APIService;
 use kube::api::{Api, ApiResource, DynamicObject};
@@ -181,6 +183,10 @@ pub async fn pods(e: Arc<Engine>, client: kube::Client, shutdown: watch::Receive
             Change::Restart => m.cluster.clear_pods(),
             Change::Upsert(p) => match pod_info(&p) {
                 Some(info) => {
+                    let ips = p.status.iter().flat_map(|s| s.host_ips.iter().flatten());
+                    m.cluster
+                        .node_ips
+                        .extend(ips.filter_map(|i| i.ip.parse::<IpAddr>().ok()));
                     let w = info.workload.clone();
                     m.cluster.upsert_pod(info);
                     mark_workload(&mut m, &w);
@@ -505,6 +511,44 @@ pub async fn cilium_nodes(e: Arc<Engine>, client: kube::Client, shutdown: watch:
             }
         }
     })
+    .await
+}
+
+/// The ranges of a `ServiceCIDR`.
+fn service_ranges(o: &ServiceCIDR) -> Vec<(IpAddr, u8)> {
+    let cidrs = o.spec.iter().flat_map(|s| s.cidrs.iter().flatten());
+    cidrs
+        .filter_map(|c| {
+            let (net, bits) = c.split_once('/')?;
+            let net: IpAddr = net.parse().ok()?;
+            let bits = bits.parse().ok()?;
+            (bits <= if net.is_ipv4() { 32 } else { 128 }).then_some((net, bits))
+        })
+        .collect()
+}
+
+pub async fn service_cidrs(e: Arc<Engine>, client: kube::Client, shutdown: watch::Receiver<bool>) {
+    watch(
+        Api::<ServiceCIDR>::all(client),
+        "servicecidrs",
+        shutdown,
+        |c| {
+            let mut m = lock(&e.model);
+            let r = &mut m.cluster.service_ranges;
+            match c {
+                Change::Restart => r.clear(),
+                Change::Upsert(o) => {
+                    r.insert(
+                        o.metadata.name.clone().unwrap_or_default(),
+                        service_ranges(&o),
+                    );
+                }
+                Change::Delete(o) => {
+                    r.remove(&o.metadata.name.unwrap_or_default());
+                }
+            }
+        },
+    )
     .await
 }
 

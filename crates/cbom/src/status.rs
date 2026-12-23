@@ -17,7 +17,7 @@ use proto::agility::v1::{KernelGuardSelfTest, Role, Transport, Tunnel};
 use serde_json::{Value, json};
 
 use crate::cbom::Snapshot;
-use crate::model::{EdgeKey, Evidence, Mark, Model, Secs, WorkloadKey};
+use crate::model::{CallerKey, EdgeKey, Evidence, Mark, Model, Secs, WorkloadKey};
 
 /// The status stays below this size, so the object stays under 8 KiB and the API server watch cache stays small.
 pub const MAX_STATUS_BYTES: usize = 7 * 1024;
@@ -53,6 +53,9 @@ pub fn status(
         "minObservedSignatureQuantumLevel".into(),
         s.signature_level().into(),
     );
+    if let Some(level) = s.outbound_kem_level() {
+        st.insert("minOutboundKemQuantumLevel".into(), level.into());
+    }
     let mut put = |k: &str, v: Value| {
         let zero =
             matches!(&v, Value::Number(n) if n.as_u64() == Some(0)) || v == Value::Bool(false);
@@ -152,6 +155,13 @@ pub fn status(
             .collect();
         st.insert("topBlockingLegacyCallers".into(), callers.into());
     }
+    let destinations = m
+        .workloads
+        .get(&s.key)
+        .map_or_else(Vec::new, |w| w.destinations.top());
+    if !destinations.is_empty() {
+        st.insert("topClassicalDestinations".into(), peers_json(destinations));
+    }
     if let Some(w) = m.workloads.get(&s.key)
         && !w.pending_marks.is_empty()
     {
@@ -167,14 +177,34 @@ pub fn status(
         st.insert("latestCbomOciUri".into(), uri.clone().into());
     }
     if last > 0 {
-        st.insert(
-            "observedAt".into(),
-            crate::rfc3339(i64::try_from(last).unwrap_or(0)).into(),
-        );
+        st.insert("observedAt".into(), time(last));
     }
     let mut st = Value::Object(st);
     bound(&mut st);
     st
+}
+
+fn time(t: Secs) -> Value {
+    crate::rfc3339(i64::try_from(t).unwrap_or(0)).into()
+}
+
+fn peers_json(peers: Vec<(&CallerKey, (u64, Secs))>) -> Value {
+    let peer = |((id, group, tls), (n, last)): (&CallerKey, (u64, Secs))| json!({"identity": id, "namedGroup": group, "tlsVersion": tls, "handshakes": clamp(n), "lastSeen": time(last)});
+    peers.into_iter().map(peer).collect()
+}
+
+/// Reads a list of `peers_json` back.
+pub fn peers(list: &Value) -> Vec<(CallerKey, (u64, Secs))> {
+    let code = |v: &Value| v.as_u64().and_then(|n| u16::try_from(n).ok());
+    let entries = list.as_array().into_iter().flatten();
+    entries
+        .filter_map(|v| {
+            let id = v["identity"].as_str()?.to_owned();
+            let k = (id, code(&v["namedGroup"])?, code(&v["tlsVersion"])?);
+            let last = crate::parse_rfc3339(v["lastSeen"].as_str()?)?;
+            Some((k, (v["handshakes"].as_u64()?, last)))
+        })
+        .collect()
 }
 
 fn mark_json(k: &EdgeKey, m: &Mark) -> Value {
@@ -223,13 +253,14 @@ pub fn pending_marks(status: &Value) -> Vec<(EdgeKey, Mark)> {
         .collect()
 }
 
-/// Drops node names, then legacy callers, until the status fits. Ratchet marks stay. One node name stays in each
-/// list, so a failed or missing self-test still blocks the `KernelGuard` check.
+/// Drops node names, then destinations and legacy callers, until the status fits. Ratchet marks
+/// stay. One node name stays in each list, so a failed or missing self-test still blocks the `KernelGuard` check.
 fn bound(st: &mut Value) {
     let size = |st: &Value| serde_json::to_vec(st).map_or(0, |b| b.len());
     for (path, keep) in [
         ("/kernelGuard/unreportedNodes", 1),
         ("/kernelGuard/failedNodes", 1),
+        ("/topClassicalDestinations", 0),
         ("/topBlockingLegacyCallers", 0),
     ] {
         while size(st) > MAX_STATUS_BYTES {
@@ -475,6 +506,25 @@ mod tests {
             st["minObservedKemQuantumLevel"], 0,
             "the draft group has level 0"
         );
+    }
+
+    #[test]
+    fn destinations_survive_the_status() {
+        let mut m = Model::new(Limits::default(), "cluster.local");
+        let s = Snapshot {
+            key: WorkloadKey::new("shop", "Deployment", "api"),
+            ..Snapshot::default()
+        };
+        let peer = |i: u64| {
+            let id = format!("2001:db8:{i:x}::/48");
+            ((id, 0x001D, 0x0304), (100 - i, 1_797_757_200 + i))
+        };
+        let all: Vec<_> = (0..10).map(peer).collect();
+        m.restore_destinations(&s.key, all.clone()).unwrap();
+        let st = status(&m, &s, &Evidence::default(), None, 0);
+        assert_eq!(peers(&st["topClassicalDestinations"]), all);
+        let garbage = json!([{"identity": "a"}, 3, {"identity": "b", "namedGroup": 70000}]);
+        assert_eq!(peers(&garbage), []);
     }
 
     #[test]

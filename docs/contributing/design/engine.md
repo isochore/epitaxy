@@ -28,6 +28,10 @@ The probe sends addresses. The engine resolves them, because only the engine kno
 1. The address of a pod gives the SPIFFE ID of its ServiceAccount. Pod names change with each rollout and would change each document.
 2. An identity in a proxy access log counts only when mutual TLS verified it.
 3. All other callers have no name. They share one entry for each posture.
+4. A client flow to an address outside the cluster gives an entry without a name, one for each posture. The addresses behind a name change, and each change would give a new document. The summary holds the prefixes.
+
+An address is outside when no pod, no `ServiceCIDR` and no node has it. Until the engine knows the Service ranges, it adds no outbound entry: each Service would count as an external destination.
+A client flow to a Service or a node adds nothing. The server reports the same connection with the client as its peer.
 
 The server accepts a posture, and a client only offers one. An offer of an unverified caller goes only to counters and metrics. A scanner on the internet therefore cannot change a document.
 An offer of a verified caller also stays out of the levels: a workload is as strong as the weakest connection that it accepted.
@@ -47,6 +51,7 @@ Keep these properties when you change `cbom.rs`:
 
 Rules of the document that the CycloneDX schema does not explain:
 
+- A protocol component with the role `client` and without `valence:edge:peer` is an outbound posture. It has no effect on the two levels of the workload, because the external server decides.
 - A hybrid group is a `combiner` that depends on its two parts. The property for the secret order records which shared secret comes first, because an SP 800-56C evaluation needs it.
 - A certificate of a server that the workload called has the role `peer`. It has no effect on the levels, because the workload does not control it.
 - Email addresses in a certificate stay out of the document.

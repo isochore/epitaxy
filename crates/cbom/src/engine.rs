@@ -655,6 +655,12 @@ impl Engine {
         {
             tracing::error!(workload = ?key, reason = e, "restore the ratchet marks of the status");
         }
+        let destinations = status::peers(&st["topClassicalDestinations"]);
+        if !destinations.is_empty()
+            && let Err(e) = lock(&self.model).restore_destinations(&key, destinations)
+        {
+            tracing::error!(workload = ?key, reason = e, "restore the classical destinations of the status");
+        }
         let digest = st["latestCbomDigest"].as_str();
         if let (Some(d), Some(u)) = (digest, st["latestCbomOciUri"].as_str()) {
             let published = (d.to_owned(), u.to_owned());

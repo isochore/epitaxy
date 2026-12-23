@@ -62,7 +62,7 @@ The `reason` values are:
 
 - sender: `other_node`, `sender`, `host_of_another_node`, `workload_not_on_node`, `policy_not_on_node`
 - content: `oversized_batch`, `oversized_export`, `invalid_window`, `invalid_flow`, `failures_exceed_handshakes`, `invalid_certificate`, `invalid_record`, `invalid_request`, `late`
-- limits: `rate_limit`, `edge_limit`, `workload_limit`, `workload_edge_limit`, `posture_limit`, `slice_limit`
+- limits: `rate_limit`, `edge_limit`, `workload_limit`, `workload_edge_limit`, `posture_limit`, `outbound_posture_limit`, `slice_limit`
 
 The engine also sends an OTLP log record with the event name `valence.security.quantum_downgrade`
 for each downgrade. The probe sends the same event.

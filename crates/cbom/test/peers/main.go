@@ -126,7 +126,11 @@ func flows(gen uint64) []*agilityv1.FlowCryptoSummary {
 			RolloutGeneration: gen, OfferedGroups: offered,
 		}
 	}
+	// A connection that the workload opened to a server outside the cluster.
+	out := f(agilityv1.TrafficCohort_TRAFFIC_COHORT_UNSPECIFIED, "198.51.100.0/24", 0x001D, []uint32{0x001D}, 2, 0)
+	out.Role, out.PeerAddress = agilityv1.Role_ROLE_CLIENT, []byte{198, 51, 100, 7}
 	return []*agilityv1.FlowCryptoSummary{
+		out,
 		// A caller that offers and gets a hybrid group, and one without a hybrid offer.
 		f(agilityv1.TrafficCohort_TRAFFIC_COHORT_CANARY, *peer, 0x11EC, []uint32{0x11EC, 0x001D}, 10, 1),
 		f(agilityv1.TrafficCohort_TRAFFIC_COHORT_BASELINE, "203.0.113.0/24", 0x001D, []uint32{0x001D, 0x0017}, 50, 1),

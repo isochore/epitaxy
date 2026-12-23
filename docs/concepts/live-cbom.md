@@ -34,10 +34,11 @@ Times, serial numbers and counters are not part of it.
 
 The digest is also the tag of the document in the registry. Two workload states with the same algorithms and peers thus have the same address.
 
-Internet scanners offer unusual groups to a public listener. They must not change your documents, so only these facts enter one:
+Internet scanners offer unusual groups to a public listener. An offer must not change your documents, so only these facts enter one:
 
 - What the workload itself accepted as a server.
-- Connections between identities that Valence verified, in both directions. A connection to a server without a verified identity is only in the counters.
+- Connections between identities that Valence verified, in both directions.
+- The key exchange of connections that the workload opened to a destination outside the cluster, without the address of the destination.
 
 Offers that the server refused appear only as counters.
 
@@ -50,6 +51,7 @@ Offers that the server refused appear only as counters.
 | Lifetime of a connection without new traffic | 24 hours |
 | Workloads and connections in the model | 10,000 and 200,000 |
 | Connections, postures and certificates for each workload | 1,024, 64 and 16 |
+| Postures of outbound connections for each workload | 14 |
 | Size of a document | 4 MiB |
 
 The engine rejects data above a limit and counts it in `valence_cbom_ingest_rejected_total`.
@@ -78,9 +80,10 @@ A client outside the cluster can do the same check with cosign. See [CBOM regist
 
 ## Levels
 
-Two numbers summarize a workload. They use the NIST security categories, where 1 is comparable to AES-128, 3 to AES-192 and 5 to AES-256.
+Three numbers summarize a workload. They use the NIST security categories, where 1 is comparable to AES-128, 3 to AES-192 and 5 to AES-256.
 
 - **KEM level** (`minObservedKemQuantumLevel`): the lowest level of a key exchange that the workload accepted.
+- **Outbound KEM level** (`minOutboundKemQuantumLevel`): the lowest level of a key exchange with a destination outside the cluster. It is absent when Valence knows no such connection.
 - **Signature level** (`minObservedSignatureQuantumLevel`): the lowest level of its certificates, host keys and tokens. Both the key of a certificate and the signature of its issuer count.
 
 | Algorithm | Level |
@@ -97,6 +100,20 @@ A level of 0 has two meanings, and the number does not separate them:
 - Valence knows no server posture. A workload that makes only client connections has KEM level 0.
 
 Look at `handshakesByGroupClass` in the summary to separate the two. It counts the server handshakes of the last 10 minutes.
+
+### Outbound connections
+
+Traffic that leaves the cluster is the easiest to record. The outbound KEM level is separate, because the external server decides which group it accepts.
+The field `topClassicalDestinations` of the summary names up to 10 destinations with a classical key exchange, by address prefix. It counts their handshakes until 24 hours pass without one.
+When an eleventh destination arrives, the one with the fewest handshakes leaves the list.
+
+A destination is outside when its address belongs to no pod, no Service and no node with pods. Three cases need care:
+
+- The API server of a managed cluster and the address of an external load balancer count as outside, also for a Service of the same cluster.
+- A proxy or an egress gateway in the cluster hides the destination. The proxy then has the outbound level, and not the workload behind it.
+- A connection to a Service address or a node address is in neither level of the client. The server at the other end reports it.
+
+### Levels that change late
 
 Three effects surprise most users:
 
@@ -116,6 +133,7 @@ Each document is standard CycloneDX, so other tools can read it. The components 
 - One component for each algorithm, with its primitive, curve or parameter set, and its classical and quantum levels.
 - One component for each protocol configuration: version, cipher suites, group.
 - One component for each certificate: fingerprint, algorithms, issuer, validity. For a peer certificate, the property `valence:certificate:role` is `peer`.
+- One protocol component with the role `client` and without a peer for each key exchange with a destination outside the cluster.
 - One dependency from the workload to each peer. A peer inside the cluster is named by the SPIFFE ID of its service account.
 
 Valence adds facts that CycloneDX has no field for as properties with the prefix `valence:`.

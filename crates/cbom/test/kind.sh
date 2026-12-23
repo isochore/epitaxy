@@ -146,6 +146,9 @@ jq -e '.status | (.handshakesByGroupClass.classical > 0) and .handshakesWithoutH
 	(.topBlockingLegacyCallers | length == 1) and .topBlockingLegacyCallers[0].withoutHybridOffer == .topBlockingLegacyCallers[0].handshakes' "$dir/wcs.json" >/dev/null ||
 	{ jq .status "$dir/wcs.json"; exit 1; }
 echo "summary: $(jq -c '.status | {minObservedKemQuantumLevel, pathMssP1Bytes, handshakeRetransPerMille, handshakesByGroupClass, handshakesWithoutHybridOffer, topBlockingLegacyCallers, kernelGuard, latestCbomDigest}' "$dir/wcs.json")"
+jq -e '.status | .minOutboundKemQuantumLevel == 0 and (.topClassicalDestinations | length == 1) and (.topClassicalDestinations[0] | .identity == "198.51.100.0/24" and .namedGroup == 29 and .handshakes > 0)' "$dir/wcs.json" >/dev/null ||
+	{ jq .status "$dir/wcs.json"; exit 1; }
+echo "outbound: $(jq -c '.status.topClassicalDestinations' "$dir/wcs.json")"
 [ "$(stat -c %s "$dir/wcs.json")" -lt 8192 ] || { echo "the summary is larger than 8 KiB" >&2; exit 1; }
 wait_for 120 "LiveCBOM Verified=True" bash -c "kubectl -n payments get livecbom deployment-payments-api -o jsonpath='{.status.conditions[?(@.type==\"Verified\")].status}' | grep -q True"
 kubectl get livecboms -A

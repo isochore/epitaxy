@@ -197,6 +197,11 @@ async fn run(a: Args) -> Result<(), BoxError> {
     tasks.spawn(k8s::policies(e.clone(), kube.clone(), shutdown.clone()));
     tasks.spawn(k8s::sunset_rules(e.clone(), kube.clone(), shutdown.clone()));
     tasks.spawn(k8s::namespaces(e.clone(), kube.clone(), shutdown.clone()));
+    tasks.spawn(k8s::service_cidrs(
+        e.clone(),
+        kube.clone(),
+        shutdown.clone(),
+    ));
     tasks.spawn(k8s::webhooks(e.clone(), kube.clone(), shutdown.clone()));
     tasks.spawn(k8s::tokens(
         e.clone(),

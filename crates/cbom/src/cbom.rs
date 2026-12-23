@@ -33,8 +33,12 @@ use crate::model::{Cert, MAX_CERTS, Mark, Model, Posture, Secs, TokenAlg, Worklo
 pub const MAX_DOCUMENT_BYTES: usize = 4 << 20;
 
 /// One protocol component: a posture with its verified peer, or without a peer for callers
-/// that have no verified identity.
+/// that have no verified identity and for connections that leave the cluster.
 pub type Entry = (Option<String>, Posture, Option<Mark>);
+
+fn is_outbound((peer, p, _): &Entry) -> bool {
+    peer.is_none() && p.role == Role::Client
+}
 
 /// What the CBOM of one workload describes.
 #[derive(Clone, Debug, Default)]
@@ -60,7 +64,8 @@ impl Snapshot {
                     .iter()
                     .map(|(k, e)| (Some(k.peer.clone()), e.posture.clone(), e.mark)),
             );
-            entries.extend(w.accepted.keys().map(|p| (None, p.clone(), None)));
+            let postures = w.accepted.keys().chain(w.outbound.keys());
+            entries.extend(postures.map(|p| (None, p.clone(), None)));
         }
         entries.sort_by(|a, b| (&a.1, &a.0).cmp(&(&b.1, &b.0)));
         let c = &m.cluster;
@@ -107,11 +112,21 @@ impl Snapshot {
 
     /// `minObservedKemQuantumLevel`: the lowest KEM level of the accepted postures and edges.
     pub fn min_kem_level(&self) -> u8 {
-        self.entries
-            .iter()
+        self.own_entries()
             .map(|e| e.1.kem_level())
             .min()
             .unwrap_or(0)
+    }
+
+    /// `minOutboundKemQuantumLevel`: the lowest KEM level of the connections that leave the cluster.
+    pub fn outbound_kem_level(&self) -> Option<u8> {
+        let outbound = self.entries.iter().filter(|e| is_outbound(e));
+        outbound.map(|e| e.1.kem_level()).min()
+    }
+
+    /// The entries that set the levels of the workload. An external server decides what it accepts.
+    fn own_entries(&self) -> impl Iterator<Item = &Entry> {
+        self.entries.iter().filter(|e| !is_outbound(e))
     }
 
     /// The signature level: the minimum over the served chains and the token
@@ -124,13 +139,11 @@ impl Snapshot {
             ]
         });
         let wire = self
-            .entries
-            .iter()
+            .own_entries()
             .filter(|e| !e.1.cert_sig_oid.is_empty())
             .map(|e| registry::algorithm_by_oid(&e.1.cert_sig_oid).map_or(0, |a| a.quantum_level));
         let host_keys = self
-            .entries
-            .iter()
+            .own_entries()
             .filter(|e| !e.1.ssh_host_key_alg.is_empty())
             .map(|e| host_key_facts(&e.1.ssh_host_key_alg).0);
         let tokens = self.tokens.iter().map(|t| {

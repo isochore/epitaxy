@@ -10,6 +10,7 @@ import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Namespaced,shortName=wcs
 // +kubebuilder:printcolumn:name="KEM-Level",type="integer",JSONPath=".status.minObservedKemQuantumLevel"
+// +kubebuilder:printcolumn:name="Outbound-KEM-Level",type="integer",JSONPath=".status.minOutboundKemQuantumLevel"
 // +kubebuilder:printcolumn:name="Signature-Level",type="integer",JSONPath=".status.minObservedSignatureQuantumLevel"
 // +kubebuilder:printcolumn:name="QUIC",type="boolean",JSONPath=".status.hasQuicListener"
 // +kubebuilder:printcolumn:name="Tunnels",type="string",JSONPath=".status.tunnels[*].type"
@@ -52,9 +53,14 @@ type WorkloadReference struct {
 
 // WorkloadCryptoSummaryStatus is what the engine observed in its summary window.
 type WorkloadCryptoSummaryStatus struct {
-	// Lowest NIST quantum level of the accepted key exchanges. For a verified caller, only its newest connection counts. 0 means classical or unknown.
+	// Lowest NIST quantum level of the key exchanges inside the cluster and of the accepted ones. For a verified caller, only its newest connection counts. 0 means classical or unknown.
 	MinObservedKemQuantumLevel int32 `json:"minObservedKemQuantumLevel"`
-	// Lowest NIST quantum level of the certificate signature of any connection.
+	// Lowest NIST quantum level of the key exchanges of connections that the workload opened to a
+	// destination outside the cluster. Unset when the engine knows no such connection.
+	// +optional
+	// +kubebuilder:validation:Minimum=0
+	MinOutboundKemQuantumLevel *int32 `json:"minOutboundKemQuantumLevel,omitempty"`
+	// Lowest NIST quantum level of the certificate signature of any connection inside the cluster.
 	MinObservedSignatureQuantumLevel int32 `json:"minObservedSignatureQuantumLevel"`
 	// Smallest maximum segment size of the caller connections.
 	MinObservedPathMssBytes int32 `json:"minObservedPathMssBytes,omitempty"`
@@ -96,6 +102,9 @@ type WorkloadCryptoSummaryStatus struct {
 	// Callers that block enforcement, at most 10.
 	// +kubebuilder:validation:MaxItems=10
 	TopBlockingLegacyCallers []LegacyCaller `json:"topBlockingLegacyCallers,omitempty"`
+	// Destinations outside the cluster that got a classical key exchange, at most 10, the most used first.
+	// +kubebuilder:validation:MaxItems=10
+	TopClassicalDestinations []ClassicalPeer `json:"topClassicalDestinations,omitempty"`
 	// Highest levels of authenticated edges that latestCbomOciUri does not hold yet. A new engine leader
 	// restores them, so a crash between two publications does not lose a mark.
 	// +kubebuilder:validation:MaxItems=16
@@ -179,4 +188,18 @@ type LegacyCaller struct {
 	Handshakes int64 `json:"handshakes"`
 	// Part of the handshakes in which the caller offered no hybrid and no pure ML-KEM group.
 	WithoutHybridOffer int64 `json:"withoutHybridOffer,omitempty"`
+}
+
+// ClassicalPeer is a peer that the engine remembers until 24 hours after its last classical handshake.
+type ClassicalPeer struct {
+	// SPIFFE ID, or the address prefix of a peer without one.
+	Identity string `json:"identity"`
+	// Negotiated TLS group. 0 for SSH.
+	NamedGroup int32 `json:"namedGroup"`
+	// TLS version as a wire value. 0 for SSH.
+	TlsVersion int32 `json:"tlsVersion"`
+	// Handshakes with this peer since the engine knows it.
+	Handshakes int64 `json:"handshakes"`
+	// Time of the last handshake.
+	LastSeen metav1.Time `json:"lastSeen"`
 }

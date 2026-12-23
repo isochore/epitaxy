@@ -130,6 +130,26 @@ _Appears in:_
 | `localEmergencyFuseMinFailureRatioBps` _integer_ | Minimum failure ratio on a node, in basis points, that the local fuse needs to trip. The default is 2000. | 2000 | Maximum: 10000 <br />Minimum: 1 <br />Optional: \{\} <br /> |
 
 
+#### ClassicalPeer
+
+
+
+ClassicalPeer is a peer that the engine remembers until 24 hours after its last classical handshake.
+
+
+
+_Appears in:_
+- [WorkloadCryptoSummaryStatus](#workloadcryptosummarystatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `identity` _string_ | SPIFFE ID, or the address prefix of a peer without one. |  |  |
+| `namedGroup` _integer_ | Negotiated TLS group. 0 for SSH. |  |  |
+| `tlsVersion` _integer_ | TLS version as a wire value. 0 for SSH. |  |  |
+| `handshakes` _integer_ | Handshakes with this peer since the engine knows it. |  |  |
+| `lastSeen` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | Time of the last handshake. |  |  |
+
+
 #### CohortHashStatus
 
 
@@ -538,8 +558,9 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `minObservedKemQuantumLevel` _integer_ | Lowest NIST quantum level of the accepted key exchanges. For a verified caller, only its newest connection counts. 0 means classical or unknown. |  |  |
-| `minObservedSignatureQuantumLevel` _integer_ | Lowest NIST quantum level of the certificate signature of any connection. |  |  |
+| `minObservedKemQuantumLevel` _integer_ | Lowest NIST quantum level of the key exchanges inside the cluster and of the accepted ones. For a verified caller, only its newest connection counts. 0 means classical or unknown. |  |  |
+| `minOutboundKemQuantumLevel` _integer_ | Lowest NIST quantum level of the key exchanges of connections that the workload opened to a<br />destination outside the cluster. Unset when the engine knows no such connection. |  | Minimum: 0 <br />Optional: \{\} <br /> |
+| `minObservedSignatureQuantumLevel` _integer_ | Lowest NIST quantum level of the certificate signature of any connection inside the cluster. |  |  |
 | `minObservedPathMssBytes` _integer_ | Smallest maximum segment size of the caller connections. |  |  |
 | `pskResumptionRatioBps` _integer_ | Share of resumed handshakes, in basis points. |  |  |
 | `pskKeResumptionRatioBps` _integer_ | Share of resumed handshakes without a new key exchange (psk_ke), in basis points. |  |  |
@@ -554,6 +575,7 @@ _Appears in:_
 | `kernelGuard` _[KernelGuardStatus](#kernelguardstatus)_ | Kernel guard self-test results of the nodes that run pods of the workload. |  | Optional: \{\} <br /> |
 | `tunnels` _[TunnelCoverage](#tunnelcoverage) array_ | Tunnels that protect connections of the workload. |  | MaxItems: 2 <br /> |
 | `topBlockingLegacyCallers` _[LegacyCaller](#legacycaller) array_ | Callers that block enforcement, at most 10. |  | MaxItems: 10 <br /> |
+| `topClassicalDestinations` _[ClassicalPeer](#classicalpeer) array_ | Destinations outside the cluster that got a classical key exchange, at most 10, the most used first. |  | MaxItems: 10 <br /> |
 | `pendingRatchetMarks` _[RatchetMark](#ratchetmark) array_ | Highest levels of authenticated edges that latestCbomOciUri does not hold yet. A new engine leader<br />restores them, so a crash between two publications does not lose a mark. |  | MaxItems: 16 <br /> |
 | `latestCbomDigest` _string_ | Posture digest of the last published CBOM. |  | Pattern: `^sha256:[0-9a-f]\{64\}$` <br /> |
 | `latestCbomOciUri` _string_ | OCI reference of the last published CBOM. |  |  |

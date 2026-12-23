@@ -21,6 +21,9 @@ spec:
     - jsonPath: .status.minObservedKemQuantumLevel
       name: KEM-Level
       type: integer
+    - jsonPath: .status.minOutboundKemQuantumLevel
+      name: Outbound-KEM-Level
+      type: integer
     - jsonPath: .status.minObservedSignatureQuantumLevel
       name: Signature-Level
       type: integer
@@ -211,9 +214,9 @@ spec:
                 description: OCI reference of the last published CBOM.
                 type: string
               minObservedKemQuantumLevel:
-                description: Lowest NIST quantum level of the accepted key exchanges.
-                  For a verified caller, only its newest connection counts. 0 means
-                  classical or unknown.
+                description: Lowest NIST quantum level of the key exchanges inside
+                  the cluster and of the accepted ones. For a verified caller, only
+                  its newest connection counts. 0 means classical or unknown.
                 format: int32
                 type: integer
               minObservedPathMssBytes:
@@ -222,8 +225,15 @@ spec:
                 type: integer
               minObservedSignatureQuantumLevel:
                 description: Lowest NIST quantum level of the certificate signature
-                  of any connection.
+                  of any connection inside the cluster.
                 format: int32
+                type: integer
+              minOutboundKemQuantumLevel:
+                description: |-
+                  Lowest NIST quantum level of the key exchanges of connections that the workload opened to a
+                  destination outside the cluster. Unset when the engine knows no such connection.
+                format: int32
+                minimum: 0
                 type: integer
               observedAt:
                 description: Time of the observation.
@@ -327,6 +337,43 @@ spec:
                   required:
                   - handshakes
                   - identity
+                  - namedGroup
+                  - tlsVersion
+                  type: object
+                maxItems: 10
+                type: array
+              topClassicalDestinations:
+                description: Destinations outside the cluster that got a classical
+                  key exchange, at most 10, the most used first.
+                items:
+                  description: ClassicalPeer is a peer that the engine remembers until
+                    24 hours after its last classical handshake.
+                  properties:
+                    handshakes:
+                      description: Handshakes with this peer since the engine knows
+                        it.
+                      format: int64
+                      type: integer
+                    identity:
+                      description: SPIFFE ID, or the address prefix of a peer without
+                        one.
+                      type: string
+                    lastSeen:
+                      description: Time of the last handshake.
+                      format: date-time
+                      type: string
+                    namedGroup:
+                      description: Negotiated TLS group. 0 for SSH.
+                      format: int32
+                      type: integer
+                    tlsVersion:
+                      description: TLS version as a wire value. 0 for SSH.
+                      format: int32
+                      type: integer
+                  required:
+                  - handshakes
+                  - identity
+                  - lastSeen
                   - namedGroup
                   - tlsVersion
                   type: object

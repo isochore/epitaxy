@@ -91,9 +91,9 @@ kubectl get workloadcryptosummaries,livecboms -n shop
 ```
 
 ```text
-NAME                                                   KEM-LEVEL   SIGNATURE-LEVEL   QUIC   TUNNELS   OBSERVED
-workloadcryptosummary.valence.io/deployment-callers    0           0                                  24s
-workloadcryptosummary.valence.io/deployment-shop       0           0                                  4s
+NAME                                                   KEM-LEVEL   OUTBOUND-KEM-LEVEL   SIGNATURE-LEVEL   QUIC   TUNNELS   OBSERVED
+workloadcryptosummary.valence.io/deployment-callers    0                                0                                  24s
+workloadcryptosummary.valence.io/deployment-shop       0                                0                                  4s
 
 NAME                                          VERIFIED   REASON     DIGEST         COMPONENTS   GENERATED
 livecbom.agility.valence.io/deployment-shop   True       Verified   4ac4d8b24db8   7            42s
