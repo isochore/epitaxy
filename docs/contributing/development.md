@@ -29,6 +29,7 @@ The Makefile uses them, so you do not install them.
 | protoc-gen-go-grpc | v1.6.2 |
 | govulncheck | v1.11.0 |
 | kubeconform | v0.8.0 |
+| actionlint | v1.7.12 |
 
 cargo-audit 0.23.0 is a Rust binary. The Makefile pins it in `CARGO_AUDIT_VERSION` and installs it into `bin/` at the first `make vuln`.
 cargo-fuzz 0.13.2 is pinned in `CARGO_FUZZ_VERSION` and installs into `bin/` at the first `make fuzz`, in a directory per OS because the VM shares `bin/`.
@@ -55,6 +56,7 @@ Keep protoc-gen-go at the version of `google.golang.org/protobuf` in the root `g
 | `make fuzz FUZZ_SECONDS=600` | Run each `crates/wire` fuzz target for that time (default 60 s), seeded from the fixtures. Add `-j4` to run the four targets in parallel. Findings go to `crates/wire/fuzz/artifacts/`. |
 | `make test-chart` | Lint the Helm chart, validate the rendered objects with kubeconform, and compare the rendered privileges with `charts/valence/testdata/privileges.txt`. It needs `helm`. |
 | `make e2e` | Build all images, create the kind cluster `E2E_CLUSTER` (default `valence-e2e`) with a registry, install the prerequisites and the chart, and run the scenarios of `test/e2e`. The cluster stays for the next run. See "End-to-end tests". |
+| `make e2e-images` | Build the images of `make e2e` with the registry `E2E_REGISTRY` and the tag `E2E_TAG` in their names. |
 | `make e2e-down` | Delete the cluster and the registry of `make e2e`. |
 | `make lima-up` | Create or start the VM `valence-dev`. |
 | `make lima-shell` | Open a shell in the VM, in the repository directory. |
@@ -68,7 +70,7 @@ Keep protoc-gen-go at the version of `google.golang.org/protobuf` in the root `g
 | `make test-cbom-registry` | In the VM: publish a signed CBOM to zot (referrers API) and to distribution (referrers tag schema) and verify both with cosign. |
 | `make test-cbom-memory` | In the VM: fill the engine model to its default caps in a release build and print the resident memory. |
 | `make cbom-image` | Build the `valence-cbom-engine` image `CBOM_IMAGE` in the VM. |
-| `make test-cbom-kind` | In the VM: create kind cluster `wt-cbom-engine-e2e` with cert-manager, a registry, `valence-apiserver` and two engine replicas, run the probe, Envoy access log and CohortFeed peers, check the summaries, `kubectl get livecboms`, a graceful failover, a crash of the leader, a late CRD, a signing key rotation from ECDSA to ML-DSA and the hostile senders, and delete the cluster. Run `make cbom-image` first. `VALENCE_KEEP_KIND=1` keeps the cluster. |
+| `make test-cbom-kind` | In the VM: create kind cluster `wt-cbom-engine-e2e` with cert-manager, a registry, `valence-apiserver` and two engine replicas, run the probe, Envoy access log and CohortFeed peers, check the summaries, `kubectl get livecboms`, a graceful failover, a crash of the leader, a late CRD, a signing key rotation from ECDSA to ML-DSA and the hostile senders, and delete the cluster. `VALENCE_KEEP_KIND=1` keeps the cluster. |
 | `make test-agent-root` | Run the agent tests that mount tmpfs volumes and use fanotify, as root in the VM. |
 | `make test-agent-envoy` | Run a real Envoy against the SDS socket of an agent volume, as root in the VM. |
 | `make probe-image` | Build the `valence-probe` image in the VM. |
@@ -239,5 +241,7 @@ To fuzz the cursor and ServerHello parser, build `test/bpf/fuzz_tls.c` with `cla
 It uses KVM when `/dev/kvm` is writable, and TCG otherwise.
 The guest mounts a tmpfs on `/tmp`, so the test binary must not be under `/tmp`.
 
-CI runs both targets through `hack/ci-linux.sh`, in a privileged Ubuntu 26.04 container, because the tests need OpenSSL 3.5.
+CI runs both targets, `make test-probe`, `make interop` and two parts of `make faults` through `hack/ci-linux.sh`.
+The script starts a privileged Ubuntu 26.04 container, because the tests need OpenSSL 3.5.
+`make test-probe-deep` runs directly on an Ubuntu 26.04 runner, because it shares PIDs, ports and files with the containers that it starts.
 

@@ -12,10 +12,12 @@ A tag `vMAJOR.MINOR.PATCH`, with an optional `-PRERELEASE` suffix, starts
 
 ## Make a release
 
-1. Make sure that the nightly `e2e` workflow is green on the commit.
+1. Make sure that the `CI` workflow and the nightly `e2e` workflow are green on the commit.
 2. Tag the commit on `main` and push the tag: `git tag -s v1.2.3 && git push origin v1.2.3`.
 3. Read the draft release and its files, then publish it: `gh release edit v1.2.3 --draft=false`.
 
+The repository must be public before you push the first tag. GitHub makes attestations for a private
+repository only on the Enterprise Cloud plan, so the image jobs fail after they push the images.
 Before the first release is published, make the six packages public in the package settings of the
 repository owner. GHCR creates them as private.
 
