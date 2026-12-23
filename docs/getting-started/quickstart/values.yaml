@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# Helm values of the quickstart. The short intervals show each change at once; keep the defaults in
+# a real cluster.
+clusterName: quickstart
+cbom:
+  ociRepository: registry.registry.svc:5000/valence
+  registryCAConfigMap: valence-cbom-registry-ca
+  debounce: 10s
+engine:
+  extraArgs: [--summary-interval=5s, --summary-window=1m, --api-discovery-interval=10s]

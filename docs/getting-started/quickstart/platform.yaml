@@ -1,0 +1,80 @@
+# SPDX-License-Identifier: Apache-2.0
+# What a cluster has before Valence: two certificate authorities, and an OCI registry with TLS.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata: {name: selfsigned}
+spec: {selfSigned: {}}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: classical-ca, namespace: cert-manager}
+spec:
+  isCA: true
+  commonName: Classical CA
+  secretName: classical-ca
+  duration: 87600h
+  privateKey: {algorithm: ECDSA, size: 256}
+  issuerRef: {name: selfsigned, kind: ClusterIssuer}
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata: {name: classical-ca}
+spec: {ca: {secretName: classical-ca}}
+---
+# Needs the cert-manager feature gate MLDSAPrivateKeys.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: pqc-ca, namespace: cert-manager}
+spec:
+  isCA: true
+  commonName: ML-DSA CA
+  secretName: pqc-ca
+  duration: 87600h
+  privateKey: {algorithm: MLDSA, size: 65}
+  issuerRef: {name: selfsigned, kind: ClusterIssuer}
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata: {name: pqc-ca}
+spec: {ca: {secretName: pqc-ca}}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: registry}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: registry, namespace: registry}
+spec:
+  secretName: registry-tls
+  dnsNames: [registry.registry.svc]
+  privateKey: {algorithm: ECDSA, size: 256}
+  issuerRef: {name: classical-ca, kind: ClusterIssuer}
+---
+# The registry has no passwords and no persistent storage. Do not use it for real documents.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: registry, namespace: registry}
+spec:
+  selector: {matchLabels: {app: registry}}
+  template:
+    metadata: {labels: {app: registry}}
+    spec:
+      containers:
+      - name: registry
+        image: registry:3@sha256:5899cc96578f6bebce9d7cf8a910ced5f15b42ca5914544d2552ba8e89cfb92a
+        env:
+        - {name: REGISTRY_HTTP_TLS_CERTIFICATE, value: /tls/tls.crt}
+        - {name: REGISTRY_HTTP_TLS_KEY, value: /tls/tls.key}
+        readinessProbe: {tcpSocket: {port: 5000}}
+        volumeMounts:
+        - {name: tls, mountPath: /tls}
+      volumes:
+      - {name: tls, secret: {secretName: registry-tls}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: registry, namespace: registry}
+spec:
+  selector: {app: registry}
+  ports: [{port: 5000}]

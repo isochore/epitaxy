@@ -1,0 +1,1213 @@
+{
+ "weights": [
+  0,
+  1,
+  500,
+  2500,
+  5000,
+  9800,
+  10000
+ ],
+ "vectors": [
+  {
+   "addr": "0.0.0.0",
+   "text": "0.0.0.0",
+   "seed": "0",
+   "hash": "15125022900344987832",
+   "canary": [
+    false,
+    false,
+    false,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "0.0.0.0",
+   "text": "0.0.0.0",
+   "seed": "1234",
+   "hash": "12954039929150224894",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "0.0.0.0",
+   "text": "0.0.0.0",
+   "seed": "9e3779b97f4a7c15",
+   "hash": "10307004604026872954",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "0.0.0.0",
+   "text": "0.0.0.0",
+   "seed": "ffffffffffffffff",
+   "hash": "1020705404419753953",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "10.0.0.1",
+   "text": "10.0.0.1",
+   "seed": "0",
+   "hash": "17084065887361098711",
+   "canary": [
+    false,
+    false,
+    false,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "10.0.0.1",
+   "text": "10.0.0.1",
+   "seed": "1234",
+   "hash": "2390992225276573501",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "10.0.0.1",
+   "text": "10.0.0.1",
+   "seed": "9e3779b97f4a7c15",
+   "hash": "6786676835530453125",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "10.0.0.1",
+   "text": "10.0.0.1",
+   "seed": "ffffffffffffffff",
+   "hash": "8067883513875900674",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "192.0.2.1",
+   "text": "192.0.2.1",
+   "seed": "0",
+   "hash": "13206211483960220769",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "192.0.2.1",
+   "text": "192.0.2.1",
+   "seed": "1234",
+   "hash": "4027952322953091198",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "192.0.2.1",
+   "text": "192.0.2.1",
+   "seed": "9e3779b97f4a7c15",
+   "hash": "8228895835606625644",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "192.0.2.1",
+   "text": "192.0.2.1",
+   "seed": "ffffffffffffffff",
+   "hash": "4475224025519976062",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "198.51.100.7",
+   "text": "198.51.100.7",
+   "seed": "0",
+   "hash": "10923570704719972670",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "198.51.100.7",
+   "text": "198.51.100.7",
+   "seed": "1234",
+   "hash": "3900352714717997990",
+   "canary": [
+    false,
+    false,
+    false,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "198.51.100.7",
+   "text": "198.51.100.7",
+   "seed": "9e3779b97f4a7c15",
+   "hash": "1794806942738023225",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "198.51.100.7",
+   "text": "198.51.100.7",
+   "seed": "ffffffffffffffff",
+   "hash": "3359950306373354865",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "203.0.113.255",
+   "text": "203.0.113.255",
+   "seed": "0",
+   "hash": "12915099143936160827",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "203.0.113.255",
+   "text": "203.0.113.255",
+   "seed": "1234",
+   "hash": "6453602140984233591",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "203.0.113.255",
+   "text": "203.0.113.255",
+   "seed": "9e3779b97f4a7c15",
+   "hash": "6463768567994529881",
+   "canary": [
+    false,
+    false,
+    true,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "203.0.113.255",
+   "text": "203.0.113.255",
+   "seed": "ffffffffffffffff",
+   "hash": "14934183393607677367",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "255.255.255.255",
+   "text": "255.255.255.255",
+   "seed": "0",
+   "hash": "8519148590563192403",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "255.255.255.255",
+   "text": "255.255.255.255",
+   "seed": "1234",
+   "hash": "6468171340853853505",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "255.255.255.255",
+   "text": "255.255.255.255",
+   "seed": "9e3779b97f4a7c15",
+   "hash": "9310979102313427208",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "255.255.255.255",
+   "text": "255.255.255.255",
+   "seed": "ffffffffffffffff",
+   "hash": "16667811975181096619",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "::",
+   "text": "::",
+   "seed": "0",
+   "hash": "14102454897152846273",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "::",
+   "text": "::",
+   "seed": "1234",
+   "hash": "6143561418746512224",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "::",
+   "text": "::",
+   "seed": "9e3779b97f4a7c15",
+   "hash": "17474874729089236917",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "::",
+   "text": "::",
+   "seed": "ffffffffffffffff",
+   "hash": "1601752627271926848",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "::1",
+   "text": "::1",
+   "seed": "0",
+   "hash": "6441869463509800047",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    true
+   ]
+  },
+  {
+   "addr": "::1",
+   "text": "::1",
+   "seed": "1234",
+   "hash": "5094421680131951966",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "::1",
+   "text": "::1",
+   "seed": "9e3779b97f4a7c15",
+   "hash": "2091231970547554151",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "::1",
+   "text": "::1",
+   "seed": "ffffffffffffffff",
+   "hash": "9482498095033963912",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "2001:db8::1",
+   "text": "2001:db8::1",
+   "seed": "0",
+   "hash": "2793145402038030385",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "2001:db8::1",
+   "text": "2001:db8::1",
+   "seed": "1234",
+   "hash": "12760229334495819349",
+   "canary": [
+    false,
+    false,
+    false,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "2001:db8::1",
+   "text": "2001:db8::1",
+   "seed": "9e3779b97f4a7c15",
+   "hash": "16590526961558633953",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "2001:db8::1",
+   "text": "2001:db8::1",
+   "seed": "ffffffffffffffff",
+   "hash": "11714943446503745041",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "2001:0db8:0000:0000:0000:ff00:0042:8329",
+   "text": "2001:db8::ff00:42:8329",
+   "seed": "0",
+   "hash": "16327841550008330578",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "2001:0db8:0000:0000:0000:ff00:0042:8329",
+   "text": "2001:db8::ff00:42:8329",
+   "seed": "1234",
+   "hash": "13196043268702110111",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    true
+   ]
+  },
+  {
+   "addr": "2001:0db8:0000:0000:0000:ff00:0042:8329",
+   "text": "2001:db8::ff00:42:8329",
+   "seed": "9e3779b97f4a7c15",
+   "hash": "6654067868317926522",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "2001:0db8:0000:0000:0000:ff00:0042:8329",
+   "text": "2001:db8::ff00:42:8329",
+   "seed": "ffffffffffffffff",
+   "hash": "3183433248674378193",
+   "canary": [
+    false,
+    false,
+    false,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "2001:db8:0:1:0:0:0:1",
+   "text": "2001:db8:0:1::1",
+   "seed": "0",
+   "hash": "16828347604059633684",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "2001:db8:0:1:0:0:0:1",
+   "text": "2001:db8:0:1::1",
+   "seed": "1234",
+   "hash": "4693345239608151009",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "2001:db8:0:1:0:0:0:1",
+   "text": "2001:db8:0:1::1",
+   "seed": "9e3779b97f4a7c15",
+   "hash": "11607376576606460775",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "2001:db8:0:1:0:0:0:1",
+   "text": "2001:db8:0:1::1",
+   "seed": "ffffffffffffffff",
+   "hash": "2985374285080027793",
+   "canary": [
+    false,
+    false,
+    false,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "2001:db8:1:0:0:1:0:0",
+   "text": "2001:db8:1::1:0:0",
+   "seed": "0",
+   "hash": "17615435470444275372",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "2001:db8:1:0:0:1:0:0",
+   "text": "2001:db8:1::1:0:0",
+   "seed": "1234",
+   "hash": "975482775738177191",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "2001:db8:1:0:0:1:0:0",
+   "text": "2001:db8:1::1:0:0",
+   "seed": "9e3779b97f4a7c15",
+   "hash": "3721783281719075634",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "2001:db8:1:0:0:1:0:0",
+   "text": "2001:db8:1::1:0:0",
+   "seed": "ffffffffffffffff",
+   "hash": "17983230768869478594",
+   "canary": [
+    false,
+    false,
+    false,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "fe80::1:2",
+   "text": "fe80::1:2",
+   "seed": "0",
+   "hash": "7238824532227918679",
+   "canary": [
+    false,
+    false,
+    false,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "fe80::1:2",
+   "text": "fe80::1:2",
+   "seed": "1234",
+   "hash": "13327969486331107099",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "fe80::1:2",
+   "text": "fe80::1:2",
+   "seed": "9e3779b97f4a7c15",
+   "hash": "11641582088865102281",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "fe80::1:2",
+   "text": "fe80::1:2",
+   "seed": "ffffffffffffffff",
+   "hash": "17539517164289608808",
+   "canary": [
+    false,
+    false,
+    false,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "FD00:231::2",
+   "text": "fd00:231::2",
+   "seed": "0",
+   "hash": "1320616874165952906",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "FD00:231::2",
+   "text": "fd00:231::2",
+   "seed": "1234",
+   "hash": "311150297532131809",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "FD00:231::2",
+   "text": "fd00:231::2",
+   "seed": "9e3779b97f4a7c15",
+   "hash": "965102246918055230",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "FD00:231::2",
+   "text": "fd00:231::2",
+   "seed": "ffffffffffffffff",
+   "hash": "972862034769440058",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    true
+   ]
+  },
+  {
+   "addr": "2001:db8:aaaa:bbbb:cccc:dddd:eeee:ffff",
+   "text": "2001:db8:aaaa:bbbb:cccc:dddd:eeee:ffff",
+   "seed": "0",
+   "hash": "6076532079910821826",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "2001:db8:aaaa:bbbb:cccc:dddd:eeee:ffff",
+   "text": "2001:db8:aaaa:bbbb:cccc:dddd:eeee:ffff",
+   "seed": "1234",
+   "hash": "17179644759491701438",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "2001:db8:aaaa:bbbb:cccc:dddd:eeee:ffff",
+   "text": "2001:db8:aaaa:bbbb:cccc:dddd:eeee:ffff",
+   "seed": "9e3779b97f4a7c15",
+   "hash": "1053712513981928797",
+   "canary": [
+    false,
+    false,
+    false,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "2001:db8:aaaa:bbbb:cccc:dddd:eeee:ffff",
+   "text": "2001:db8:aaaa:bbbb:cccc:dddd:eeee:ffff",
+   "seed": "ffffffffffffffff",
+   "hash": "5722319527690098705",
+   "canary": [
+    false,
+    false,
+    false,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "::ffff:192.0.2.1",
+   "text": "::ffff:192.0.2.1",
+   "seed": "0",
+   "hash": "9762680439574742309",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "::ffff:192.0.2.1",
+   "text": "::ffff:192.0.2.1",
+   "seed": "1234",
+   "hash": "18057731679010845952",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "::ffff:192.0.2.1",
+   "text": "::ffff:192.0.2.1",
+   "seed": "9e3779b97f4a7c15",
+   "hash": "15530295831925825699",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "::ffff:192.0.2.1",
+   "text": "::ffff:192.0.2.1",
+   "seed": "ffffffffffffffff",
+   "hash": "13674581018403966222",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "::ffff:10.0.0.1",
+   "text": "::ffff:10.0.0.1",
+   "seed": "0",
+   "hash": "17474026509165920675",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "::ffff:10.0.0.1",
+   "text": "::ffff:10.0.0.1",
+   "seed": "1234",
+   "hash": "9003813145948577917",
+   "canary": [
+    false,
+    false,
+    false,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "::ffff:10.0.0.1",
+   "text": "::ffff:10.0.0.1",
+   "seed": "9e3779b97f4a7c15",
+   "hash": "445265578219337804",
+   "canary": [
+    false,
+    false,
+    false,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "::ffff:10.0.0.1",
+   "text": "::ffff:10.0.0.1",
+   "seed": "ffffffffffffffff",
+   "hash": "10815518272088283225",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "::ffff:0.0.0.0",
+   "text": "::ffff:0.0.0.0",
+   "seed": "0",
+   "hash": "17008495558553574365",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "::ffff:0.0.0.0",
+   "text": "::ffff:0.0.0.0",
+   "seed": "1234",
+   "hash": "6064416450197107082",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "::ffff:0.0.0.0",
+   "text": "::ffff:0.0.0.0",
+   "seed": "9e3779b97f4a7c15",
+   "hash": "14976165513301426501",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "::ffff:0.0.0.0",
+   "text": "::ffff:0.0.0.0",
+   "seed": "ffffffffffffffff",
+   "hash": "6678650769105826817",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "::1.2.3.4",
+   "text": "::102:304",
+   "seed": "0",
+   "hash": "14301568891880115179",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "::1.2.3.4",
+   "text": "::102:304",
+   "seed": "1234",
+   "hash": "9701762004274738240",
+   "canary": [
+    false,
+    false,
+    false,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "::1.2.3.4",
+   "text": "::102:304",
+   "seed": "9e3779b97f4a7c15",
+   "hash": "3765372075181328106",
+   "canary": [
+    false,
+    false,
+    false,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "::1.2.3.4",
+   "text": "::102:304",
+   "seed": "ffffffffffffffff",
+   "hash": "8128243320009744958",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "64:ff9b::192.0.2.1",
+   "text": "64:ff9b::c000:201",
+   "seed": "0",
+   "hash": "15029778683511177556",
+   "canary": [
+    false,
+    false,
+    false,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "64:ff9b::192.0.2.1",
+   "text": "64:ff9b::c000:201",
+   "seed": "1234",
+   "hash": "13920282335647159899",
+   "canary": [
+    false,
+    false,
+    true,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "64:ff9b::192.0.2.1",
+   "text": "64:ff9b::c000:201",
+   "seed": "9e3779b97f4a7c15",
+   "hash": "7544859864237567010",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "addr": "64:ff9b::192.0.2.1",
+   "text": "64:ff9b::c000:201",
+   "seed": "ffffffffffffffff",
+   "hash": "9107475212294236952",
+   "canary": [
+    false,
+    false,
+    false,
+    false,
+    true,
+    true,
+    true
+   ]
+  }
+ ]
+}

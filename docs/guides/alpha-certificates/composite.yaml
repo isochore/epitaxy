@@ -1,0 +1,94 @@
+# SPDX-License-Identifier: Apache-2.0
+# A policy that moves two reference peers to Composite ML-DSA certificates. For a test cluster only.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: composite
+  labels:
+    # The cert-manager webhook cannot verify a composite signature and rejects each request.
+    cert-manager.io/disable-validation: "true"
+---
+apiVersion: reference-ca.valence.io/v1alpha1
+kind: ReferenceClusterIssuer
+metadata: {name: composite}
+spec: {mode: X509, algorithm: id-MLDSA65-ECDSA-P256-SHA512, trustAnchorID: "32473.20"}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: web, namespace: composite}
+spec: {selector: {app: web}, ports: [{port: 8443}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: web, namespace: composite}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: web}}
+  template:
+    metadata: {labels: {app: web}}
+    spec:
+      containers:
+      - name: server
+        image: reference-peer:dev
+        imagePullPolicy: Never
+        args: [serve, --tls, composite, --listen, "0.0.0.0:8443", --credentials, /tls/tls.crt, --fallback, /tls/tls.crt, --key, /tls/tls.key]
+        readinessProbe: {tcpSocket: {port: 8443}}
+        volumeMounts: [{name: credentials, mountPath: /tls, readOnly: true}]
+      volumes:
+      - name: credentials
+        csi:
+          driver: csi.valence.io
+          readOnly: true
+          volumeAttributes: {mode: files, policy: composite/web}
+---
+# Its own identity: TrustSync checks all pods of the service account of a caller.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: client, namespace: composite}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: client, namespace: composite}
+spec:
+  selector: {matchLabels: {app: client}}
+  template:
+    metadata: {labels: {app: client}}
+    spec:
+      serviceAccountName: client
+      containers:
+      - name: client
+        image: reference-peer:dev
+        imagePullPolicy: Never
+        args: [connect, --tls, composite, --addr, "web.composite.svc:8443", --server-name, web.composite.svc, --trust-bundle, /trust/classical.crt, --trust-bundle, /trust/pqc.crt, --repeat, "1000000", --interval-ms, "300"]
+        volumeMounts: [{name: trust, mountPath: /trust, readOnly: true}]
+      volumes:
+      - name: trust
+        projected:
+          sources:
+          - configMap: {name: classical-ca, items: [{key: ca.crt, path: classical.crt}]}
+          - clusterTrustBundle:
+              signerName: valence.io/workload
+              labelSelector: {matchLabels: {valence.io/trust: composite}}
+              path: pqc.crt
+              optional: true
+---
+apiVersion: valence.io/v1alpha1
+kind: CryptoMigrationPolicy
+metadata: {name: web, namespace: composite}
+spec:
+  workloadSelector: {matchLabels: {app: web}}
+  targetProfile:
+    certificateStrategy: CompositeMLDSA
+    targetSignatureAlgorithm: id-MLDSA65-ECDSA-P256-SHA512
+  credentialBindings:
+    deliveryMode: ValenceCsiEphemeral
+    classicalFallbackIssuerRef: {name: classical-ca, kind: ClusterIssuer, group: cert-manager.io}
+    pqcIssuerRef: {name: composite, kind: ReferenceClusterIssuer, group: reference-ca.valence.io}
+    trustBundleSelector: {matchLabels: {valence.io/trust: composite}}
+  rolloutStrategy:
+    executionMode: ReplicaCanary
+    canaryStepsPercent: [50]
+    stepSoakDuration: 30s
+    breakerWindow: 1m
+    minCanarySampleHandshakes: 10
+    minBaselineSampleHandshakes: 10

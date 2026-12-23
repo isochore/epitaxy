@@ -1,0 +1,623 @@
+/* SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause) */
+/*
+ * TCP record cursor, streaming ServerHello parser and TLS outcome rules.
+ *
+ * The file builds for BPF and for user space. The includer supplies vl_ctx_t,
+ * vl_load(), vl_now(), vl_cnt(), vl_group_class(), VL_GLOBAL and, for BPF,
+ * VL_ADVANCE().
+ *
+ * BPF global functions are verified once, independently of their callers,
+ * so a 64-step loop that calls vl_step() costs the verifier 64 call sites and
+ * not 64 copies of the step. The caller of a global function must not read
+ * stack memory that it passed to the function: the verifier keeps its old
+ * view of that memory.
+ */
+#pragma once
+
+#include "abi.h"
+
+/* Atomic OR. Returns the old value. */
+#ifndef vl_fetch_or
+#define vl_fetch_or(p, v) __sync_fetch_and_or(p, v)
+#endif
+
+/* Hides the origin of a value from the optimizer. */
+#define VL_BARRIER(v) asm volatile("" : "+r"(v))
+
+/* Adds n bytes to pointer b when i is greater than k. */
+#ifndef VL_ADVANCE
+#define VL_ADVANCE(b, i, k, n) ((b) += (i) > (k) ? (n) : 0)
+#endif
+
+#define VALENCE_MAX_STEPS_PER_SKB 64
+#define VALENCE_MAX_RECORDS 512
+#define VALENCE_STREAM_LIMIT 65536
+#define VALENCE_SH_MAX_LEN 8192
+#define VALENCE_CAP_C2S 8192
+#define VALENCE_CAP_S2C 16384
+#define VALENCE_CAP_SSH 8192
+#define VALENCE_CHUNK_MAX 2048
+#define VALENCE_CHUNKS_PER_SKB 8
+
+#define VL_TLS13_REC_MAX (16384 + 256)
+#define VL_TLS12_REC_MAX (16384 + 2048)
+#define VL_SH_FIXED_LEN 34
+#define VL_SH_MIN_LEN 38
+
+/* Per-skb input and working state. The program fills the input fields.
+ * Global functions write only off, stop_seq and has_stop. The struct is on the stack.
+ * Without CAP_PERFMON, kernels before 6.9 reject a second store into an 8-byte stack
+ * slot, so each field has its own slot and the program stores it once. */
+#define VL_SLOT __attribute__((aligned(8)))
+struct vl_pkt {
+	__u64 cookie;
+	__u8 local_addr[16], remote_addr[16];
+	__u32 seq VL_SLOT, end VL_SLOT;  /* TCP sequence range of the payload */
+	__u32 poff VL_SLOT, len VL_SLOT; /* payload offset and skb->len */
+	__u32 off VL_SLOT;               /* cursor offset in the skb */
+	__u32 stop_seq VL_SLOT;          /* start of the record that stops the capture */
+	__u32 mss VL_SLOT;
+	__u16 local_port VL_SLOT, remote_port VL_SLOT;
+	__u8 family VL_SLOT, egress VL_SLOT, dir VL_SLOT, has_stop VL_SLOT;
+};
+
+static __always_inline __u32 vl_min(__u32 a, __u32 b)
+{
+	return a < b ? a : b;
+}
+
+/* &conn->dir[d] and &b[i] with i at most 4. Without CAP_PERFMON the verifier rejects a
+ * variable offset into the memory argument of a global function, so both add constants. */
+static __always_inline struct valence_dir_cursor *vl_dir(struct valence_conn *conn, __u32 d)
+{
+	__u8 *b = (__u8 *)conn->dir;
+
+	VL_ADVANCE(b, d, 0, sizeof(struct valence_dir_cursor));
+	return (struct valence_dir_cursor *)b;
+}
+
+static __always_inline __u8 *vl_byte(__u8 *b, __u32 i)
+{
+	VL_ADVANCE(b, i, 0, 1);
+	VL_ADVANCE(b, i, 1, 1);
+	VL_ADVANCE(b, i, 2, 1);
+	VL_ADVANCE(b, i, 3, 1);
+	return b;
+}
+
+static __always_inline void vl_set(struct valence_conn *conn, __u32 f)
+{
+	vl_fetch_or(&conn->flags, f);
+}
+
+static __always_inline int vl_alert_sized(const struct valence_conn *conn, __u32 len)
+{
+	return (len >= 19 && len <= 35) || (len == 11 && conn->cipher_suite == 0x1305);
+}
+
+/* An unpadded encrypted alert. Short application records are alert-sized too,
+ * so only this size marks a client close_notify after the client flight. */
+static __always_inline int vl_alert_exact(const struct valence_conn *conn, __u32 len)
+{
+	return len == (conn->cipher_suite == 0x1305 ? 11 : 19);
+}
+
+static __always_inline int vl_decide(struct valence_conn *conn, __u8 outcome, __u8 from, __u8 desc)
+{
+	if (vl_fetch_or(&conn->flags, VALENCE_F_DECIDED) & VALENCE_F_DECIDED)
+		return 0;
+	conn->outcome = outcome;
+	conn->alert_from = from;
+	conn->alert_desc = desc;
+	conn->state = outcome == VALENCE_OUT_BLOCKED ? VALENCE_ST_BLOCKED : VALENCE_ST_DECIDED;
+	conn->outcome_ns = vl_now();
+	conn->event_pending = 1;
+	return 1;
+}
+
+static __always_inline void vl_capture_stop(struct vl_pkt *p, __u32 seq)
+{
+	if (!p->has_stop) {
+		p->has_stop = 1;
+		p->stop_seq = seq;
+	}
+}
+
+/* Stops one direction. Any stop before an outcome makes the outcome unknown. */
+static __always_inline void vl_stop_dir(struct valence_conn *conn, struct valence_dir_cursor *c,
+					struct vl_pkt *p, __u32 seq, __u32 flag, __u32 counter)
+{
+	c->flags |= VALENCE_CUR_DESYNC;
+	vl_capture_stop(p, seq);
+	vl_set(conn, flag);
+	vl_cnt(counter);
+	vl_decide(conn, VALENCE_OUT_UNKNOWN, 0, 0);
+}
+
+static __always_inline __u16 vl_be16(const __u8 *b)
+{
+	return (__u16)(b[0] << 8 | b[1]);
+}
+
+#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+#define VL_BE32(x) __builtin_bswap32(x)
+#else
+#define VL_BE32(x) (x)
+#endif
+
+static __always_inline int vl_random_is(const __u8 *r, __u32 w0, __u32 w1, __u32 w2, __u32 w3,
+					__u32 w4, __u32 w5, __u32 w6, __u32 w7)
+{
+	const __u32 *w = (const __u32 *)r;
+
+	return w[0] == VL_BE32(w0) && w[1] == VL_BE32(w1) && w[2] == VL_BE32(w2) &&
+	       w[3] == VL_BE32(w3) && w[4] == VL_BE32(w4) && w[5] == VL_BE32(w5) &&
+	       w[6] == VL_BE32(w6) && w[7] == VL_BE32(w7);
+}
+
+/* VALENCE_SH_DONE: HelloRetryRequest check, version, group class, sentinel, guard. */
+static __always_inline void vl_sh_done(struct valence_conn *conn)
+{
+	struct valence_sh_parser *s = &conn->sh;
+	const __u32 *w = (const __u32 *)s->random;
+	__u32 f = VALENCE_F_SH_SEEN;
+	__u8 cls = 0;
+
+	if (vl_random_is(s->random, 0xCF21AD74, 0xE59A6111, 0xBE1D8C02, 0x1E65B891, 0xC2A21116,
+			 0x7ABB8C5E, 0x079E09E2, 0xC8A8339C)) {
+		if (conn->hrr_count < 255)
+			conn->hrr_count++;
+		s->phase = VALENCE_SH_MSG_HDR;
+		s->need = 4;
+		s->have = 0;
+		conn->selected_group = 0;
+		return;
+	}
+	s->phase = VALENCE_SH_DONE;
+	conn->dir[VALENCE_DIR_S2C].flags &= ~VALENCE_CUR_HS_FEED;
+	if (conn->tls_version == 0x0304)
+		f |= VALENCE_F_TLS13;
+	if (conn->selected_group && vl_group_class(conn->selected_group, &cls))
+		f |= VALENCE_F_GROUP_UNKNOWN;
+	conn->group_class = cls;
+	if (w[6] == VL_BE32(0x444F574E) &&
+	    (w[7] == VL_BE32(0x47524401) || w[7] == VL_BE32(0x47524400)))
+		f |= VALENCE_F_DOWNGRADE_SENTINEL;
+	vl_set(conn, f);
+	if ((conn->flags & VALENCE_F_STRICT) && conn->role == VALENCE_ROLE_SERVER &&
+	    (conn->tls_version < conn->min_tls_version || cls < conn->min_class) &&
+	    vl_decide(conn, VALENCE_OUT_BLOCKED, 0, 0))
+		vl_cnt(VALENCE_CNT_GUARD_BLOCKED);
+}
+
+static __always_inline void vl_sh_enter(struct valence_sh_parser *s, __u8 phase, __u8 need)
+{
+	s->phase = phase;
+	s->need = need;
+}
+
+/* After an extension body, go to the next extension or finish the message. */
+static __always_inline int vl_sh_next_ext(struct valence_conn *conn)
+{
+	struct valence_sh_parser *s = &conn->sh;
+
+	if (s->blk_rem) {
+		vl_sh_enter(s, VALENCE_SH_EXT_SKIP, 0);
+		return 1;
+	}
+	if (s->ext_rem) {
+		vl_sh_enter(s, VALENCE_SH_EXT_HDR, 4);
+		return 1;
+	}
+	vl_sh_done(conn);
+	return 1;
+}
+
+/* One completed field. Returns 0 for malformed input. */
+static __always_inline int vl_sh_field(struct valence_conn *conn, __u32 v)
+{
+	struct valence_sh_parser *s = &conn->sh;
+	__u32 *w = (__u32 *)s->random;
+
+	switch (s->phase) {
+	case VALENCE_SH_MSG_HDR:
+		if (s->buf[0] != 2 || (v & 0xffffff) > VALENCE_SH_MAX_LEN || (v & 0xffffff) < VL_SH_MIN_LEN)
+			return 0;
+		s->msg_rem = v & 0xffffff;
+		s->skip = VL_SH_FIXED_LEN;
+		vl_sh_enter(s, VALENCE_SH_FIXED, 2);
+		return 1;
+	case VALENCE_SH_FIXED:
+		if (s->skip == VL_SH_FIXED_LEN) {
+			conn->tls_version = (__u16)v;
+			s->skip = 32;
+			s->need = 4;
+			return 1;
+		}
+		/* The words shift through the buffer, so the store has a constant offset. */
+		w[0] = w[1];
+		w[1] = w[2];
+		w[2] = w[3];
+		w[3] = w[4];
+		w[4] = w[5];
+		w[5] = w[6];
+		w[6] = w[7];
+		w[7] = VL_BE32(v);
+		s->skip -= 4;
+		if (!s->skip)
+			vl_sh_enter(s, VALENCE_SH_SID_LEN, 1);
+		return 1;
+	case VALENCE_SH_SID_LEN:
+		if (v > 32 || v > s->msg_rem)
+			return 0;
+		s->skip = (__u16)v;
+		vl_sh_enter(s, v ? VALENCE_SH_SID_SKIP : VALENCE_SH_CIPHER, v ? 0 : 2);
+		return 1;
+	case VALENCE_SH_CIPHER:
+		conn->cipher_suite = (__u16)v;
+		vl_sh_enter(s, VALENCE_SH_COMP, 1);
+		return 1;
+	case VALENCE_SH_COMP:
+		if (!s->msg_rem) {
+			vl_sh_done(conn);
+			return 1;
+		}
+		vl_sh_enter(s, VALENCE_SH_EXT_TOTAL, 2);
+		return 1;
+	case VALENCE_SH_EXT_TOTAL:
+		if (v > s->msg_rem)
+			return 0;
+		s->ext_rem = (__u16)v;
+		s->blk_rem = 0;
+		return vl_sh_next_ext(conn);
+	case VALENCE_SH_EXT_HDR:
+		s->ext_type = (__u16)(v >> 16);
+		s->blk_rem = (__u16)v;
+		if (s->blk_rem > s->ext_rem)
+			return 0;
+		switch (s->ext_type) {
+		case 43:
+			vl_sh_enter(s, VALENCE_SH_EXT_SV, 2);
+			break;
+		case 51:
+			vl_sh_enter(s, VALENCE_SH_EXT_KS, 2);
+			break;
+		case 41:
+			vl_sh_enter(s, VALENCE_SH_EXT_PSK, 2);
+			break;
+		default:
+			return vl_sh_next_ext(conn);
+		}
+		return s->blk_rem >= 2;
+	case VALENCE_SH_EXT_SV:
+		conn->tls_version = (__u16)v;
+		return vl_sh_next_ext(conn);
+	case VALENCE_SH_EXT_KS:
+		conn->selected_group = (__u16)v;
+		return vl_sh_next_ext(conn);
+	case VALENCE_SH_EXT_PSK:
+		vl_set(conn, VALENCE_F_PSK_SELECTED);
+		return vl_sh_next_ext(conn);
+	}
+	return 0;
+}
+
+/* Feeds one field or one skip of the ServerHello. n is at least 1. Returns the
+ * bytes consumed, negative when the input is malformed. A malformed field counts
+ * as consumed, so the stop position does not depend on the segmentation. */
+static __always_inline int vl_sh_step(vl_ctx_t ctx, struct valence_conn *conn, __u32 off, __u32 n)
+{
+	struct valence_sh_parser *s = &conn->sh;
+	__u8 phase = s->phase;
+	__u32 got, need, v;
+
+	if (phase == VALENCE_SH_SID_SKIP || phase == VALENCE_SH_EXT_SKIP) {
+		__u32 left = s->skip, blk = s->blk_rem;
+
+		/* The barrier keeps clang from one load at a selected, so variable, offset. */
+		VL_BARRIER(left);
+		if (phase != VALENCE_SH_SID_SKIP)
+			left = blk;
+
+		/* Checks use the whole skip, so the result does not depend on n. */
+		if (!left || left > s->msg_rem)
+			return -1;
+		got = vl_min(left, n);
+		s->msg_rem -= got;
+		if (phase == VALENCE_SH_SID_SKIP) {
+			s->skip -= got;
+			if (!s->skip)
+				vl_sh_enter(s, VALENCE_SH_CIPHER, 2);
+			return got;
+		}
+		s->ext_rem -= got;
+		s->blk_rem -= got;
+		if (!s->blk_rem && !vl_sh_next_ext(conn))
+			return -(int)got;
+		return got;
+	}
+	if (phase == VALENCE_SH_DONE)
+		return n;
+	if (phase == VALENCE_SH_FIXED && !s->have && s->skip == VL_SH_FIXED_LEN &&
+	    n >= VL_SH_FIXED_LEN && s->msg_rem >= VL_SH_FIXED_LEN) {
+		if (vl_load(ctx, off, s->buf, 2) || vl_load(ctx, off + 2, s->random, 32))
+			return -1;
+		conn->tls_version = vl_be16(s->buf);
+		s->msg_rem -= VL_SH_FIXED_LEN;
+		s->skip = 0;
+		vl_sh_enter(s, VALENCE_SH_SID_LEN, 1);
+		return VL_SH_FIXED_LEN;
+	}
+	need = s->need;
+	if (need != 1 && need != 2 && need != 4)
+		return -1;
+	if (!s->have && phase != VALENCE_SH_MSG_HDR &&
+	    (need > s->msg_rem || (phase >= VALENCE_SH_EXT_HDR && need > s->ext_rem)))
+		return -1;
+	if (!s->have && n >= need) {
+		/* Constant sizes: the verifier rejects a load size it cannot bound. */
+		if (need == 1 ? vl_load(ctx, off, s->buf, 1)
+		    : need == 2 ? vl_load(ctx, off, s->buf, 2) : vl_load(ctx, off, s->buf, 4))
+			return -1;
+		got = need;
+	} else {
+		if (vl_load(ctx, off, vl_byte(s->buf, s->have & 3), 1))
+			return -1;
+		got = 1;
+	}
+	s->have += got;
+	if (phase != VALENCE_SH_MSG_HDR) {
+		s->msg_rem -= got;
+		if (phase >= VALENCE_SH_EXT_HDR) {
+			s->ext_rem -= got;
+			if (phase != VALENCE_SH_EXT_HDR)
+				s->blk_rem -= got;
+		}
+	}
+	if (s->have < need)
+		return got;
+	s->have = 0;
+	/* One load and a shift: loads per size would merge into one with a variable offset. */
+	v = (__u32)s->buf[0] << 24 | (__u32)s->buf[1] << 16 | (__u32)s->buf[2] << 8 | s->buf[3];
+	v >>= 32 - 8 * need;
+	return vl_sh_field(conn, v) ? (int)got : -(int)got;
+}
+
+/* Record end. Returns 1 when the connection has an outcome. */
+static __always_inline int vl_rec_end(struct valence_conn *conn, struct valence_dir_cursor *c, __u32 d)
+{
+	__u32 f = conn->flags;
+	__u8 type = c->rec_type;
+
+	c->last_len = c->rec_len;
+	c->last_type = type;
+	c->flags &= ~VALENCE_CUR_HS_FEED;
+	if ((f & VALENCE_F_SH_SEEN) && type != 20 && c->nrec_post_sh < 0xffff)
+		c->nrec_post_sh++;
+	if (type == 21) {
+		c->hdr_have = 0;
+		vl_set(conn, VALENCE_F_ALERT_PLAINTEXT);
+		return c->hdr[0] == 2 &&
+		       vl_decide(conn, d ? VALENCE_OUT_ABORT_SERVER_ALERT : VALENCE_OUT_ABORT_CLIENT_ALERT,
+				 d + 1, c->hdr[1]);
+	}
+	if (type == 22 && (f & (VALENCE_F_SH_SEEN | VALENCE_F_TLS13)) == VALENCE_F_SH_SEEN &&
+	    (f & (d ? VALENCE_F_CCS_S2C : VALENCE_F_CCS_C2S))) {
+		__u32 fin = d ? VALENCE_F_FIN_S2C : VALENCE_F_FIN_C2S;
+		__u32 both = VALENCE_F_FIN_C2S | VALENCE_F_FIN_S2C;
+
+		if (((vl_fetch_or(&conn->flags, fin) | fin) & both) == both)
+			return vl_decide(conn, VALENCE_OUT_OK, 0, 0);
+	}
+	return 0;
+}
+
+/* Record start, after a valid header. Returns 1 when the cursor stops. */
+static __always_inline int vl_rec_start(struct valence_conn *conn, struct valence_dir_cursor *c,
+					struct vl_pkt *p, __u32 d, __u8 type, __u32 len, __u32 seq)
+{
+	__u32 f = conn->flags;
+
+	if (++c->nrec > VALENCE_MAX_RECORDS || seq - c->isn >= VALENCE_STREAM_LIMIT) {
+		vl_stop_dir(conn, c, p, seq, VALENCE_F_STREAM_LIMIT, VALENCE_CNT_STREAM_LIMIT);
+		return 1;
+	}
+	c->rec_type = type;
+	c->rec_len = (__u16)len;
+	c->rec_rem = len;
+	c->flags &= ~VALENCE_CUR_HS_FEED;
+	if (type == 23 || (type == 20 && (f & VALENCE_F_SH_SEEN)))
+		vl_capture_stop(p, seq);
+	if (type == 20) {
+		vl_set(conn, d ? VALENCE_F_CCS_S2C : VALENCE_F_CCS_C2S);
+	} else if (type == 22) {
+		if (d == VALENCE_DIR_S2C && !(f & VALENCE_F_SH_SEEN))
+			c->flags |= VALENCE_CUR_HS_FEED;
+	} else if (type == 21) {
+		if (len != 2) {
+			vl_decide(conn, d ? VALENCE_OUT_ABORT_SERVER_ALERT : VALENCE_OUT_ABORT_CLIENT_ALERT,
+				  d + 1, 255);
+			return 1;
+		}
+	} else if ((f & (VALENCE_F_SH_SEEN | VALENCE_F_TLS13)) == (VALENCE_F_SH_SEEN | VALENCE_F_TLS13)) {
+		/* An alert-sized record is not a client flight; a Finished is never alert-sized. */
+		if (d == VALENCE_DIR_C2S) {
+			if (!(f & VALENCE_F_C_FLIGHT)) {
+				if (!vl_alert_sized(conn, len))
+					vl_set(conn, VALENCE_F_C_FLIGHT);
+			} else if (vl_alert_exact(conn, len) && !conn->alert_from) {
+				conn->alert_from = 1;
+			}
+		} else if (vl_alert_exact(conn, len)) {
+			/* Only the exact size: a short first response, such as a 24-byte record for
+			 * "+PONG", is success and must not count as a rejected client. No handshake
+			 * message is this short, so the rule also holds in the first server flight. */
+			if (!conn->alert_from) {
+				conn->alert_from = 2;
+				conn->alert_desc = 255;
+			}
+		} else if (f & VALENCE_F_C_FLIGHT) {
+			vl_decide(conn, VALENCE_OUT_OK, 0, 0);
+			return 1;
+		}
+	}
+	return len ? 0 : vl_rec_end(conn, c, d);
+}
+
+/* One cursor step. Returns 1 when the cursor stops for this skb. */
+VL_GLOBAL int vl_step(vl_ctx_t ctx, struct valence_conn *conn, struct vl_pkt *p)
+{
+	struct valence_dir_cursor *c;
+	__u32 d, off, len, n, h, rlen;
+	int bad = 0, r;
+	__u8 type;
+
+	if (!conn || !p || (conn->flags & VALENCE_F_DECIDED))
+		return 1;
+	d = p->dir & 1;
+	c = vl_dir(conn, d);
+	off = p->off;
+	len = p->len;
+	if ((c->flags & VALENCE_CUR_DESYNC) || off >= len)
+		return 1;
+	n = len - off;
+	if (c->rec_rem) {
+		n = vl_min(c->rec_rem, n);
+		if (c->flags & VALENCE_CUR_HS_FEED) {
+			r = vl_sh_step(ctx, conn, off, n);
+			bad = r < 0;
+			n = bad ? (__u32)-r : (__u32)r;
+		} else if (c->rec_type == 21 && c->rec_len == 2) {
+			h = c->hdr_have;
+			if (!h && n >= 2) {
+				n = vl_load(ctx, off, c->hdr, 2) ? 0 : 2;
+			} else {
+				h = h ? 1 : 0;
+				n = vl_load(ctx, off, vl_byte(c->hdr, h), 1) ? 0 : 1;
+			}
+			c->hdr_have = (__u8)(h + n);
+		}
+		if (!n || n > c->rec_rem)
+			bad = 1;
+		else {
+			p->off = off + n;
+			c->rec_rem -= n;
+		}
+		if (bad) {
+			vl_stop_dir(conn, c, p, p->seq + (p->off - p->poff), VALENCE_F_MALFORMED,
+				    VALENCE_CNT_MALFORMED);
+			return 1;
+		}
+		return c->rec_rem ? 0 : vl_rec_end(conn, c, d);
+	}
+	h = c->hdr_have;
+	if (!h && n >= 5) {
+		if (vl_load(ctx, off, c->hdr, 5))
+			return 1;
+		h = 5;
+		off += 5;
+	} else {
+		if (vl_load(ctx, off, vl_byte(c->hdr, h), 1))
+			return 1;
+		h++;
+		off++;
+	}
+	p->off = off;
+	if (h < 5) {
+		c->hdr_have = (__u8)h;
+		return 0;
+	}
+	c->hdr_have = 0;
+	type = c->hdr[0];
+	rlen = vl_be16(&c->hdr[3]);
+	h = vl_be16(&c->hdr[1]);
+	if (type < 20 || type > 23 || h < 0x0300 || h > 0x0304 ||
+	    rlen > (conn->flags & VALENCE_F_TLS13 ? VL_TLS13_REC_MAX : VL_TLS12_REC_MAX)) {
+		vl_stop_dir(conn, c, p, p->seq + (off - p->poff) - 5, VALENCE_F_MALFORMED,
+			    VALENCE_CNT_MALFORMED);
+		return 1;
+	}
+	return vl_rec_start(conn, c, p, d, type, rlen, p->seq + (off - p->poff) - 5);
+}
+
+/* The first payload of a direction must start a handshake or alert record. The
+ * record header check and the ServerHello parser check the rest, so the
+ * result does not depend on where the first segment ends. */
+static __always_inline int vl_sync_ok(vl_ctx_t ctx, const struct vl_pkt *p)
+{
+	__u8 b = 0;
+
+	return !vl_load(ctx, p->poff, &b, 1) && (b == 21 || b == 22);
+}
+
+/* Runs the cursor of direction p->dir over one TCP skb. SSH tracks only
+ * the sequence space. */
+VL_GLOBAL int vl_cursor(vl_ctx_t ctx, struct valence_conn *conn, struct vl_pkt *p)
+{
+	struct valence_dir_cursor *c;
+	__u32 seq, end, i;
+
+	if (!conn || !p || (conn->flags & VALENCE_F_DECIDED))
+		return 0;
+	c = vl_dir(conn, p->dir & 1);
+	seq = p->seq;
+	end = p->end;
+	if (!(c->flags & VALENCE_CUR_SYNCED)) {
+		c->isn = seq;
+		c->next_seq = seq;
+		c->flags |= VALENCE_CUR_SYNCED;
+		if (conn->transport == VALENCE_TR_TCP_TLS && !vl_sync_ok(ctx, p)) {
+			vl_stop_dir(conn, c, p, seq, VALENCE_F_DESYNC, VALENCE_CNT_DESYNC);
+			return 0;
+		}
+	}
+	if (c->flags & VALENCE_CUR_DESYNC)
+		return 0;
+	if ((__s32)(end - c->next_seq) <= 0)
+		return 0;
+	if ((__s32)(seq - c->next_seq) > 0) {
+		vl_stop_dir(conn, c, p, seq, VALENCE_F_DESYNC, VALENCE_CNT_DESYNC);
+		return 0;
+	}
+	p->off = p->poff + (c->next_seq - seq);
+	if (conn->transport == VALENCE_TR_TCP_TLS) {
+		/* Unrolled: without CAP_PERFMON the verifier also follows the loop past its exit,
+		 * where the counter is unknown, and gives up. */
+#ifdef __bpf__
+#pragma unroll
+#endif
+		for (i = 0; i < VALENCE_MAX_STEPS_PER_SKB; i++)
+			if (vl_step(ctx, conn, p))
+				break;
+		if (i == VALENCE_MAX_STEPS_PER_SKB && p->off < p->len)
+			vl_stop_dir(conn, c, p, end, VALENCE_F_STEP_LIMIT, VALENCE_CNT_STEP_LIMIT);
+		/* The summary counts the bytes up to the outcome, whatever the segmentation. */
+		if (conn->flags & VALENCE_F_DECIDED) {
+			c->next_seq = seq + (p->off - p->poff);
+			return 0;
+		}
+	}
+	c->next_seq = end;
+	return 0;
+}
+
+/* Close rules, applied at the first transition out of ESTABLISHED. */
+static __always_inline void vl_close(struct valence_conn *conn)
+{
+	const struct valence_dir_cursor *c2s = &conn->dir[VALENCE_DIR_C2S];
+	__u32 f = conn->flags;
+
+	if (conn->transport != VALENCE_TR_TCP_TLS)
+		vl_decide(conn, VALENCE_OUT_UNKNOWN, 0, 0);
+	else if (!(f & VALENCE_F_SH_SEEN) || !(f & VALENCE_F_TLS13))
+		vl_decide(conn, VALENCE_OUT_ABORT_CLOSE, 0, 0);
+	else if (conn->alert_from == 2)
+		vl_decide(conn, VALENCE_OUT_ABORT_SERVER_ALERT, 2, 255);
+	else if (!(f & VALENCE_F_C_FLIGHT) && c2s->nrec_post_sh && c2s->last_type == 23 &&
+		 vl_alert_sized(conn, c2s->last_len))
+		vl_decide(conn, VALENCE_OUT_ABORT_CLIENT_ALERT, 1, 255);
+	else if (!c2s->nrec_post_sh)
+		vl_decide(conn, VALENCE_OUT_ABORT_CLOSE, 0, 0);
+	else
+		vl_decide(conn, VALENCE_OUT_UNKNOWN, 0, 0);
+}

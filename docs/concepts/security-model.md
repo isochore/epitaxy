@@ -1,0 +1,76 @@
+# Security model
+
+This page tells you which privileges each component has, what an attacker gains from each one, and which attacks Valence does and does not stop.
+Give it to the person who approves the installation.
+
+## Trust boundaries
+
+- The network is not trusted. All handshake data is attacker input. The kernel programs and the parsers have fixed limits.
+- A node is trusted for its own pods only. The probe and the agent of a node can report and request only for pods that run there. The receiver checks this against the node name in the service account token.
+- The registry is not trusted. The API server verifies each document before it returns one.
+- The Kubernetes API and cert-manager are trusted. A person who can create a `CryptoMigrationPolicy` can change how the workload in that namespace serves TLS. Treat this permission like the permission to edit the Deployment.
+
+## Privileges of each component
+
+| Component | Linux privileges | Kubernetes privileges | A compromise gives |
+| :--- | :--- | :--- | :--- |
+| Probe | `CAP_BPF`, `CAP_NET_ADMIN`; read-only root; seccomp profile; no host PID, no host network; AppArmor `Unconfined`, SELinux type `spc_t` | Reads pods and policies. No Secrets | Metadata of the traffic on the node. With these capabilities, also the power to read and drop packets of the node |
+| Probe with deep discovery | Adds host PID, `CAP_PERFMON`, `CAP_SYS_PTRACE` | The same | All private keys and service account tokens on the node |
+| Credential agent | Privileged container, because it mounts volumes into pods | Reads pods. No Secrets, cannot sign | All pods on the node, with their Secrets. Not other nodes |
+| CBOM engine | None | Reads workloads and certificates. Two Secrets by name: signing key, registry password | Forged CBOM documents |
+| Operator | None | Changes Deployments, Services, HTTPRoutes, pods, webhooks. Reads EndpointSlices. Creates `CertificateRequest`. Secrets in `valence-system` only | The cluster: it can patch Deployments in every namespace. It also signs certificates for the pods of each policy |
+| API server | None | Token and access reviews. No Secrets | False answers for `LiveCBOM` |
+
+The probe runs without an AppArmor profile, because the default profile denies writes to the BPF file system. It has the SELinux type `spc_t`, because the usual type `container_t` may not load BPF programs. The two capabilities, the seccomp profile and the read-only root file system confine the probe. Nodes with SELinux are not tested.
+
+The chart tests compare the rendered privileges with two lists: [`privileges.txt`](../../charts/valence/testdata/privileges.txt) for the default installation and [`privileges-deep-discovery.txt`](../../charts/valence/testdata/privileges-deep-discovery.txt) with deep discovery.
+A change in a later version is visible in the difference of these files.
+
+## Connections between the components
+
+All connections use TLS 1.3 with `X25519MLKEM768`, and certificates from a CA that the chart creates for this purpose.
+A caller authenticates with a service account token of 1 hour lifetime. The audience names one receiver, so a stolen token does not work elsewhere.
+For an agent, the operator answers a signing request only when:
+
+1. the token belongs to the service account of the agent and to a pod on the same node,
+2. the target pod runs on this node, and
+3. exactly one policy selects the target pod.
+
+## Threats
+
+| Threat | What Valence does | What remains |
+| :--- | :--- | :--- |
+| An attacker records traffic and decrypts it later | Moves key exchange to hybrid groups, and shows which workloads are left | Traffic that was recorded before the migration |
+| An active attacker removes the hybrid group from a handshake | TLS 1.3 protects the negotiation. Valence reports a weaker connection, and can reject it | In `AuditAndAlert`, the connection works |
+| Larger handshakes break clients | PreFlight checks, canary steps, two breakers | Clients that never connect during the canary |
+| Tokens signed with RS256 after TLS is migrated | Reports the token algorithm in the CBOM and in the signature level | Valence does not change tokens |
+| A flood of handshakes exhausts the probe | Fixed map sizes, a limit for each prefix, counters for lost data | Missing data in the inventory during the flood |
+| An attacker causes failures to stop a rollout | A limit for each prefix and second | One prefix can stop the rollout of a service with up to 1,000 handshakes per second. The result is the safe state: classical or hybrid service continues |
+| An attacker sends many good handshakes to hide failures | The same limit applies to good handshakes | A few prefixes can hide a small regression of a service with little traffic |
+| Webhooks or rules lock the cluster | Protected namespaces, `failurePolicy: Ignore`, a break-glass annotation, a canary endpoint before each certificate change | With `failurePolicy: Fail`, a stopped operator blocks some objects outside the protected namespaces |
+| A compromised node asks for certificates | Only for pods on this node | The attacker already controls these pods |
+| A changed document in the registry | Signature, digest and binding to the workload | A stolen signing key. Rotate it |
+
+## Protected namespaces
+
+Valence never changes, selects or guards workloads in these namespaces:
+
+`kube-system`, `kube-public`, `kube-node-lease`, `valence-system`, `cert-manager`, `spire-system`, `spire`, `istio-system`, `envoy-gateway-system`, `gke-managed-system`
+
+Add your own with the Helm value `protectedNamespaces`. The webhooks exclude these namespaces twice, in the selector and in a match condition, so one wrong edit does not include them. The operator restores a changed webhook configuration within 30 seconds.
+
+The list also protects the way back: when Valence itself fails, you can still change cert-manager, the network plugin and Valence.
+
+## Break glass
+
+A person in the group `valence:break-glass` or `system:masters` can set the annotation `valence.io/emergency-bypass: "true"` on an object. The sunset webhook then permits the object.
+A `ValidatingAdmissionPolicy` rejects the annotation from everyone else. It runs in the kube-apiserver and works when the operator is down.
+Each use increments `valence_admission_emergency_bypass_total`.
+
+On a pod, the annotation only prevents the injection. The policy does not guard it there, because a rejection would block the ReplicaSet controller.
+
+## Data that leaves the cluster
+
+Valence sends CBOM documents to the registry that you configure, and metrics to the OTLP endpoint that you configure. It contacts nothing else.
+A document describes the internal structure of your cluster: workload names, peers and algorithms. Give the registry the access rules of an internal inventory.
+Client addresses appear in it only as `/24` or `/48` prefixes. The probes send complete addresses to the engine, which does not store them.

@@ -1,0 +1,189 @@
+{
+  "bomFormat": "CycloneDX",
+  "components": [
+    {
+      "bom-ref": "algorithm/aes-128-gcm",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "algorithmFamily": "AES",
+          "classicalSecurityLevel": 128,
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ],
+          "mode": "gcm",
+          "nistQuantumSecurityLevel": 1,
+          "parameterSetIdentifier": "128",
+          "primitive": "ae"
+        },
+        "assetType": "algorithm"
+      },
+      "name": "AES-128-GCM",
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "algorithm/ml-kem-768",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "algorithmFamily": "ML-KEM",
+          "classicalSecurityLevel": 192,
+          "cryptoFunctions": [
+            "keygen",
+            "encapsulate",
+            "decapsulate"
+          ],
+          "nistQuantumSecurityLevel": 3,
+          "parameterSetIdentifier": "768",
+          "primitive": "kem"
+        },
+        "assetType": "algorithm",
+        "oid": "2.16.840.1.101.3.4.4.2"
+      },
+      "name": "ML-KEM-768",
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "algorithm/x25519",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "algorithmFamily": "ECDH",
+          "classicalSecurityLevel": 128,
+          "cryptoFunctions": [
+            "keygen",
+            "keyderive"
+          ],
+          "ellipticCurve": "other/Curve25519",
+          "nistQuantumSecurityLevel": 0,
+          "primitive": "key-agree"
+        },
+        "assetType": "algorithm",
+        "oid": "1.3.101.110"
+      },
+      "name": "X25519",
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "algorithm/x25519mlkem768",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "classicalSecurityLevel": 128,
+          "cryptoFunctions": [
+            "keygen",
+            "encapsulate",
+            "decapsulate"
+          ],
+          "nistQuantumSecurityLevel": 3,
+          "primitive": "combiner"
+        },
+        "assetType": "algorithm"
+      },
+      "name": "X25519MLKEM768",
+      "properties": [
+        {
+          "name": "valence:hybrid:secretOrder",
+          "value": "ML-KEM-768,X25519"
+        },
+        {
+          "name": "valence:tls:namedGroup",
+          "value": "0x11EC"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "protocol/edge/1",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "cipherSuites": [
+            {
+              "algorithms": [
+                "algorithm/aes-128-gcm"
+              ],
+              "identifiers": [
+                "0x13",
+                "0x01"
+              ],
+              "name": "TLS_AES_128_GCM_SHA256",
+              "tlsGroups": [
+                "X25519MLKEM768"
+              ]
+            }
+          ],
+          "relatedCryptographicAssets": [
+            {
+              "ref": "algorithm/x25519mlkem768",
+              "type": "algorithm"
+            }
+          ],
+          "type": "quic",
+          "version": "1"
+        }
+      },
+      "name": "QUIC",
+      "properties": [
+        {
+          "name": "valence:fips:mode",
+          "value": "Standard"
+        },
+        {
+          "name": "valence:role",
+          "value": "server"
+        },
+        {
+          "name": "valence:tls:namedGroup",
+          "value": "0x11EC"
+        },
+        {
+          "name": "valence:tunnel",
+          "value": "none"
+        }
+      ],
+      "type": "cryptographic-asset"
+    }
+  ],
+  "dependencies": [
+    {
+      "dependsOn": [
+        "algorithm/ml-kem-768",
+        "algorithm/x25519"
+      ],
+      "ref": "algorithm/x25519mlkem768"
+    },
+    {
+      "dependsOn": [
+        "algorithm/aes-128-gcm",
+        "algorithm/x25519mlkem768"
+      ],
+      "ref": "protocol/edge/1"
+    },
+    {
+      "dependsOn": [
+        "protocol/edge/1"
+      ],
+      "ref": "workload/payments-prod/Deployment/edge"
+    }
+  ],
+  "metadata": {
+    "component": {
+      "bom-ref": "workload/payments-prod/Deployment/edge",
+      "group": "payments-prod",
+      "name": "edge",
+      "properties": [
+        {
+          "name": "valence:workload:kind",
+          "value": "Deployment"
+        },
+        {
+          "name": "valence:posture:digest",
+          "value": "sha256:2f0d628f2d2ce7d80b257c379e665c75ab821b77ff48191a463345d52d6742ce"
+        }
+      ],
+      "type": "application"
+    },
+    "timestamp": "2026-12-20T09:00:00Z"
+  },
+  "serialNumber": "urn:uuid:6a1f3c2e-9b4d-4e8f-a0b1-c2d3e4f5a6b7",
+  "specVersion": "1.7",
+  "version": 1
+}

@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "wire"
+description = "TLS, QUIC and SSH handshake parsers and X.509 summaries for the Valence sensor. No I/O."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+aws-lc-rs.workspace = true
+base64.workspace = true
+registry = { path = "../registry" }
+
+[lints]
+workspace = true

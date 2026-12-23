@@ -1,0 +1,500 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! `WorkloadCryptoSummary` status with the PreFlight evidence of the operator, and the write
+//! policy.
+//!
+//! Write policy. The engine applies the status with server-side apply, field manager
+//! `valence-cbom-engine`, at most once per `--summary-interval` (60 s) per workload, and only
+//! when a field other than `observedAt` changed. `observedAt` alone is refreshed at most every
+//! ten intervals. A new publication (`latestCbomDigest`) and a raised ratchet mark
+//! (`pendingRatchetMarks`) are written at once: a crash must not lose them. All writes share one
+//! rate limit (`--summary-qps`), so a new leader with many workloads spreads its first writes.
+
+use std::collections::{BTreeSet, HashMap};
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+use proto::agility::v1::{KernelGuardSelfTest, Role, Transport, Tunnel};
+use serde_json::{Value, json};
+
+use crate::cbom::Snapshot;
+use crate::model::{EdgeKey, Evidence, Mark, Model, Secs, WorkloadKey};
+
+/// The status stays below this size, so the object stays under 8 KiB and the API server watch cache stays small.
+pub const MAX_STATUS_BYTES: usize = 7 * 1024;
+const MAX_NODES: usize = 64;
+
+/// `n` per `scale` of `d`, rounded half up. 0 without a denominator.
+pub fn ratio(n: u64, d: u64, scale: u64) -> i64 {
+    if d == 0 {
+        return 0;
+    }
+    let v = (u128::from(n) * u128::from(scale) + u128::from(d) / 2) / u128::from(d);
+    i64::try_from(v.min(i32::MAX as u128)).unwrap_or(i64::from(i32::MAX))
+}
+
+fn clamp(v: u64) -> i64 {
+    i64::try_from(v).unwrap_or(i64::MAX)
+}
+
+/// The status of a workload. `published` is (`latestCbomDigest`, `latestCbomOciUri`).
+pub fn status(
+    m: &Model,
+    s: &Snapshot,
+    e: &Evidence,
+    published: Option<&(String, String)>,
+    last: Secs,
+) -> Value {
+    let mut st = serde_json::Map::new();
+    st.insert(
+        "minObservedKemQuantumLevel".into(),
+        s.min_kem_level().into(),
+    );
+    st.insert(
+        "minObservedSignatureQuantumLevel".into(),
+        s.signature_level().into(),
+    );
+    let mut put = |k: &str, v: Value| {
+        let zero =
+            matches!(&v, Value::Number(n) if n.as_u64() == Some(0)) || v == Value::Bool(false);
+        if !zero {
+            st.insert(k.into(), v);
+        }
+    };
+    put("minObservedPathMssBytes", e.mss_min.into());
+    put(
+        "pskResumptionRatioBps",
+        ratio(e.psk, e.handshakes, 10_000).into(),
+    );
+    put(
+        "pskKeResumptionRatioBps",
+        ratio(e.psk_ke, e.handshakes, 10_000).into(),
+    );
+    let draft = s.entries.iter().any(|x| x.1.group_class() as i32 == 1);
+    put("obsoleteDraftGroupsObserved", (e.obsolete || draft).into());
+    let quic = s
+        .entries
+        .iter()
+        .any(|x| x.1.transport == Transport::Quic && x.1.role == Role::Server);
+    put("hasQuicListener", (e.quic_listener || quic).into());
+    put("pathMssP1Bytes", e.mss_p1.into());
+    put(
+        "handshakeRetransPerMille",
+        ratio(e.retrans, e.handshakes, 1_000).into(),
+    );
+    put("quicServerHandshakes", clamp(e.quic_handshakes).into());
+    put("quicRetries", clamp(e.quic_retries).into());
+    if e.by_class.iter().any(|&c| c > 0) {
+        let mut c = serde_json::Map::new();
+        for (name, v) in ["classical", "obsoleteDraft", "hybridMLKEM", "pureMLKEM"]
+            .iter()
+            .zip(e.by_class)
+        {
+            if v > 0 {
+                c.insert((*name).into(), clamp(v).into());
+            }
+        }
+        st.insert("handshakesByGroupClass".into(), Value::Object(c));
+    }
+    if e.handshakes > 0 {
+        st.insert(
+            "handshakesWithoutHybridOffer".into(),
+            clamp(e.no_offer).into(),
+        );
+    }
+    let nodes = m.cluster.workload_nodes(&s.key);
+    if !nodes.is_empty() {
+        let (mut passed, mut failed, mut unreported) = (0, Vec::new(), Vec::new());
+        for n in &nodes {
+            match m.cluster.guard.get(n) {
+                Some(KernelGuardSelfTest::Passed) => passed += 1,
+                Some(KernelGuardSelfTest::Failed) => failed.push(n.clone()),
+                _ => unreported.push(n.clone()),
+            }
+        }
+        failed.truncate(MAX_NODES);
+        unreported.truncate(MAX_NODES);
+        let mut kg = json!({ "passedNodes": passed });
+        if !failed.is_empty() {
+            kg["failedNodes"] = json!(failed);
+        }
+        if !unreported.is_empty() {
+            kg["unreportedNodes"] = json!(unreported);
+        }
+        st.insert("kernelGuard".into(), kg);
+    }
+    let mut tunnels = Vec::new();
+    for (t, name) in [(Tunnel::Hbone, "HBONE"), (Tunnel::Wireguard, "WireGuard")] {
+        let edges: Vec<_> = s.entries.iter().filter(|x| x.1.tunnel == t).collect();
+        if !edges.is_empty() {
+            // WireGuard uses Curve25519: KEM level 0 whatever runs inside.
+            let level = if t == Tunnel::Hbone {
+                edges.iter().map(|x| x.1.kem_level()).min().unwrap_or(0)
+            } else {
+                0
+            };
+            tunnels.push(json!({"type": name, "kemQuantumLevel": level, "edges": edges.len()}));
+        }
+    }
+    if !tunnels.is_empty() {
+        st.insert("tunnels".into(), tunnels.into());
+    }
+    if !e.legacy.is_empty() {
+        let callers: Vec<Value> = e
+            .legacy
+            .iter()
+            .map(|((id, g, v), (n, no_offer))| {
+                let mut c = json!({"identity": id, "namedGroup": g, "tlsVersion": v, "handshakes": clamp(*n)});
+                if *no_offer > 0 {
+                    c["withoutHybridOffer"] = clamp(*no_offer).into();
+                }
+                c
+            })
+            .collect();
+        st.insert("topBlockingLegacyCallers".into(), callers.into());
+    }
+    if let Some(w) = m.workloads.get(&s.key)
+        && !w.pending_marks.is_empty()
+    {
+        let marks: Vec<Value> = w
+            .pending_marks
+            .iter()
+            .map(|(k, (m, _))| mark_json(k, m))
+            .collect();
+        st.insert("pendingRatchetMarks".into(), marks.into());
+    }
+    if let Some((digest, uri)) = published {
+        st.insert("latestCbomDigest".into(), digest.clone().into());
+        st.insert("latestCbomOciUri".into(), uri.clone().into());
+    }
+    if last > 0 {
+        st.insert(
+            "observedAt".into(),
+            crate::rfc3339(i64::try_from(last).unwrap_or(0)).into(),
+        );
+    }
+    let mut st = Value::Object(st);
+    bound(&mut st);
+    st
+}
+
+fn mark_json(k: &EdgeKey, m: &Mark) -> Value {
+    let role = if k.role == Role::Server {
+        "server"
+    } else {
+        "client"
+    };
+    let mut v = json!({
+        "peer": k.peer, "role": role, "kemQuantumLevel": m.kem, "tlsVersion": m.tls,
+    });
+    if let Some(sig) = m.sig {
+        v["signatureQuantumLevel"] = sig.into();
+    }
+    v
+}
+
+/// Reads `pendingRatchetMarks` back. Only proxy access logs raise marks, so the transport is
+/// always TLS over TCP.
+pub fn pending_marks(status: &Value) -> Vec<(EdgeKey, Mark)> {
+    let level = |v: &Value| v.as_u64().and_then(|n| u8::try_from(n).ok());
+    let marks = status["pendingRatchetMarks"]
+        .as_array()
+        .into_iter()
+        .flatten();
+    marks
+        .filter_map(|v| {
+            let k = EdgeKey {
+                peer: v["peer"].as_str()?.to_owned(),
+                role: match v["role"].as_str()? {
+                    "server" => Role::Server,
+                    _ => Role::Client,
+                },
+                transport: Transport::TcpTls,
+                hbone: false,
+            };
+            let m = Mark {
+                kem: level(&v["kemQuantumLevel"])?,
+                sig: level(&v["signatureQuantumLevel"]),
+                tls: v["tlsVersion"]
+                    .as_u64()
+                    .and_then(|n| u16::try_from(n).ok())?,
+            };
+            Some((k, m))
+        })
+        .collect()
+}
+
+/// Drops node names, then legacy callers, until the status fits. Ratchet marks stay. One node name stays in each
+/// list, so a failed or missing self-test still blocks the `KernelGuard` check.
+fn bound(st: &mut Value) {
+    let size = |st: &Value| serde_json::to_vec(st).map_or(0, |b| b.len());
+    for (path, keep) in [
+        ("/kernelGuard/unreportedNodes", 1),
+        ("/kernelGuard/failedNodes", 1),
+        ("/topBlockingLegacyCallers", 0),
+    ] {
+        while size(st) > MAX_STATUS_BYTES {
+            match st.pointer_mut(path).and_then(Value::as_array_mut) {
+                Some(a) if a.len() > keep => {
+                    a.pop();
+                }
+                _ => break,
+            }
+        }
+    }
+}
+
+/// The apply body of the object with its spec and owner, without status.
+pub fn object(
+    key: &WorkloadKey,
+    namespace: &str,
+    owner: Option<(String, String, String, String)>,
+) -> Value {
+    let group = match key.kind.as_str() {
+        "Deployment" | "StatefulSet" | "DaemonSet" => "apps",
+        "Job" => "batch",
+        _ => "",
+    };
+    let mut o = json!({
+        "apiVersion": "valence.io/v1alpha1",
+        "kind": "WorkloadCryptoSummary",
+        "metadata": {"name": key.summary_name(), "namespace": namespace},
+        "spec": {"workloadRef": {"kind": key.kind, "name": key.name}},
+    });
+    if !group.is_empty() {
+        o["spec"]["workloadRef"]["group"] = group.into();
+    }
+    if let Some((api_version, kind, name, uid)) = owner {
+        o["metadata"]["ownerReferences"] =
+            json!([{"apiVersion": api_version, "kind": kind, "name": name, "uid": uid}]);
+    }
+    o
+}
+
+/// Decides which statuses to write. It keeps hashes, not the statuses, to save memory.
+#[derive(Default)]
+pub struct WritePolicy {
+    written: HashMap<WorkloadKey, Written>,
+}
+
+struct Written {
+    at: Secs,
+    /// `latestCbomDigest` and `pendingRatchetMarks`: a change is written at once.
+    urgent: u64,
+    /// Every field except `observedAt`.
+    content: u64,
+    all: u64,
+}
+
+impl Written {
+    fn of(st: &Value, at: Secs) -> Self {
+        let hash = |v: &str| {
+            let mut h = DefaultHasher::new();
+            v.hash(&mut h);
+            h.finish()
+        };
+        let urgent = [&st["latestCbomDigest"], &st["pendingRatchetMarks"]];
+        let mut content = st.clone();
+        if let Some(o) = content.as_object_mut() {
+            o.remove("observedAt");
+        }
+        Self {
+            at,
+            urgent: hash(&format!("{} {}", urgent[0], urgent[1])),
+            content: hash(&content.to_string()),
+            all: hash(&st.to_string()),
+        }
+    }
+}
+
+impl WritePolicy {
+    /// True when `st` should be written now. See the module documentation.
+    pub fn due(&self, key: &WorkloadKey, st: &Value, now: Secs, interval: Secs) -> bool {
+        let Some(old) = self.written.get(key) else {
+            return true;
+        };
+        let new = Written::of(st, now);
+        let elapsed = now.saturating_sub(old.at);
+        new.urgent != old.urgent
+            || (elapsed >= interval && new.content != old.content)
+            || (elapsed >= interval * 10 && new.all != old.all)
+    }
+
+    pub fn written(&mut self, key: &WorkloadKey, st: &Value, now: Secs) {
+        self.written.insert(key.clone(), Written::of(st, now));
+    }
+
+    pub fn forget(&mut self, keep: &BTreeSet<WorkloadKey>) {
+        self.written.retain(|k, _| keep.contains(k));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Limits, Posture};
+
+    #[test]
+    fn ratio_edges() {
+        assert_eq!(ratio(0, 0, 1000), 0);
+        assert_eq!(ratio(1, 3, 1000), 333);
+        assert_eq!(ratio(1, 2000, 1000), 1, "0.5 rounds up");
+        assert_eq!(ratio(1, 2001, 1000), 0);
+        assert_eq!(
+            ratio(20, 1000, 1000),
+            20,
+            "the operator default of round(1000 x 0.02)"
+        );
+        assert_eq!(ratio(u64::MAX, 1, 1000), i64::from(i32::MAX));
+        assert_eq!(ratio(5, 5, 10_000), 10_000);
+    }
+
+    #[test]
+    fn kernel_guard_and_size_bound() {
+        let mut m = Model::new(Limits::default(), "cluster.local");
+        let key = WorkloadKey::new("shop", "DaemonSet", "agent");
+        for i in 0..300 {
+            let node = format!("node-with-a-long-name-for-the-size-test-{i:03}");
+            m.cluster.upsert_pod(crate::model::PodInfo {
+                uid: format!("u{i}"),
+                namespace: "shop".into(),
+                name: format!("agent-{i}"),
+                node: node.clone(),
+                ips: vec![],
+                labels: Default::default(),
+                service_account: "agent".into(),
+                workload: key.clone(),
+                owner: None,
+                secrets: vec![],
+                sa_token: false,
+            });
+            let r = match i % 3 {
+                0 => KernelGuardSelfTest::Passed,
+                1 => KernelGuardSelfTest::Failed,
+                _ => KernelGuardSelfTest::Unspecified,
+            };
+            m.guard_result(&node, r);
+        }
+        let s = Snapshot {
+            key: key.clone(),
+            ..Snapshot::default()
+        };
+        let st = status(&m, &s, &Evidence::default(), None, 0);
+        assert!(serde_json::to_vec(&st).unwrap().len() <= MAX_STATUS_BYTES);
+        assert_eq!(st["kernelGuard"]["passedNodes"], 100);
+        assert!(
+            !st["kernelGuard"]["failedNodes"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            !st["kernelGuard"]["unreportedNodes"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(st["minObservedKemQuantumLevel"], 0);
+        assert!(
+            st.get("pathMssP1Bytes").is_none(),
+            "0 means no data and is omitted"
+        );
+    }
+
+    #[test]
+    fn evidence_fields_and_tunnels() {
+        let m = Model::new(Limits::default(), "cluster.local");
+        let p = |tunnel, group| Posture {
+            transport: Transport::TcpTls,
+            role: Role::Server,
+            tls_version: 0x0304,
+            cipher_suite: 0x1301,
+            named_group: group,
+            tunnel,
+            cert_sig_oid: String::new(),
+            ssh_kex: String::new(),
+            ssh_host_key_alg: String::new(),
+            quic_version: 0,
+        };
+        let s = Snapshot {
+            key: WorkloadKey::new("shop", "Deployment", "api"),
+            entries: vec![
+                (Some("a".into()), p(Tunnel::Hbone, 0x11EC), None),
+                (Some("b".into()), p(Tunnel::Hbone, 0x11ED), None),
+                (Some("c".into()), p(Tunnel::Wireguard, 0x11EC), None),
+                (None, p(Tunnel::None, 0x6399), None),
+            ],
+            ..Snapshot::default()
+        };
+        let e = Evidence {
+            handshakes: 1000,
+            retrans: 25,
+            psk: 1,
+            psk_ke: 0,
+            quic_handshakes: 10,
+            quic_retries: 9,
+            by_class: [10, 0, 990, 0],
+            mss_min: 1200,
+            mss_p1: 1380,
+            ..Evidence::default()
+        };
+        let st = status(
+            &m,
+            &s,
+            &e,
+            Some(&("sha256:ab".into(), "r@sha256:cd".into())),
+            1_797_757_200,
+        );
+        assert_eq!(st["handshakeRetransPerMille"], 25);
+        assert_eq!(st["pskResumptionRatioBps"], 10);
+        assert!(st.get("pskKeResumptionRatioBps").is_none());
+        assert_eq!(
+            (
+                st["pathMssP1Bytes"].clone(),
+                st["minObservedPathMssBytes"].clone()
+            ),
+            (1380.into(), 1200.into())
+        );
+        assert_eq!(
+            (
+                st["quicServerHandshakes"].clone(),
+                st["quicRetries"].clone()
+            ),
+            (10.into(), 9.into())
+        );
+        assert_eq!(
+            st["handshakesByGroupClass"],
+            json!({"classical": 10, "hybridMLKEM": 990})
+        );
+        assert_eq!(
+            st["tunnels"],
+            json!([{"type": "HBONE", "kemQuantumLevel": 3, "edges": 2}, {"type": "WireGuard", "kemQuantumLevel": 0, "edges": 1}])
+        );
+        assert_eq!(st["obsoleteDraftGroupsObserved"], true);
+        assert_eq!(st["observedAt"], "2026-12-20T09:00:00Z");
+        assert_eq!(
+            st["minObservedKemQuantumLevel"], 0,
+            "the draft group has level 0"
+        );
+    }
+
+    #[test]
+    fn write_policy() {
+        let key = WorkloadKey::new("shop", "Deployment", "api");
+        let mut w = WritePolicy::default();
+        let a = json!({"minObservedKemQuantumLevel": 3, "observedAt": "t1"});
+        assert!(w.due(&key, &a, 100, 60));
+        w.written(&key, &a, 100);
+        let b = json!({"minObservedKemQuantumLevel": 0, "observedAt": "t1"});
+        assert!(!w.due(&key, &b, 159, 60), "at most once per interval");
+        assert!(w.due(&key, &b, 160, 60));
+        let c = json!({"minObservedKemQuantumLevel": 3, "observedAt": "t2"});
+        assert!(
+            !w.due(&key, &c, 160, 60),
+            "observedAt alone waits for ten intervals"
+        );
+        assert!(w.due(&key, &c, 700, 60));
+        assert!(!w.due(&key, &a, 700, 60), "no write without a change");
+        let p = json!({"minObservedKemQuantumLevel": 3, "observedAt": "t1", "latestCbomDigest": "sha256:1"});
+        assert!(w.due(&key, &p, 101, 60), "a publication is written at once");
+    }
+}

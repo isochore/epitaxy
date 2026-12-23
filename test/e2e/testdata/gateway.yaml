@@ -1,0 +1,90 @@
+# SPDX-License-Identifier: Apache-2.0
+# A Gateway that terminates TLS, with the two objects that a user writes for Valence: the SDS Secret
+# and the csi.valence.io volume in the EnvoyProxy.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata: {name: edge, namespace: {{.NS}}}
+spec:
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyService: {name: {{.NS}}, type: ClusterIP}
+      envoyDeployment:
+        replicas: 2
+        pod:
+          volumes:
+          - name: valence-sds
+            csi:
+              driver: csi.valence.io
+              volumeAttributes: {mode: sds, policy: {{.NS}}/edge}
+        container:
+          resources: {requests: {cpu: 20m, memory: 64Mi}}
+          volumeMounts:
+          - {name: valence-sds, mountPath: /var/run/valence/sds}
+---
+apiVersion: v1
+kind: Secret
+metadata: {name: valence-sds, namespace: {{.NS}}}
+type: gateway.envoyproxy.io/sds
+stringData:
+  url: unix:///var/run/valence/sds/sds.sock
+  secretName: valence/{{.NS}}/edge/baseline
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata: {name: edge, namespace: {{.NS}}}
+spec:
+  gatewayClassName: e2e
+  infrastructure:
+    parametersRef: {group: gateway.envoyproxy.io, kind: EnvoyProxy, name: edge}
+  listeners:
+  - name: https
+    port: 443
+    protocol: HTTPS
+    hostname: edge.example.com
+    tls: {mode: Terminate, certificateRefs: [{name: valence-sds}]}
+---
+# The state before the migration: Envoy Gateway v1.10 offers X25519MLKEM768 by default.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: ClientTrafficPolicy
+metadata: {name: classical, namespace: {{.NS}}}
+spec:
+  targetRefs: [{group: gateway.networking.k8s.io, kind: Gateway, name: edge}]
+  tls: {ecdhCurves: [X25519, P-256]}
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: HTTPRouteFilter
+metadata: {name: ok, namespace: {{.NS}}}
+spec:
+  directResponse: {statusCode: 200, body: {type: Inline, inline: ok}}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: {name: edge, namespace: {{.NS}}}
+spec:
+  parentRefs: [{name: edge}]
+  rules:
+  - filters:
+    - type: ExtensionRef
+      extensionRef: {group: gateway.envoyproxy.io, kind: HTTPRouteFilter, name: ok}
+---
+apiVersion: valence.io/v1alpha1
+kind: CryptoMigrationPolicy
+metadata: {name: edge, namespace: {{.NS}}}
+spec:
+  targetRefs: [{group: gateway.networking.k8s.io, kind: Gateway, name: edge, sectionName: https}]
+  targetProfile:
+    certificateStrategy: ClassicalCertWithHybridKEM
+    preferredTlsGroups: [X25519MLKEM768]
+  credentialBindings:
+    deliveryMode: EnvoySds
+    classicalFallbackIssuerRef: {name: e2e-ecdsa-ca, kind: ClusterIssuer, group: cert-manager.io}
+    stekDrainDuration: 30s
+  rolloutStrategy:
+    executionMode: DownstreamListenerWeighted
+    canaryStepsPercent: [50, 98]
+    stepSoakDuration: 15s
+    breakerWindow: 30s
+    minCanarySampleHandshakes: 50
+    minBaselineSampleHandshakes: 50
+  downgradeProtection: {mode: ProxyReject}

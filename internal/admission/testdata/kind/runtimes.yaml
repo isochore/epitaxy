@@ -1,0 +1,116 @@
+# SPDX-License-Identifier: Apache-2.0
+# One server per runtime that the pod webhook configures, each selected by a policy.
+# The *-plain pods run the same images without a policy, as the control.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: rt
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tls
+  namespace: rt
+spec:
+  selector:
+    serves: tls
+  ports:
+  - port: 8443
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: openssl
+  namespace: rt
+spec:
+  selector:
+    matchLabels: {app: openssl}
+  template:
+    metadata:
+      labels: {app: openssl, serves: tls}
+    spec:
+      containers:
+      - name: server
+        image: valence-openssl-peer:wt-operator-admission
+        imagePullPolicy: Never
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: jdk
+  namespace: rt
+spec:
+  selector:
+    matchLabels: {app: jdk}
+  template:
+    metadata:
+      labels: {app: jdk, serves: tls}
+    spec:
+      containers:
+      - name: server
+        image: JDK_IMAGE
+        command: ["sh", "-c", "keytool -genkeypair -alias k -keyalg EC -groupname secp256r1 -dname CN=jdk -validity 2 -storetype PKCS12 -keystore /tmp/ks.p12 -storepass changeit && exec java /src/Server.java"]
+        volumeMounts:
+        - {name: src, mountPath: /src}
+      volumes:
+      - name: src
+        configMap:
+          name: jdk-server
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: golang
+  namespace: rt
+spec:
+  selector:
+    matchLabels: {app: golang}
+  template:
+    metadata:
+      labels: {app: golang, serves: tls}
+    spec:
+      containers:
+      - name: server
+        image: valence-tlspeer:wt-operator-admission
+        imagePullPolicy: Never
+        args: ["serve"]
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: openssl-plain
+  namespace: rt
+spec:
+  containers:
+  - name: server
+    image: valence-openssl-peer:wt-operator-admission
+    imagePullPolicy: Never
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: jdk-plain
+  namespace: rt
+spec:
+  containers:
+  - name: server
+    image: JDK_IMAGE
+    command: ["sh", "-c", "keytool -genkeypair -alias k -keyalg EC -groupname secp256r1 -dname CN=jdk -validity 2 -storetype PKCS12 -keystore /tmp/ks.p12 -storepass changeit && exec java /src/Server.java"]
+    volumeMounts:
+    - {name: src, mountPath: /src}
+  volumes:
+  - name: src
+    configMap:
+      name: jdk-server
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: golang-plain
+  namespace: rt
+spec:
+  containers:
+  - name: server
+    image: valence-tlspeer:wt-operator-admission
+    imagePullPolicy: Never
+    args: ["serve"]

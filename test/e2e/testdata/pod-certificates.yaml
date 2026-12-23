@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: Apache-2.0
+# Native pods with kubelet-generated keys. The pod webhook adds the volume, so the test scales up when
+# the policy selects the pods.
+apiVersion: v1
+kind: Service
+metadata: {name: shop, namespace: {{.NS}}}
+spec:
+  selector: {app: shop}
+  ports: [{name: https, port: 8443}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: shop, namespace: {{.NS}}}
+spec:
+  replicas: 0
+  selector: {matchLabels: {app: shop}}
+  template:
+    metadata: {labels: {app: shop}}
+    spec:
+      containers:
+      - name: server
+        image: {{.Peer}}
+        args: [serve, "-groups=x25519,secp256r1"]
+        resources: {requests: {cpu: 5m, memory: 16Mi}}
+        readinessProbe: {tcpSocket: {port: 8443}, periodSeconds: 2}
+---
+apiVersion: valence.io/v1alpha1
+kind: CryptoMigrationPolicy
+metadata: {name: shop, namespace: {{.NS}}}
+spec:
+  workloadSelector: {matchLabels: {app: shop}}
+  targetProfile:
+    certificateStrategy: ClassicalCertWithHybridKEM
+    preferredTlsGroups: [X25519MLKEM768]
+  credentialBindings:
+    deliveryMode: ControlPlanePodCertificateRequest
+    classicalFallbackIssuerRef: {name: e2e-ecdsa-ca, kind: ClusterIssuer, group: cert-manager.io}
+  rolloutStrategy:
+    executionMode: ReplicaCanary
+    canaryStepsPercent: [50]
+    stepSoakDuration: 15s
+    breakerWindow: 30s
+    minCanarySampleHandshakes: 50
+    minBaselineSampleHandshakes: 50
+  downgradeProtection: {mode: SocketReset}

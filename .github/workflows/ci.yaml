@@ -1,0 +1,87 @@
+# SPDX-License-Identifier: Apache-2.0
+name: CI
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  make:
+    name: make ${{ matrix.target }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        # The drain gives Envoy containers a socket of the host, so it cannot run in the container below.
+        target: [verify-generate, verify-tidy, lint, test, test-chart, vuln, faults FAULT=drain]
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: go.mod
+        cache-dependency-path: |
+          go.sum
+          hack/tools/go.sum
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          target
+          bin/cargo-audit-*
+        key: cargo-${{ matrix.target }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+    # crates/probe compiles its BPF object and links libelf, zlib and zstd statically.
+    - run: sudo apt-get install -y --no-install-recommends clang libelf-dev zlib1g-dev libzstd-dev
+    - run: make ${{ matrix.target }}
+
+  bpf:
+    name: make ${{ matrix.target }} (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [test-bpf, test-kernels, test-probe, interop, faults FAULT=net, faults FAULT=attacks]
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    # hack/test-kernels.sh uses KVM when the runner exposes it, and TCG otherwise.
+    - run: if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; fi
+    - run: hack/ci-linux.sh make ${{ matrix.target }}
+
+  # The short container suites. e2e.yaml has the slow ones.
+  suites:
+    name: make ${{ matrix.target }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [test-agent-root, test-agent-envoy, test-agent-kind, test-probe-kind, test-apiserver-kind, test-cbom-kind, test-cbom-registry]
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: go.mod
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          target
+        key: cargo-suite-${{ matrix.target }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+    - name: Install the libraries that valence-probe links
+      if: matrix.target == 'test-probe-kind'
+      run: sudo apt-get install -y --no-install-recommends clang libelf-dev zlib1g-dev libzstd-dev
+    - run: hack/ci-tools.sh
+    - run: make ${{ matrix.target }}

@@ -1,0 +1,265 @@
+// SPDX-License-Identifier: Apache-2.0
+
+syntax = "proto3";
+
+package valence.agility.v1;
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/empty.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/isoyuki/valence/proto/valence/agility/v1;agilityv1";
+
+service TelemetryIngest { rpc Report(stream CryptoTelemetryBatch) returns (TelemetryAck); }  // probe to engine leader
+service CohortFeed { rpc Watch(CohortWatchRequest) returns (stream CohortSlice); }         // operator from engine leader
+service AgentSync { rpc Sync(stream AgentMessage) returns (stream OperatorMessage); }      // agent dials operator leader
+service NodeLocal { rpc Outcomes(stream CanaryOutcome) returns (google.protobuf.Empty); }  // probe to agent, same node
+
+enum TrafficCohort { TRAFFIC_COHORT_UNSPECIFIED = 0; TRAFFIC_COHORT_BASELINE = 1; TRAFFIC_COHORT_CANARY = 2; }
+enum Transport { TRANSPORT_UNSPECIFIED = 0; TRANSPORT_TCP_TLS = 1; TRANSPORT_QUIC = 2; TRANSPORT_SSH = 3; }
+enum Role { ROLE_UNSPECIFIED = 0; ROLE_CLIENT = 1; ROLE_SERVER = 2; }
+// Values match the kernel group_class byte. Unknown codepoints are classical.
+enum GroupClass {
+  GROUP_CLASS_CLASSICAL = 0; GROUP_CLASS_OBSOLETE_DRAFT = 1; GROUP_CLASS_HYBRID_MLKEM = 2; GROUP_CLASS_PURE_MLKEM = 3;
+}
+enum Tunnel { TUNNEL_NONE = 0; TUNNEL_HBONE = 1; TUNNEL_WIREGUARD = 2; }
+// CREDENTIAL_SLOT_TELEMETRY_CLIENT: client certificate from the Valence internal CA, SDS resource valence/telemetry-client.
+enum CredentialSlot {
+  CREDENTIAL_SLOT_UNSPECIFIED = 0; CREDENTIAL_SLOT_CLASSICAL = 1; CREDENTIAL_SLOT_PQC = 2; CREDENTIAL_SLOT_TELEMETRY_CLIENT = 3;
+}
+enum MigrationStage {
+  MIGRATION_STAGE_UNSPECIFIED = 0; MIGRATION_STAGE_OBSERVE = 1; MIGRATION_STAGE_PREFLIGHT = 2;
+  MIGRATION_STAGE_HYBRID_CANARY = 3; MIGRATION_STAGE_HYBRID_ENFORCED = 4; MIGRATION_STAGE_TRUST_SYNC = 5;
+  MIGRATION_STAGE_PURE_PQC_CANARY = 6; MIGRATION_STAGE_PURE_PQC_ENFORCED = 7; MIGRATION_STAGE_ROLLED_BACK = 8;
+}
+// Results of the generation fence.
+enum StageResult {
+  STAGE_RESULT_UNSPECIFIED = 0; STAGE_RESULT_APPLIED = 1; STAGE_RESULT_IDEMPOTENT = 2; STAGE_RESULT_STALE = 3;
+  STAGE_RESULT_CONFLICT = 4; STAGE_RESULT_TRIPPED = 5; STAGE_RESULT_ZERO_GENERATION = 6; STAGE_RESULT_APPLY_FAILED = 7;
+}
+
+message CryptoTelemetryBatch {
+  string node_name = 1;
+  google.protobuf.Timestamp window_start = 2;
+  google.protobuf.Timestamp window_end = 3;
+  repeated FlowCryptoSummary flows = 4;
+  ProbeCounters counters = 5;
+  KernelGuardSelfTest kernel_guard_self_test = 6;  // result of the loopback self-test of the kernel guard
+  repeated WorkloadCertificate certificates = 7;   // deep discovery only; such a batch has no flows
+}
+enum KernelGuardSelfTest {
+  KERNEL_GUARD_SELF_TEST_UNSPECIFIED = 0;  // the probe has not run the self-test
+  KERNEL_GUARD_SELF_TEST_PASSED = 1;
+  KERNEL_GUARD_SELF_TEST_FAILED = 2;
+}
+message ProbeCounters {
+  uint64 ringbuf_dropped_events = 1; uint64 capture_truncated = 2; uint64 cursor_desync = 3;
+  uint64 missed_on_listener = 4; uint64 quic_flows_evicted = 5;
+}
+
+// One entry per aggregation key and window. The key is workload_namespace, workload_kind, workload_name,
+// peer_identity, peer_address, cohort, transport, role, tls_version, cipher_suite, named_group, group_class, tunnel,
+// cert_sig_oid, jwt_alg, policy_namespace, policy_name, rollout_generation, ssh_kex, ssh_host_key_alg and
+// quic_version.
+// Counters add up. The group lists are unions.
+message FlowCryptoSummary {
+  string workload_namespace = 1;
+  string workload_name = 2;                  // owner workload, or the node name for kind Host
+  string peer_identity = 3;                  // "<namespace>/<pod>", a SPIFFE ID from proxy logs, or a /24 or /48 prefix
+  TrafficCohort cohort = 4;                  // rollout cohort of the pod, which the breaker compares
+  uint32 tls_version = 5;                    // negotiated, for example 0x0304
+  uint32 cipher_suite = 6;                   // for example 0x1302 TLS_AES_256_GCM_SHA384
+  uint32 named_group = 7;                    // selected, for example 0x11EC X25519MLKEM768
+  repeated uint32 caller_offered_groups = 8; // union of the offered codepoints of class 1 to 3 groups
+  string cert_sig_oid = 9;                   // leaf signature algorithm, for example "2.16.840.1.101.3.4.3.18"
+  string jwt_alg = 10;                       // for example "ES256" or "ML-DSA-65"
+  bool is_quic_listener = 11;                // the workload answered at least one QUIC Initial
+  uint32 min_observed_mss_bytes = 12;        // minimum current MSS (mss_cache) in the window
+  uint64 handshake_success_count = 13;       // outcome OK
+  uint64 prefix_capped_handshake_count = 14; // denominator after the per-prefix quota
+  uint64 psk_resumed_count = 15;
+  uint64 hello_retry_count = 16;             // TLS HelloRetryRequest messages; QUIC Retry is field 40
+  uint64 post_sh_abort_count = 17;           // abort outcomes after ServerHello
+  uint64 handshake_retrans_count = 18;       // retransmitted segments before the outcome, and first segments that did not arrive
+  uint64 prefix_capped_failure_count = 19;   // numerator after the per-prefix quota, never above field 14
+  map<uint32, uint64> alert_counts_by_desc = 20;  // key 255: encrypted alert, description unknown
+  Transport transport = 21;
+  Role role = 22;
+  GroupClass group_class = 23;
+  Tunnel tunnel = 24;
+  string workload_kind = 25;                 // Deployment, StatefulSet, DaemonSet, Job, Pod or Host
+  string policy_name = 26;                   // empty when no policy selects the workload
+  uint64 rollout_generation = 27;            // policy generation at outcome time
+  uint64 abort_client_alert_count = 28;
+  uint64 abort_server_alert_count = 29;
+  uint64 abort_close_count = 30;
+  uint64 outcome_unknown_count = 31;
+  uint64 guard_blocked_count = 32;
+  uint64 capture_truncated_count = 33;
+  string ssh_kex = 34;                       // for example "mlkem768x25519-sha256"
+  string ssh_host_key_alg = 35;
+  repeated uint32 offered_groups = 36;       // GREASE removed, at most 64 values
+  repeated uint32 key_share_groups = 37;
+  uint64 psk_ke_count = 38;                  // PSK resumptions without a new key exchange
+  bool downgrade_sentinel = 39;
+  uint64 quic_retry_count = 40;              // QUIC Retry packets that the server sent, role server only
+  string policy_namespace = 41;              // namespace of policy_name; the Envoy pods of a Gateway run elsewhere
+  uint32 quic_version = 42;                  // negotiated QUIC version, for example 1 or 0x6b3343cf; 0 for other transports
+  repeated CertificateSummary server_certificates = 43;  // TLS 1.2 plaintext chain of the server, leaf first, at most 4
+  // Address of a peer that is not a pod of this node, 4 or 16 bytes. The probe knows only the pods of its
+  // node; the engine finds a pod of another node by this address, and does not keep the address.
+  bytes peer_address = 44;
+}
+// Facts of one certificate that the probe read from a plaintext TLS 1.2 Certificate message.
+message CertificateSummary {
+  string signature_algorithm_oid = 1;
+  string public_key_algorithm_oid = 2;       // SubjectPublicKeyInfo algorithm
+  string public_key_curve_oid = 3;           // named curve of an EC key, else empty
+  uint32 public_key_bits = 4;                // RSA modulus size; 0 where the algorithm fixes the size
+  google.protobuf.Timestamp not_before = 5;
+  google.protobuf.Timestamp not_after = 6;
+  string subject = 7;                        // RFC 4514 string, at most 256 bytes
+  string issuer = 8;                         // RFC 4514 string, at most 256 bytes
+  bytes sha256_fingerprint = 9;              // SHA-256 of the DER certificate
+  bool is_ca = 10;
+  uint32 key_usage = 11;                     // named bit n of the KeyUsage extension is 1 << n; 0 when absent
+  repeated string subject_alt_names = 12;    // "DNS:", "URI:" or "IP:" and the name, at most 8 of 256 bytes
+}
+// Where deep discovery read a certificate.
+enum CertificateOrigin {
+  CERTIFICATE_ORIGIN_UNSPECIFIED = 0;
+  CERTIFICATE_ORIGIN_MOUNT = 1;              // a certificate file in a volume of the pod
+  CERTIFICATE_ORIGIN_UPROBE = 2;             // the TLS library of a pod process
+}
+enum CertificateUse {
+  CERTIFICATE_USE_UNSPECIFIED = 0;
+  CERTIFICATE_USE_OWN = 1;                   // the workload has it for its own authentication
+  CERTIFICATE_USE_PEER = 2;                  // a server presented it to the workload
+}
+// One certificate chain of a workload. The probe repeats all chains that it knows every 20 s.
+message WorkloadCertificate {
+  string workload_namespace = 1;
+  string workload_kind = 2;
+  string workload_name = 3;
+  CertificateOrigin origin = 4;
+  CertificateUse use = 5;
+  repeated CertificateSummary chain = 6;     // leaf first, at most 4
+}
+message TelemetryAck { uint64 accepted_flows = 1; uint64 late_flows = 2; }  // late: the window was closed
+
+message CohortWatchRequest { string policy_namespace = 1; string policy_name = 2; uint64 min_generation = 3; }
+message CohortCounts {
+  uint64 handshakes = 1; uint64 failures = 2; uint64 unknown = 3; uint64 post_sh_aborts = 4;
+  // Completed TLS and QUIC server handshakes with a key exchange whose caller offered a group of class 2 or 3.
+  // The offer is known per flow summary, so when callers of one summary differ, all its handshakes count.
+  uint64 hybrid_offered = 5;
+  // The part of hybrid_offered that negotiated a group of class 2 or 3.
+  uint64 hybrid_negotiated = 6;
+}
+message CohortSlice {
+  string policy_namespace = 1; string policy_name = 2; uint64 rollout_generation = 3;
+  google.protobuf.Timestamp window_start = 4; google.protobuf.Timestamp window_end = 5;
+  CohortCounts baseline = 6; CohortCounts canary = 7; uint32 reporting_nodes = 8;
+  // Handshakes that proxy access logs attribute to a valence-canary filter chain of the policy.
+  // DownstreamListenerWeighted only. It proves that Envoy runs the canary chain.
+  uint64 proxy_canary_chain_handshakes = 9;
+  // The part of proxy_canary_chain_handshakes that negotiated a group of class 2 or 3.
+  uint64 proxy_canary_chain_hybrid_handshakes = 10;
+}
+
+message AgentMessage {
+  oneof msg {
+    AgentHello hello = 1; IssueRequest issue_request = 2; StageAck stage_ack = 3; FuseTripped fuse_tripped = 4;
+    CredentialReload credential_reload = 5;
+  }
+}
+message AgentHello {
+  string node_name = 1;
+  string token = 2;                          // bound token, audience valence-operator
+  string agent_version = 3;
+  repeated FenceSnapshot fences = 4;         // persisted fence state, one per policy
+}
+message FenceSnapshot {
+  string policy_namespace = 1; string policy_name = 2; uint64 generation = 3;
+  uint64 tripped_generation = 4;             // 0 when not tripped
+  bytes payload_digest = 5;
+  string policy_uid = 6;                     // of the directive that the fence accepted
+}
+message IssueRequest {
+  string request_id = 1; string pod_uid = 2; string policy_namespace = 3; string policy_name = 4;
+  CredentialSlot slot = 5;
+  string csr_pem = 6;                        // PKCS#10, signed with the key that the agent generated
+}
+message StageAck {
+  string policy_namespace = 1; string policy_name = 2; uint64 generation = 3; StageResult result = 4;
+  uint64 active_generation = 5; uint64 tripped_generation = 6; string detail = 7; string policy_uid = 8;
+}
+message FuseTripped {
+  string policy_namespace = 1; string policy_name = 2;
+  uint64 generation = 3;                     // generation of the evidence
+  uint32 distinct_failed_prefixes = 4; uint64 failures = 5; uint64 attempts = 6;
+  google.protobuf.Duration window = 7; google.protobuf.Timestamp tripped_at = 8;
+  string policy_uid = 9;
+}
+// PreFlight check CredentialReload: one report per ValenceCsiEphemeral volume and PREFLIGHT generation.
+message CredentialReload {
+  string policy_namespace = 1; string policy_name = 2; uint64 generation = 3; string pod_uid = 4;
+  google.protobuf.Timestamp rotated_at = 5;
+  google.protobuf.Timestamp opened_at = 6;   // first open of the new tls.crt; unset when no process opened it within 5 min
+}
+
+message OperatorMessage {
+  oneof msg { StageDirective stage_directive = 1; IssueResponse issue_response = 2; PodBindings pod_bindings = 3; }
+}
+message StageDirective {
+  string policy_namespace = 1; string policy_name = 2;
+  uint64 generation = 3;                     // 0 is reserved
+  bytes payload_digest = 4;                  // SHA-256 of the directive with this field empty; opaque to the agent
+  MigrationStage stage = 5;
+  DownstreamCohortHashConfig cohort_hash = 6;
+  SdsResourcePlan sds_plan = 7;
+  EpochStekRing stek_ring = 8;
+  FuseParameters fuse = 9;
+  uint64 acknowledged_trip_generation = 10;  // clears a trip at or below it; 0 means none
+  bool elide_intermediate_ca = 11;
+  reserved 12;                               // pod bindings travel in PodBindings, outside the fence
+  string pqc_signature_algorithm = 13;       // targetSignatureAlgorithm, the key type of CREDENTIAL_SLOT_PQC
+  string policy_uid = 14;                    // generations count per policy object: another UID starts a new fence
+}
+message DownstreamCohortHashConfig {
+  uint64 seed = 1;                           // Envoy consistent_hashing seed
+  uint32 canary_weight_bps = 2;              // 0 to 9800 in canary stages, 10000 in enforced stages
+}
+message SdsResource {
+  string name = 1;                           // valence/<namespace>/<policy>/<cohort>
+  CredentialSlot slot = 2;
+  CredentialSlot fallback_slot = 3;          // served under the same name after a fuse trip
+}
+message SdsResourcePlan { repeated SdsResource resources = 1; }
+message StekKey { uint64 epoch = 1; bytes key = 2; }  // key: 80 bytes, as Envoy requires
+message EpochStekRing {
+  StekKey active = 1; repeated StekKey draining = 2;
+  google.protobuf.Timestamp drain_start = 3; google.protobuf.Duration drain_duration = 4;
+}
+message FuseParameters { uint32 distinct_prefixes = 1; google.protobuf.Duration window = 2; uint32 min_failure_ratio_bps = 3; }
+// All bindings of one policy for the pods on the agent node. Each message replaces the earlier state.
+// It has no generation and is not part of payload_digest, so a pod change starts no rollout generation.
+message PodBindings { string policy_namespace = 1; string policy_name = 2; repeated PodBinding pods = 3; }
+// spiffe_id and dns_names are the identities that each CSR for the pod MUST contain.
+message PodBinding {
+  string pod_uid = 1; TrafficCohort cohort = 2; string spiffe_id = 3; repeated string dns_names = 4;
+  // PEM certificate list with one path per CERTIFICATE PROPERTIES block (draft-ietf-tls-trust-anchor-ids-08
+  // section 7.3) for the current key of CREDENTIAL_SLOT_PQC. The agent ignores a list for another key. Empty: none.
+  string pqc_credential_list_pem = 5;
+}
+message IssueResponse {
+  string request_id = 1; string pod_uid = 2; CredentialSlot slot = 3;
+  string certificate_chain_pem = 4; string trust_bundle_pem = 5;
+  google.protobuf.Timestamp not_after = 6;
+  string error = 7;                          // empty on success
+}
+message CanaryOutcome {
+  string policy_namespace = 1; string policy_name = 2; uint64 rollout_generation = 3;
+  bytes remote_addr = 4;                     // 4 or 16 bytes
+  bool post_sh_abort = 5; google.protobuf.Timestamp at = 6;
+}

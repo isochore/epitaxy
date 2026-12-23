@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: Apache-2.0
+# Gateway listener that terminates TLS. Envoy serves dual-stack certificates through SDS.
+apiVersion: valence.io/v1alpha1
+kind: CryptoMigrationPolicy
+metadata:
+  name: payments-gateway
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: payments
+    sectionName: https
+  targetProfile:
+    preferredTlsGroups: [X25519MLKEM768, MLKEM1024]
+    certificateStrategy: DualStackECDSAAndMLDSA
+    targetSignatureAlgorithm: ML-DSA-65
+  credentialBindings:
+    deliveryMode: EnvoySds
+    pqcIssuerRef:
+      name: mldsa65-ca
+      kind: Issuer
+      group: cert-manager.io
+    classicalFallbackIssuerRef:
+      name: ecdsa-p256-ca
+      kind: Issuer
+      group: cert-manager.io
+  rolloutStrategy:
+    executionMode: DownstreamListenerWeighted
+  downgradeProtection:
+    mode: ProxyReject
+    exemptions:
+    - sourceCIDRs: [203.0.113.0/24]

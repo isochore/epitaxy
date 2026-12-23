@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "wire-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+wire = { path = ".." }
+
+# cargo-fuzz builds with flags of its own, so this crate stays out of the main workspace.
+[workspace]
+
+[[bin]]
+name = "tls_chunks"
+path = "fuzz_targets/tls_chunks.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ssh_stream"
+path = "fuzz_targets/ssh_stream.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "quic_datagrams"
+path = "fuzz_targets/quic_datagrams.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "x509"
+path = "fuzz_targets/x509.rs"
+test = false
+doc = false
+bench = false

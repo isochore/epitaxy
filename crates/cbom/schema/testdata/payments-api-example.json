@@ -1,0 +1,105 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.7",
+  "serialNumber": "urn:uuid:6a1f3c2e-9b4d-5e8f-a0b1-c2d3e4f5a6b7",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-20T09:00:00Z",
+    "component": {
+      "type": "application", "bom-ref": "workload/payments-prod/Deployment/payments-api",
+      "group": "payments-prod", "name": "payments-api",
+      "properties": [
+        { "name": "valence:workload:kind", "value": "Deployment" },
+        { "name": "valence:posture:digest", "value": "sha256:2d7f1c9a0b3e4d5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7" }
+      ]
+    }
+  },
+  "components": [
+    {
+      "type": "cryptographic-asset", "bom-ref": "protocol/payments-api/1", "name": "TLSv1.3",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls", "version": "1.3",
+          "cipherSuites": [ {
+            "name": "TLS_AES_128_GCM_SHA256", "algorithms": ["algorithm/aes-128-gcm"], "identifiers": ["0x13", "0x01"],
+            "tlsGroups": ["X25519MLKEM768"], "tlsSignatureSchemes": ["mldsa65"]
+          } ],
+          "relatedCryptographicAssets": [
+            { "type": "algorithm", "ref": "algorithm/x25519mlkem768" },
+            { "type": "certificate", "ref": "certificate/9c2e4f6a8b0d1e3f" }
+          ]
+        }
+      },
+      "properties": [
+        { "name": "valence:role", "value": "server" },
+        { "name": "valence:edge:peer", "value": "spiffe://cluster.local/ns/payments-prod/sa/checkout" },
+        { "name": "valence:tunnel", "value": "none" },
+        { "name": "valence:fips:mode", "value": "Standard" }
+      ]
+    },
+    {
+      "type": "cryptographic-asset", "bom-ref": "algorithm/x25519mlkem768", "name": "X25519MLKEM768",
+      "cryptoProperties": { "assetType": "algorithm", "algorithmProperties": {
+        "primitive": "combiner", "cryptoFunctions": ["keygen", "encapsulate", "decapsulate"],
+        "classicalSecurityLevel": 128, "nistQuantumSecurityLevel": 3 } },
+      "properties": [
+        { "name": "valence:tls:namedGroup", "value": "0x11EC" },
+        { "name": "valence:hybrid:secretOrder", "value": "ML-KEM-768,X25519" }
+      ]
+    },
+    {
+      "type": "cryptographic-asset", "bom-ref": "algorithm/ml-kem-768", "name": "ML-KEM-768",
+      "cryptoProperties": { "assetType": "algorithm", "algorithmProperties": {
+        "primitive": "kem", "algorithmFamily": "ML-KEM", "parameterSetIdentifier": "768",
+        "cryptoFunctions": ["keygen", "encapsulate", "decapsulate"],
+        "classicalSecurityLevel": 192, "nistQuantumSecurityLevel": 3 } }
+    },
+    {
+      "type": "cryptographic-asset", "bom-ref": "algorithm/x25519", "name": "X25519",
+      "cryptoProperties": { "assetType": "algorithm", "algorithmProperties": {
+        "primitive": "key-agree", "algorithmFamily": "ECDH", "ellipticCurve": "other/Curve25519",
+        "cryptoFunctions": ["keygen", "keyderive"], "classicalSecurityLevel": 128, "nistQuantumSecurityLevel": 0 } }
+    },
+    {
+      "type": "cryptographic-asset", "bom-ref": "algorithm/aes-128-gcm", "name": "AES-128-GCM",
+      "cryptoProperties": { "assetType": "algorithm", "algorithmProperties": {
+        "primitive": "ae", "algorithmFamily": "AES", "parameterSetIdentifier": "128", "mode": "gcm",
+        "cryptoFunctions": ["encrypt", "decrypt"], "classicalSecurityLevel": 128, "nistQuantumSecurityLevel": 1 } }
+    },
+    {
+      "type": "cryptographic-asset", "bom-ref": "algorithm/ml-dsa-65", "name": "ML-DSA-65",
+      "cryptoProperties": { "assetType": "algorithm", "oid": "2.16.840.1.101.3.4.3.18", "algorithmProperties": {
+        "primitive": "signature", "algorithmFamily": "ML-DSA", "parameterSetIdentifier": "65",
+        "cryptoFunctions": ["sign", "verify"], "classicalSecurityLevel": 192, "nistQuantumSecurityLevel": 3 } }
+    },
+    {
+      "type": "cryptographic-asset", "bom-ref": "certificate/9c2e4f6a8b0d1e3f", "name": "payments-api leaf",
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "serialNumber": "5f3a9c0d21e7", "subjectName": "CN=payments-api.payments-prod.svc",
+          "issuerName": "CN=internal-mldsa65-ca", "certificateFormat": "X.509",
+          "notValidBefore": "2026-12-20T00:00:00Z", "notValidAfter": "2026-12-21T00:00:00Z",
+          "fingerprint": { "alg": "SHA-256", "content": "9c2e4f6a8b0d1e3f5a7c9e1b3d5f7a9c0e2f4a6b8d0c1e3f5a7b9d1f3e5a7c9b" },
+          "certificateExtensions": [
+            { "commonExtensionName": "keyUsage", "commonExtensionValue": "digitalSignature" },
+            { "commonExtensionName": "subjectAlternativeName",
+              "commonExtensionValue": "URI:spiffe://cluster.local/ns/payments-prod/sa/payments-api" }
+          ],
+          "relatedCryptographicAssets": [
+            { "type": "signatureAlgorithm", "ref": "algorithm/ml-dsa-65" },
+            { "type": "publicKeyAlgorithm", "ref": "algorithm/ml-dsa-65" }
+          ]
+        }
+      }
+    }
+  ],
+  "dependencies": [
+    { "ref": "workload/payments-prod/Deployment/payments-api", "dependsOn": ["protocol/payments-api/1"] },
+    { "ref": "protocol/payments-api/1",
+      "dependsOn": ["algorithm/x25519mlkem768", "algorithm/aes-128-gcm", "certificate/9c2e4f6a8b0d1e3f"] },
+    { "ref": "algorithm/x25519mlkem768", "dependsOn": ["algorithm/ml-kem-768", "algorithm/x25519"] },
+    { "ref": "certificate/9c2e4f6a8b0d1e3f", "dependsOn": ["algorithm/ml-dsa-65"] }
+  ]
+}

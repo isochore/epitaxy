@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Feature request
+description: Propose a change to Valence.
+labels: [kind/feature]
+body:
+- type: textarea
+  id: problem
+  attributes:
+    label: Problem
+    description: What you cannot do today, and why it matters to your cluster.
+  validations:
+    required: true
+- type: textarea
+  id: proposal
+  attributes:
+    label: Proposal
+    description: The change that you propose.
+  validations:
+    required: true
+- type: textarea
+  id: alternatives
+  attributes:
+    label: Alternatives

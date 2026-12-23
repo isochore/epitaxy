@@ -1,0 +1,174 @@
+# SPDX-License-Identifier: Apache-2.0
+# DownstreamListenerWeighted with the real valence-credential-agent in the kind smoke test.
+# The Envoy pods mount the csi.valence.io SDS volume through an EnvoyProxy, in place of the pod webhook.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: smoke-agent
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  name: agent
+  namespace: smoke-agent
+spec:
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyDeployment:
+        pod:
+          volumes:
+          - name: valence-sds
+            csi:
+              driver: csi.valence.io
+              volumeAttributes:
+                mode: sds
+                policy: smoke-agent/gw
+        container:
+          volumeMounts:
+          - name: valence-sds
+            mountPath: /var/run/valence/sds
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata:
+  name: eg-agent
+spec:
+  controllerName: gateway.envoyproxy.io/gatewayclass-controller
+  parametersRef:
+    group: gateway.envoyproxy.io
+    kind: EnvoyProxy
+    name: agent
+    namespace: smoke-agent
+---
+# The cluster operator creates this Secret.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: valence-sds
+  namespace: smoke-agent
+type: gateway.envoyproxy.io/sds
+stringData:
+  url: unix:///var/run/valence/sds/sds.sock
+  secretName: valence/smoke-agent/gw/baseline
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: sds
+  namespace: smoke-agent
+spec:
+  gatewayClassName: eg-agent
+  listeners:
+  - name: https
+    port: 443
+    protocol: HTTPS
+    hostname: pay.agent.example
+    tls:
+      mode: Terminate
+      certificateRefs:
+      - kind: Secret
+        name: valence-sds
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: ClientTrafficPolicy
+metadata:
+  name: sds
+  namespace: smoke-agent
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: sds
+  proxyProtocol: {}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+  namespace: smoke-agent
+spec:
+  selector:
+    matchLabels:
+      app: backend
+  template:
+    metadata:
+      labels:
+        app: backend
+    spec:
+      containers:
+      - name: backend
+        image: registry.k8s.io/gateway-api/conformance/echo-basic:v0.1.0
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend
+  namespace: smoke-agent
+spec:
+  selector:
+    app: backend
+  ports:
+  - port: 3000
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: backend
+  namespace: smoke-agent
+spec:
+  parentRefs:
+  - name: sds
+  rules:
+  - backendRefs:
+    - name: backend
+      port: 3000
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: selfsigned
+  namespace: smoke-agent
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: smoke-agent-ca
+  namespace: smoke-agent
+spec:
+  isCA: true
+  commonName: smoke-agent CA
+  secretName: smoke-agent-ca
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    name: selfsigned
+    kind: Issuer
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: classical-ca
+  namespace: smoke-agent
+spec:
+  ca:
+    secretName: smoke-agent-ca
+---
+# The Valence internal CA: the test writes Secret valence-internal-ca from its own CA.
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: valence-internal-ca
+  namespace: valence-system
+spec:
+  ca:
+    secretName: valence-internal-ca
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: valence-probe
+  namespace: valence-system

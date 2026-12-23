@@ -1,0 +1,14 @@
+# What deepDiscovery.enabled=true adds to privileges.txt. hostPID and CAP_SYS_PTRACE give access to
+# the file systems of all pods on the node, with their private keys and service account tokens.
+valence-probe-deep hostPID
+valence-probe-deep probe not-restricted
+valence-probe-deep probe CAP_BPF
+valence-probe-deep probe CAP_PERFMON
+valence-probe-deep probe CAP_SYS_PTRACE
+valence-probe-deep probe seccomp valence-probe-deep.json
+valence-probe-deep probe apparmor Unconfined
+valence-probe-deep probe selinux spc_t
+valence-probe-deep probe hostPath /sys/fs/cgroup ro
+valence-probe-deep probe secret valence-credential-agent-tls[ca.crt] ro
+valence-probe-deep rbac cluster get,list,watch pods
+valence-probe-deep rbac cluster get,list,watch cryptomigrationpolicies.valence.io

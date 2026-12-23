@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: {{.Name}}, namespace: {{.Namespace}}}
+spec:
+  selector: {matchLabels: {app: {{.Name}}}}
+  template:
+    metadata: {labels: {app: {{.Name}}}}
+    spec:
+      containers:
+      - {name: app, image: {{.Peer}}, command: [sleep, infinity], resources: {requests: {cpu: 1m, memory: 4Mi}}}

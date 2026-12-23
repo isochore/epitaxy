@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: Apache-2.0
+# Native pods that move to hybrid groups and then to ML-DSA certificates.
+apiVersion: v1
+kind: Service
+metadata: {name: shop, namespace: {{.NS}}}
+spec:
+  selector: {app: shop}
+  ports: [{name: https, port: 8443}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: shop, namespace: {{.NS}}}
+spec:
+  replicas: 4
+  selector: {matchLabels: {app: shop}}
+  template:
+    metadata: {labels: {app: shop}}
+    spec:
+      containers:
+      - name: server
+        image: {{.Peer}}
+        args: [serve, "-groups=x25519,secp256r1"]
+        resources: {requests: {cpu: 5m, memory: 16Mi}}
+        readinessProbe: {tcpSocket: {port: 8443}, periodSeconds: 2}
+        volumeMounts:
+        - {name: credentials, mountPath: /var/run/valence/credentials, readOnly: true}
+      volumes:
+      - name: credentials
+        csi:
+          driver: csi.valence.io
+          readOnly: true
+          volumeAttributes: {mode: files, policy: {{.NS}}/shop}
+---
+apiVersion: valence.io/v1alpha1
+kind: CryptoMigrationPolicy
+metadata: {name: shop, namespace: {{.NS}}}
+spec:
+  workloadSelector: {matchLabels: {app: shop}}
+  targetProfile:
+    certificateStrategy: DualStackECDSAAndMLDSA
+    targetSignatureAlgorithm: ML-DSA-65
+    preferredTlsGroups: [X25519MLKEM768]
+  credentialBindings:
+    deliveryMode: ValenceCsiEphemeral
+    pqcIssuerRef: {name: e2e-mldsa-ca, kind: ClusterIssuer, group: cert-manager.io}
+    classicalFallbackIssuerRef: {name: e2e-ecdsa-ca, kind: ClusterIssuer, group: cert-manager.io}
+    trustBundleSelector: {matchLabels: {valence.io/trust: {{.NS}}}}
+  rolloutStrategy:
+    executionMode: ReplicaCanary
+    canaryStepsPercent: {{.Steps}}
+    stepSoakDuration: 15s
+    breakerWindow: 30s
+    minCanarySampleHandshakes: 50
+    minBaselineSampleHandshakes: 50
+    localEmergencyFuseDistinctPrefixes: 3

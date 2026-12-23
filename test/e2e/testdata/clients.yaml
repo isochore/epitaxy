@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: Apache-2.0
+# Clients that open {{.Rate}} connections per second each and never keep one open.
+# One pod runs on every node, or {{.Replicas}} pods when that is not 0.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: {{.Name}}, namespace: {{.NS}}}
+---
+apiVersion: apps/v1
+kind: {{if .Replicas}}Deployment{{else}}DaemonSet{{end}}
+metadata: {name: {{.Name}}, namespace: {{.NS}}}
+spec:
+  {{- if .Replicas}}
+  replicas: {{.Replicas}}
+  {{- end}}
+  selector: {matchLabels: {client: {{.Name}}}}
+  template:
+    metadata: {labels: {client: {{.Name}}}}
+    spec:
+      serviceAccountName: {{.Name}}
+      terminationGracePeriodSeconds: 2
+      tolerations: [{operator: Exists}]
+      {{- if .Replicas}}
+      topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: kubernetes.io/hostname
+        whenUnsatisfiable: ScheduleAnyway
+        labelSelector: {matchLabels: {client: {{.Name}}}}
+      {{- end}}
+      containers:
+      - name: client
+        image: {{.Peer}}
+        args: [{{.Command}}, -rate={{.Rate}}, -ca=/trust{{range .Args}}, "{{.}}"{{end}}]
+        resources: {requests: {cpu: 5m, memory: 16Mi}}
+        volumeMounts:
+        - {name: trust, mountPath: /trust, readOnly: true}
+      volumes:
+      # The classical CA of the platform, and the anchors that Valence publishes for the policy.
+      - name: trust
+        projected:
+          sources:
+          - configMap: {name: e2e-ca, items: [{key: ca.crt, path: classical.crt}]}
+          - clusterTrustBundle:
+              signerName: valence.io/workload
+              labelSelector: {matchLabels: {valence.io/trust: {{.NS}}}}
+              path: policy.crt
+              optional: true

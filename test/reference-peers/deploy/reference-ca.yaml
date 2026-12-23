@@ -1,0 +1,149 @@
+# SPDX-License-Identifier: Apache-2.0
+# The Valence reference CA, a cert-manager external issuer for tests only.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: referenceclusterissuers.reference-ca.valence.io
+spec:
+  group: reference-ca.valence.io
+  scope: Cluster
+  names:
+    kind: ReferenceClusterIssuer
+    listKind: ReferenceClusterIssuerList
+    plural: referenceclusterissuers
+    singular: referenceclusterissuer
+  versions:
+  - name: v1alpha1
+    served: true
+    storage: true
+    subresources: {status: {}}
+    additionalPrinterColumns:
+    - {name: Mode, type: string, jsonPath: .spec.mode}
+    - {name: Ready, type: string, jsonPath: '.status.conditions[?(@.type=="Ready")].status'}
+    schema:
+      openAPIV3Schema:
+        type: object
+        properties:
+          spec:
+            type: object
+            required: [mode, trustAnchorID]
+            x-kubernetes-validations:
+            - rule: "self.mode != 'X509' || has(self.algorithm)"
+              message: X509 mode needs the CA key algorithm
+            properties:
+              # X509: a root and short-lived intermediates whose subjects are trust anchor IDs.
+              # MerkleTree: a Merkle Tree CA (draft-ietf-plants-merkle-tree-certs-09).
+              mode: {type: string, enum: [X509, MerkleTree]}
+              # X509 only: ECDSA-P256, ML-DSA-44, ML-DSA-65, ML-DSA-87 or an RFC 10073 name.
+              algorithm: {type: string, maxLength: 64}
+              # X509: the arc of the CA trust anchor IDs. MerkleTree: the CA ID.
+              trustAnchorID: {type: string, pattern: '^[0-9]+(\.[0-9]+)*$', maxLength: 100}
+              # X509 only: raising it creates the next intermediate, which signs new leaves.
+              intermediateGeneration: {type: integer, minimum: 1}
+              # MerkleTree only: time between landmarks (section 6.4.2). Default 1m.
+              landmarkInterval: {type: string}
+          status:
+            type: object
+            x-kubernetes-preserve-unknown-fields: true
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: reference-ca
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: reference-ca
+  namespace: reference-ca
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: reference-ca
+rules:
+- apiGroups: [cert-manager.io]
+  resources: [certificaterequests]
+  verbs: [get, list, watch, patch]
+- apiGroups: [cert-manager.io]
+  resources: [certificaterequests/status]
+  verbs: [update]
+- apiGroups: [reference-ca.valence.io]
+  resources: [referenceclusterissuers]
+  verbs: [get, list, watch]
+- apiGroups: [reference-ca.valence.io]
+  resources: [referenceclusterissuers/status]
+  verbs: [update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: reference-ca
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: reference-ca}
+subjects:
+- {kind: ServiceAccount, name: reference-ca, namespace: reference-ca}
+---
+# valence-operator copies status.trustBundle into the ClusterTrustBundle of a policy.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: valence-operator:reference-ca-valence-io
+rules:
+- apiGroups: [reference-ca.valence.io]
+  resources: [referenceclusterissuers]
+  verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: valence-operator:reference-ca-valence-io
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: valence-operator:reference-ca-valence-io}
+subjects:
+- {kind: ServiceAccount, name: valence-operator, namespace: valence-system}
+---
+# The cert-manager approver approves a request only for signers that it may approve.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: cert-manager-controller-approve:reference-ca-valence-io
+rules:
+- apiGroups: [cert-manager.io]
+  resources: [signers]
+  verbs: [approve]
+  resourceNames: [referenceclusterissuers.reference-ca.valence.io/*]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: cert-manager-controller-approve:reference-ca-valence-io
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cert-manager-controller-approve:reference-ca-valence-io}
+subjects:
+- {kind: ServiceAccount, name: cert-manager, namespace: cert-manager}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: reference-ca
+  namespace: reference-ca
+spec:
+  # The CA state is in memory, so one replica holds it.
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: reference-ca}}
+  template:
+    metadata:
+      labels: {app: reference-ca}
+    spec:
+      serviceAccountName: reference-ca
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+      - name: reference-ca
+        image: reference-ca:dev
+        imagePullPolicy: Never
+        args: [controller]
+        readinessProbe:
+          httpGet: {path: /healthz, port: 8081}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: [ALL]}

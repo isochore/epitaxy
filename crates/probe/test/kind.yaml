@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# Dual stack, so the cohort test sees IPv4 and IPv6 clients of one dual-stack listener.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+networking:
+  ipFamily: dual
+nodes:
+- role: control-plane

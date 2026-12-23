@@ -1,0 +1,107 @@
+# SPDX-License-Identifier: Apache-2.0
+# A gateway that calls a TLS backend. The backend gets its certificates from a csi.valence.io volume.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: gateway, namespace: {{.NS}}}
+spec:
+  secretName: gateway-tls
+  dnsNames: [shop.example.com]
+  privateKey: {algorithm: ECDSA, size: 256}
+  issuerRef: {name: e2e-ecdsa-ca, kind: ClusterIssuer}
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata: {name: web, namespace: {{.NS}}}
+spec:
+  backendTLS: {minVersion: "1.3", ecdhCurves: [X25519MLKEM768, X25519]}
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyService: {name: {{.NS}}, type: ClusterIP}
+      envoyDeployment:
+        replicas: 2
+        container: {resources: {requests: {cpu: 20m, memory: 64Mi}}}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata: {name: web, namespace: {{.NS}}}
+spec:
+  gatewayClassName: e2e
+  infrastructure:
+    parametersRef: {group: gateway.envoyproxy.io, kind: EnvoyProxy, name: web}
+  listeners:
+  - name: https
+    port: 443
+    protocol: HTTPS
+    tls: {mode: Terminate, certificateRefs: [{name: gateway-tls}]}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: {name: shop, namespace: {{.NS}}}
+spec:
+  parentRefs: [{name: web}]
+  rules:
+  - backendRefs: [{name: shop, port: 8443}]
+---
+# The policy names the canary Service too, which Valence creates during the canary stages.
+# Without it, the gateway sends plaintext to the canary pods.
+apiVersion: gateway.networking.k8s.io/v1
+kind: BackendTLSPolicy
+metadata: {name: shop, namespace: {{.NS}}}
+spec:
+  targetRefs:
+  - {group: "", kind: Service, name: shop}
+  - {group: "", kind: Service, name: shop-valence-canary}
+  validation:
+    hostname: shop.{{.NS}}.svc
+    caCertificateRefs: [{group: "", kind: ConfigMap, name: e2e-ca}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: shop, namespace: {{.NS}}}
+spec:
+  selector: {app: shop}
+  ports: [{name: https, port: 8443}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: shop, namespace: {{.NS}}}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: shop}}
+  template:
+    metadata: {labels: {app: shop}}
+    spec:
+      containers:
+      - name: server
+        image: {{.Peer}}
+        args: [serve, "-groups=x25519,secp256r1"]
+        resources: {requests: {cpu: 5m, memory: 16Mi}}
+        readinessProbe: {tcpSocket: {port: 8443}, periodSeconds: 2}
+        volumeMounts:
+        - {name: credentials, mountPath: /var/run/valence/credentials, readOnly: true}
+      volumes:
+      - name: credentials
+        csi:
+          driver: csi.valence.io
+          readOnly: true
+          volumeAttributes: {mode: files, policy: {{.NS}}/shop}
+---
+apiVersion: valence.io/v1alpha1
+kind: CryptoMigrationPolicy
+metadata: {name: shop, namespace: {{.NS}}}
+spec:
+  workloadSelector: {matchLabels: {app: shop}}
+  targetProfile:
+    certificateStrategy: ClassicalCertWithHybridKEM
+    preferredTlsGroups: [X25519MLKEM768]
+  credentialBindings:
+    deliveryMode: ValenceCsiEphemeral
+    classicalFallbackIssuerRef: {name: e2e-ecdsa-ca, kind: ClusterIssuer, group: cert-manager.io}
+  rolloutStrategy:
+    executionMode: UpstreamBackendWeighted
+    canaryStepsPercent: [20, 98]
+    stepSoakDuration: 15s
+    breakerWindow: 30s
+    minCanarySampleHandshakes: 50
+    minBaselineSampleHandshakes: 50

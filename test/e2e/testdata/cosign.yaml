@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: Apache-2.0
+# cosign as a user runs it, with the public key of the installation and the pull credential.
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: e2e-cosign, namespace: valence-system}
+data:
+  # The attestation has no transparency log entry, so cosign needs no Sigstore instance.
+  trusted-root.json: '{"mediaType":"application/vnd.dev.sigstore.trustedroot+json;version=0.1"}'
+---
+apiVersion: batch/v1
+kind: Job
+metadata: {name: e2e-cosign, namespace: valence-system}
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+      - name: cosign
+        image: ghcr.io/sigstore/cosign/cosign:{{.Version}}
+        args:
+        - verify-attestation
+        - --key=/key/cosign.pub
+        - --type=cyclonedx
+        - --trusted-root=/root/trusted-root.json
+        - --rekor-threshold=0
+        - --timestamp-threshold=0
+        - --registry-cacert=/ca/ca.crt
+        - {{.URI}}
+        env:
+        - {name: DOCKER_CONFIG, value: /docker}
+        volumeMounts:
+        - {name: key, mountPath: /key}
+        - {name: root, mountPath: /root}
+        - {name: ca, mountPath: /ca}
+        - {name: docker, mountPath: /docker}
+      volumes:
+      - {name: key, configMap: {name: valence-cbom-signing-pub}}
+      - {name: root, configMap: {name: e2e-cosign}}
+      - {name: ca, configMap: {name: valence-cbom-registry-ca}}
+      - name: docker
+        secret: {secretName: valence-cbom-registry-pull, items: [{key: .dockerconfigjson, path: config.json}]}

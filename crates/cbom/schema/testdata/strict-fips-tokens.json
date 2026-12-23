@@ -1,0 +1,240 @@
+{
+  "bomFormat": "CycloneDX",
+  "components": [
+    {
+      "bom-ref": "algorithm/aes-256-gcm",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "algorithmFamily": "AES",
+          "classicalSecurityLevel": 256,
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ],
+          "mode": "gcm",
+          "nistQuantumSecurityLevel": 5,
+          "parameterSetIdentifier": "256",
+          "primitive": "ae"
+        },
+        "assetType": "algorithm"
+      },
+      "name": "AES-256-GCM",
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "algorithm/ecdh-p384",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "algorithmFamily": "ECDH",
+          "classicalSecurityLevel": 192,
+          "cryptoFunctions": [
+            "keygen",
+            "keyderive"
+          ],
+          "ellipticCurve": "nist/P-384",
+          "nistQuantumSecurityLevel": 0,
+          "primitive": "key-agree"
+        },
+        "assetType": "algorithm"
+      },
+      "name": "ECDH-P384",
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "algorithm/ml-dsa-65",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "algorithmFamily": "ML-DSA",
+          "classicalSecurityLevel": 192,
+          "cryptoFunctions": [
+            "sign",
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 3,
+          "parameterSetIdentifier": "65",
+          "primitive": "signature"
+        },
+        "assetType": "algorithm",
+        "oid": "2.16.840.1.101.3.4.3.18"
+      },
+      "name": "ML-DSA-65",
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "algorithm/ml-kem-1024",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "algorithmFamily": "ML-KEM",
+          "classicalSecurityLevel": 256,
+          "cryptoFunctions": [
+            "keygen",
+            "encapsulate",
+            "decapsulate"
+          ],
+          "nistQuantumSecurityLevel": 5,
+          "parameterSetIdentifier": "1024",
+          "primitive": "kem"
+        },
+        "assetType": "algorithm",
+        "oid": "2.16.840.1.101.3.4.4.3"
+      },
+      "name": "ML-KEM-1024",
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "algorithm/rsa-2048",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "classicalSecurityLevel": 112,
+          "cryptoFunctions": [
+            "sign",
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 0,
+          "parameterSetIdentifier": "2048",
+          "primitive": "signature"
+        },
+        "assetType": "algorithm"
+      },
+      "name": "RSA-2048",
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "algorithm/secp384r1mlkem1024",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "classicalSecurityLevel": 192,
+          "cryptoFunctions": [
+            "keygen",
+            "encapsulate",
+            "decapsulate"
+          ],
+          "nistQuantumSecurityLevel": 5,
+          "primitive": "combiner"
+        },
+        "assetType": "algorithm"
+      },
+      "name": "SecP384r1MLKEM1024",
+      "properties": [
+        {
+          "name": "valence:hybrid:secretOrder",
+          "value": "ECDH-P384,ML-KEM-1024"
+        },
+        {
+          "name": "valence:tls:namedGroup",
+          "value": "0x11ED"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "protocol/ledger/1",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "cipherSuites": [
+            {
+              "algorithms": [
+                "algorithm/aes-256-gcm"
+              ],
+              "identifiers": [
+                "0x13",
+                "0x02"
+              ],
+              "name": "TLS_AES_256_GCM_SHA384",
+              "tlsGroups": [
+                "SecP384r1MLKEM1024"
+              ]
+            }
+          ],
+          "relatedCryptographicAssets": [
+            {
+              "ref": "algorithm/secp384r1mlkem1024",
+              "type": "algorithm"
+            }
+          ],
+          "type": "tls",
+          "version": "1.3"
+        }
+      },
+      "name": "TLSv1.3",
+      "properties": [
+        {
+          "name": "valence:fips:mode",
+          "value": "StrictSp80056C"
+        },
+        {
+          "name": "valence:fips:pqStrengthClaimed",
+          "value": "false"
+        },
+        {
+          "name": "valence:role",
+          "value": "server"
+        },
+        {
+          "name": "valence:tls:namedGroup",
+          "value": "0x11ED"
+        },
+        {
+          "name": "valence:tunnel",
+          "value": "none"
+        }
+      ],
+      "type": "cryptographic-asset"
+    }
+  ],
+  "dependencies": [
+    {
+      "dependsOn": [
+        "algorithm/ecdh-p384",
+        "algorithm/ml-kem-1024"
+      ],
+      "ref": "algorithm/secp384r1mlkem1024"
+    },
+    {
+      "dependsOn": [
+        "algorithm/aes-256-gcm",
+        "algorithm/secp384r1mlkem1024"
+      ],
+      "ref": "protocol/ledger/1"
+    },
+    {
+      "dependsOn": [
+        "algorithm/ml-dsa-65",
+        "algorithm/rsa-2048",
+        "protocol/ledger/1"
+      ],
+      "ref": "workload/payments-prod/Deployment/ledger"
+    }
+  ],
+  "metadata": {
+    "component": {
+      "bom-ref": "workload/payments-prod/Deployment/ledger",
+      "group": "payments-prod",
+      "name": "ledger",
+      "properties": [
+        {
+          "name": "valence:workload:kind",
+          "value": "Deployment"
+        },
+        {
+          "name": "valence:posture:digest",
+          "value": "sha256:fa77feb1c24bcdfb53d205404e08c4e79d371397b72c141e719d190c44d116f8"
+        },
+        {
+          "name": "valence:token:alg",
+          "value": "RS256 https://kubernetes.default.svc"
+        },
+        {
+          "name": "valence:token:alg",
+          "value": "ML-DSA-65 workload"
+        }
+      ],
+      "type": "application"
+    },
+    "timestamp": "2026-12-20T09:00:00Z"
+  },
+  "serialNumber": "urn:uuid:6a1f3c2e-9b4d-4e8f-a0b1-c2d3e4f5a6b7",
+  "specVersion": "1.7",
+  "version": 1
+}

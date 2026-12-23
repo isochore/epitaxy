@@ -1,0 +1,129 @@
+# Credentials
+
+This page explains how a certificate and its key reach a workload, and how Valence changes them without a restart. It also explains how callers learn to trust a new CA.
+
+## Keys stay on the node
+
+The credential agent generates each private key on the node of the pod. Only the certificate signing request leaves the node.
+
+```mermaid
+sequenceDiagram
+  participant K as kubelet
+  participant A as Agent (node)
+  participant O as Operator
+  participant C as cert-manager
+  K->>A: mount the volume for a pod
+  A->>A: generate the key pairs
+  A->>O: signing requests, with the UID of the pod
+  O->>O: pod runs on this node? one policy selects it?
+  O->>C: CertificateRequest
+  C->>O: certificate
+  O->>A: certificate and trust anchors
+  A->>K: files or SDS socket are ready
+```
+
+The operator chooses the names in the certificate; the agent cannot ask for others. A pod certificate has:
+
+- the SPIFFE ID of the service account, `spiffe://<trust domain>/ns/<namespace>/sa/<service account>`, and
+- the DNS names of the Services that select the pod, `<service>.<namespace>.svc` and `<service>.<namespace>.svc.<cluster domain>`.
+
+An Envoy listener gets the hostname of the listener. Certificates live 24 hours. The agent requests a new one after two thirds of the lifetime.
+
+For a policy with both certificate types, the agent holds a classical and a post-quantum key pair at the same time. A step or a rollback then changes a pointer on the node and needs no new certificate.
+
+## Delivery modes
+
+| `deliveryMode` | Key created by | Reaches the workload as | Use it for |
+| :--- | :--- | :--- | :--- |
+| `EnvoySds` (default) | Agent | Secret Discovery Service on a Unix socket | Envoy Gateway listeners |
+| `ValenceCsiEphemeral` | Agent | Files in a CSI volume | Native pods |
+| `ControlPlanePodCertificateRequest` | kubelet | Files in a projected volume | Native pods on Kubernetes 1.37 that need no agent for their certificates. Requires `ReplicaCanary` |
+
+### CSI volume
+
+The driver `csi.valence.io` mounts a memory file system in the pod. The path is `/var/run/valence/credentials` when the pod webhook adds the volume.
+
+| File | Content |
+| :--- | :--- |
+| `tls.crt`, `tls.key` | The chain and key of the active cohort. Most applications read only these. |
+| `ca.crt` | The trust anchors of the policy |
+| `classical/`, `pqc/` | Both key pairs, for a server that can select a certificate for each client |
+| `credentials.pem` | Only with an alpha certificate strategy that needs a credential list |
+
+An update replaces all files at once through one symbolic link, as the kubelet does for a Secret. An application must open the files again to see it.
+The PreFlight check `CredentialReload` rotates the certificate once and watches whether a process opens `tls.crt`.
+
+The key file has the mode `0440` when the pod sets `fsGroup`, and `0444` otherwise. The volume belongs to one pod, so the second mode gives access to the processes of this pod only.
+
+### SDS socket
+
+In the mode `sds`, the volume contains the socket `sds.sock`. Envoy asks for secrets by name.
+
+| Secret name | Content |
+| :--- | :--- |
+| `valence/<namespace>/<policy>/baseline` | Certificate of the baseline filter chain |
+| `valence/<namespace>/<policy>/canary` | Certificate of the canary filter chain |
+| `valence/<namespace>/<policy>/trust` | Trust anchors |
+| `valence/<namespace>/<policy>/stek`, `.../stek-canary` | Session ticket keys |
+
+SDS changes a certificate in a running Envoy without a new listener, so no connection closes.
+The local fuse uses this: it changes the content of the secret `canary` on its node.
+
+### Pod certificates
+
+The kubelet creates the key and a `PodCertificateRequest`. The operator signs it as the signer `valence.io/workload`, with an intermediate CA that your `ClusterIssuer` signs.
+The key never passes through the agent. The cost is control: the kubelet decides when it renews, and it supports only the key types of its Kubernetes version. ML-DSA keys need Kubernetes 1.38 and an alpha gate.
+
+## Session tickets
+
+A TLS 1.3 session ticket lets a client resume a session. A ticket from before the migration can carry the old security level into a new connection. Envoy accepts it while it has the ticket key.
+
+In the mode `EnvoySds`, the operator therefore manages the session ticket encryption keys (STEK) of the listener.
+
+1. All proxies of a policy share one key ring, so a client can resume on another replica.
+2. At `HybridEnforced`, the operator puts a new key first. Old keys still decrypt during `stekDrainDuration` (20 minutes), and the proxies remove them one after the other. A sudden change on all proxies would cause a peak of full handshakes.
+3. After that, the key changes every 24 hours.
+4. The canary chain has its own keys. A ticket of the baseline does not resume on the canary, so each canary connection proves a full handshake.
+
+The policy enters the next stage only when the drain is complete.
+In the other delivery modes, the application owns its tickets. The condition `SessionTicketsNotManaged` reminds you. Restart the pods, which the rollout does, or disable tickets.
+
+## Trust distribution
+
+Before a server can present an ML-DSA certificate, each client needs the CA that signed it. The stage `TrustSync` handles this.
+
+1. The operator collects the CA certificates of the post-quantum issuer.
+2. It writes them to the `ClusterTrustBundle` `valence.io:workload:<namespace>.<policy>.pqc`, with the labels of `trustBundleSelector`.
+3. Each caller mounts bundles by signer and label. The kubelet updates the file in running pods.
+
+```yaml
+volumes:
+- name: trust
+  projected:
+    sources:
+    - clusterTrustBundle:
+        signerName: valence.io/workload
+        labelSelector: {matchLabels: {valence.io/trust: shop}}
+        path: pqc.crt
+        optional: true
+```
+
+The operator knows the callers from the CBOM of the workload. A caller is ready when it has one of these:
+
+- a projected volume that matches the bundle, as above,
+- a SPIRE volume (`csi.spiffe.io`) together with a bundle that contains the anchors, or
+- the annotation `valence.io/trust-synced` with the digest of the CA file, for an application that gets its CA in another way.
+
+A caller is a service account. All pods with this service account must be ready, so give each client its own service account. A client that shares the service account `default` with the server becomes ready only when the pods of the server mount the bundle too.
+The CBOM keeps a caller for 24 hours after its last connection. You can thus change the service account of a client, and the stage still waits for the old one. This occurs when other pods use the old account.
+
+Callers that are not ready are in `status.unsyncedTrustCallers`, and the stage waits.
+
+The check has gaps. The operator does not wait for these callers, so give them the CA before you start the policy:
+
+- callers outside the cluster,
+- pods with host networking, and callers behind source address translation, for example through a `NodePort`. The sensor sees the address of a node.
+
+A caller without the CA fails in `PurePQCCanary`, and the breaker counts it.
+
+`ClusterTrustBundle` needs Kubernetes 1.37. A policy with `ClassicalCertWithHybridKEM` needs no trust distribution, because the certificate does not change its type.

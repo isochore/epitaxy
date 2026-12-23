@@ -1,0 +1,90 @@
+# SPDX-License-Identifier: Apache-2.0
+# What the cluster of a user has before Valence: issuers, an OCI registry with TLS and passwords,
+# and a GatewayClass.
+apiVersion: v1
+kind: Namespace
+metadata: {name: valence-e2e}
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata: {name: e2e-selfsigned}
+spec: {selfSigned: {}}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: e2e-ecdsa-ca, namespace: cert-manager}
+spec:
+  isCA: true
+  commonName: e2e ECDSA CA
+  secretName: e2e-ecdsa-ca
+  duration: 87600h
+  privateKey: {algorithm: ECDSA, size: 256}
+  issuerRef: {name: e2e-selfsigned, kind: ClusterIssuer}
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata: {name: e2e-ecdsa-ca}
+spec: {ca: {secretName: e2e-ecdsa-ca}}
+---
+# Needs the cert-manager gate MLDSAPrivateKeys.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: e2e-mldsa-ca, namespace: cert-manager}
+spec:
+  isCA: true
+  commonName: e2e ML-DSA CA
+  secretName: e2e-mldsa-ca
+  duration: 87600h
+  privateKey: {algorithm: MLDSA, size: 65}
+  issuerRef: {name: e2e-selfsigned, kind: ClusterIssuer}
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata: {name: e2e-mldsa-ca}
+spec: {ca: {secretName: e2e-mldsa-ca}}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: registry, namespace: valence-e2e}
+spec:
+  secretName: registry-tls
+  dnsNames: [registry.valence-e2e.svc]
+  privateKey: {algorithm: ECDSA, size: 256}
+  issuerRef: {name: e2e-ecdsa-ca, kind: ClusterIssuer}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: registry, namespace: valence-e2e}
+spec:
+  selector: {matchLabels: {app: registry}}
+  template:
+    metadata: {labels: {app: registry}}
+    spec:
+      containers:
+      - name: registry
+        image: registry:3@sha256:5899cc96578f6bebce9d7cf8a910ced5f15b42ca5914544d2552ba8e89cfb92a
+        env:
+        - {name: REGISTRY_HTTP_TLS_CERTIFICATE, value: /tls/tls.crt}
+        - {name: REGISTRY_HTTP_TLS_KEY, value: /tls/tls.key}
+        - {name: REGISTRY_AUTH, value: htpasswd}
+        - {name: REGISTRY_AUTH_HTPASSWD_REALM, value: valence-e2e}
+        - {name: REGISTRY_AUTH_HTPASSWD_PATH, value: /auth/htpasswd}
+        readinessProbe: {tcpSocket: {port: 5000}}
+        volumeMounts:
+        - {name: tls, mountPath: /tls}
+        - {name: auth, mountPath: /auth}
+      volumes:
+      - {name: tls, secret: {secretName: registry-tls}}
+      - {name: auth, secret: {secretName: registry-htpasswd}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: registry, namespace: valence-e2e}
+spec:
+  selector: {app: registry}
+  ports: [{port: 5000}]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata: {name: e2e}
+spec: {controllerName: gateway.envoyproxy.io/gatewayclass-controller}

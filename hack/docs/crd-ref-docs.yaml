@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+processor:
+  ignoreTypes: ["List$"]
+  ignoreFields: ["TypeMeta$"]
+render:
+  kubernetesVersion: "1.37"

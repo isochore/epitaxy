@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+version: "2"
+linters:
+  enable:
+  - errorlint
+  - gocritic
+  - misspell
+  - unconvert
+  - usestdlibvars
+formatters:
+  enable:
+  - gofumpt
+  - goimports
+  settings:
+    goimports:
+      local-prefixes:
+      - github.com/isoyuki/valence

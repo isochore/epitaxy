@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: valence.io/v1alpha1
+kind: CryptoSunsetRule
+metadata: {name: {{.Name}}}
+spec:
+  match: [{algorithmClasses: {{.Classes}}}]
+  notAfter: "2020-01-01T00:00:00Z"
+  action: Deny
+  source: end-to-end test
+  confirmed: {{.Confirmed}}
+  {{- if .Namespace}}
+  namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{.Namespace}}}}
+  {{- end}}

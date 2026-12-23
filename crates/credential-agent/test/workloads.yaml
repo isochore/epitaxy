@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: Apache-2.0
+# Workloads for the kind test: a files volume with a reader loop and an SDS volume.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: shop
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: web
+  namespace: shop
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: web-0
+  namespace: shop
+spec:
+  serviceAccountName: web
+  securityContext:
+    runAsUser: 1000
+    runAsGroup: 3000
+    fsGroup: 2000
+  containers:
+  - name: reader
+    image: BUSYBOX
+    imagePullPolicy: IfNotPresent
+    command:
+    - sh
+    - -c
+    - |
+      stat -L -c '%n %a %g' /certs/tls.crt /certs/tls.key /certs/ca.crt
+      while true; do
+        for f in tls.crt tls.key ca.crt classical/tls.crt classical/tls.key; do
+          c=$(cat /certs/$f) || echo "BAD read $f"
+          case "$c" in *"-----END "*) ;; *) echo "BAD partial $f" ;; esac
+        done
+        usleep 2000
+      done
+    volumeMounts:
+    - name: certs
+      mountPath: /certs
+      readOnly: true
+  volumes:
+  - name: certs
+    csi:
+      driver: csi.valence.io
+      readOnly: true
+      volumeAttributes:
+        mode: files
+        policy: shop/web-pqc
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gw-0
+  namespace: shop
+spec:
+  serviceAccountName: web
+  containers:
+  - name: envoy
+    image: BUSYBOX
+    imagePullPolicy: IfNotPresent
+    command: [sh, -c, 'test -S /var/run/valence/sds/sds.sock && echo socket-ok; sleep 3600']
+    volumeMounts:
+    - name: sds
+      mountPath: /var/run/valence/sds
+  volumes:
+  - name: sds
+    csi:
+      driver: csi.valence.io
+      volumeAttributes:
+        mode: sds
+        policy: shop/web-pqc

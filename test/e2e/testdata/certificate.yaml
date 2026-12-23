@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{.Name}}
+  namespace: {{.Namespace}}
+  {{- if .Bypass}}
+  annotations: {valence.io/emergency-bypass: "true"}
+  {{- end}}
+spec:
+  secretName: {{.Name}}
+  dnsNames: [{{.Name}}.example.com]
+  privateKey: {algorithm: {{.Algorithm}}, size: {{.Size}}}
+  issuerRef: {name: e2e-ecdsa-ca, kind: ClusterIssuer}

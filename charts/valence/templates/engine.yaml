@@ -1,0 +1,199 @@
+{{- /* SPDX-License-Identifier: Apache-2.0 */ -}}
+{{- $name := "valence-cbom-engine" }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "valence.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $name }}
+  labels: {{- include "valence.labels" . | nindent 4 }}
+rules:
+- apiGroups: [""]
+  resources: [pods, namespaces]
+  verbs: [get, list, watch]
+- apiGroups: [""]
+  resources: [services]
+  verbs: [get]
+- apiGroups: [apps]
+  resources: [replicasets]
+  verbs: [get]
+- apiGroups: [cert-manager.io]
+  resources: [certificaterequests, certificates]
+  verbs: [get, list, watch]
+- apiGroups: [certificates.k8s.io]
+  resources: [podcertificaterequests]
+  verbs: [get, list, watch]
+- apiGroups: [cilium.io]
+  resources: [ciliumnodes]
+  verbs: [get, list, watch]
+- apiGroups: [admissionregistration.k8s.io]
+  resources: [validatingwebhookconfigurations, mutatingwebhookconfigurations]
+  verbs: [get, list, watch]
+- apiGroups: [apiregistration.k8s.io]
+  resources: [apiservices]
+  verbs: [get, list, watch]
+- apiGroups: [valence.io]
+  resources: [cryptomigrationpolicies, cryptosunsetrules]
+  verbs: [get, list, watch]
+- apiGroups: [valence.io]
+  resources: [workloadcryptosummaries]
+  verbs: [get, list, create, patch]
+- apiGroups: [valence.io]
+  resources: [workloadcryptosummaries/status]
+  verbs: [patch]
+- apiGroups: [authentication.k8s.io]
+  resources: [tokenreviews]
+  verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}
+  labels: {{- include "valence.labels" . | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ $name }}}
+subjects:
+- {kind: ServiceAccount, name: {{ $name }}, namespace: {{ .Release.Namespace }}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}-issuer-discovery
+  labels: {{- include "valence.labels" . | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "system:service-account-issuer-discovery"}
+subjects:
+- {kind: ServiceAccount, name: {{ $name }}, namespace: {{ .Release.Namespace }}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "valence.labels" . | nindent 4 }}
+rules:
+- apiGroups: [coordination.k8s.io]
+  resources: [leases]
+  verbs: [create]
+- apiGroups: [coordination.k8s.io]
+  resources: [leases]
+  resourceNames: [valence-cbom-engine]
+  verbs: [get, update]
+- apiGroups: [""]
+  resources: [secrets]
+  resourceNames: [valence-cbom-signing, valence-cbom-registry]
+  verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "valence.labels" . | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $name }}}
+subjects:
+- {kind: ServiceAccount, name: {{ $name }}, namespace: {{ .Release.Namespace }}}
+---
+# Only the leader listens, so a client retries until it finds it.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: {{ $name }}
+    {{- include "valence.labels" . | nindent 4 }}
+spec:
+  selector:
+    app.kubernetes.io/name: {{ $name }}
+  ports:
+  - {name: grpc, port: 8443, targetPort: grpc}
+  - {name: otlp, port: 4317, targetPort: otlp}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: {{ $name }}
+    {{- include "valence.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.engine.replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ $name }}
+        {{- include "valence.labels" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ $name }}
+      securityContext: {{- include "valence.podSecurityContext" . | nindent 8 }}
+      {{- include "valence.replicatedScheduling" (list . .Values.engine $name) | nindent 6 }}
+      # Longer than the publication flush at shutdown.
+      terminationGracePeriodSeconds: 40
+      containers:
+      - name: engine
+        image: {{ include "valence.image" (list . .Values.engine) }}
+        imagePullPolicy: {{ .Values.image.pullPolicy }}
+        args:
+        - --oci-repository={{ .Values.cbom.ociRepository }}
+        - --cluster-name={{ .Values.clusterName }}
+        - --trust-domain={{ .Values.trustDomain }}
+        - --cbom-debounce={{ .Values.cbom.debounce }}
+        - --ca-file=/etc/valence/tls/ca.crt
+        {{- if .Values.cbom.registryCAConfigMap }}
+        - --registry-ca-file=/etc/valence/registry-ca/ca.crt
+        {{- end }}
+        {{- with .Values.engine.extraArgs }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+        env:
+        - name: POD_NAME
+          valueFrom: {fieldRef: {fieldPath: metadata.name}}
+        - name: POD_NAMESPACE
+          valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+        {{- with include "valence.otlpEnv" . }}{{ . | nindent 8 }}{{ end }}
+        ports:
+        - {name: grpc, containerPort: 8443}
+        - {name: otlp, containerPort: 4317}
+        - {name: metrics, containerPort: 9090}
+        readinessProbe:
+          httpGet: {path: /readyz, port: metrics}
+          periodSeconds: 5
+        livenessProbe:
+          httpGet: {path: /healthz, port: metrics}
+        resources: {{- toYaml .Values.engine.resources | nindent 10 }}
+        securityContext: {{- include "valence.containerSecurityContext" . | nindent 10 }}
+        volumeMounts:
+        - {name: tls, mountPath: /etc/valence/tls, readOnly: true}
+        {{- if .Values.cbom.registryCAConfigMap }}
+        - {name: registry-ca, mountPath: /etc/valence/registry-ca, readOnly: true}
+        {{- end }}
+      volumes:
+      - name: tls
+        secret: {secretName: {{ $name }}-tls}
+      {{- with .Values.cbom.registryCAConfigMap }}
+      - name: registry-ca
+        configMap: {name: {{ . }}}
+      {{- end }}
+{{- if gt (int .Values.engine.replicas) 1 }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "valence.labels" . | nindent 4 }}
+spec:
+  minAvailable: 1
+  unhealthyPodEvictionPolicy: AlwaysAllow
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+{{- end }}

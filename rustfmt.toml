@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: Apache-2.0
+# rustfmt run outside cargo (for example from an editor) does not read the edition from Cargo.toml.
+style_edition = "2024"

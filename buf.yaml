@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+version: v2
+modules:
+- path: proto
+lint:
+  use:
+  - STANDARD
+  # The names are part of the contract. GROUP_CLASS_CLASSICAL is the kernel
+  # class 0, and TUNNEL_NONE means no tunnel.
+  except:
+  - ENUM_ZERO_VALUE_SUFFIX
+  - RPC_REQUEST_STANDARD_NAME
+  - RPC_RESPONSE_STANDARD_NAME
+  - SERVICE_SUFFIX

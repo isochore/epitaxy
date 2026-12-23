@@ -1,0 +1,178 @@
+{
+  "bomFormat": "CycloneDX",
+  "components": [
+    {
+      "bom-ref": "algorithm/ed25519",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "algorithmFamily": "EdDSA",
+          "classicalSecurityLevel": 128,
+          "cryptoFunctions": [
+            "sign",
+            "verify"
+          ],
+          "ellipticCurve": "other/Ed25519",
+          "nistQuantumSecurityLevel": 0,
+          "primitive": "signature"
+        },
+        "assetType": "algorithm",
+        "oid": "1.3.101.112"
+      },
+      "name": "Ed25519",
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "algorithm/ml-kem-768",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "algorithmFamily": "ML-KEM",
+          "classicalSecurityLevel": 192,
+          "cryptoFunctions": [
+            "keygen",
+            "encapsulate",
+            "decapsulate"
+          ],
+          "nistQuantumSecurityLevel": 3,
+          "parameterSetIdentifier": "768",
+          "primitive": "kem"
+        },
+        "assetType": "algorithm",
+        "oid": "2.16.840.1.101.3.4.4.2"
+      },
+      "name": "ML-KEM-768",
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "algorithm/mlkem768x25519-sha256",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "classicalSecurityLevel": 128,
+          "cryptoFunctions": [
+            "keygen",
+            "encapsulate",
+            "decapsulate"
+          ],
+          "nistQuantumSecurityLevel": 3,
+          "primitive": "combiner"
+        },
+        "assetType": "algorithm"
+      },
+      "name": "mlkem768x25519-sha256",
+      "properties": [
+        {
+          "name": "valence:ssh:kex",
+          "value": "mlkem768x25519-sha256"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "algorithm/x25519",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "algorithmFamily": "ECDH",
+          "classicalSecurityLevel": 128,
+          "cryptoFunctions": [
+            "keygen",
+            "keyderive"
+          ],
+          "ellipticCurve": "other/Curve25519",
+          "nistQuantumSecurityLevel": 0,
+          "primitive": "key-agree"
+        },
+        "assetType": "algorithm",
+        "oid": "1.3.101.110"
+      },
+      "name": "X25519",
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "protocol/bastion/1",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "relatedCryptographicAssets": [
+            {
+              "ref": "algorithm/mlkem768x25519-sha256",
+              "type": "algorithm"
+            },
+            {
+              "ref": "algorithm/ed25519",
+              "type": "signature"
+            }
+          ],
+          "type": "ssh",
+          "version": "2.0"
+        }
+      },
+      "name": "SSH-2.0",
+      "properties": [
+        {
+          "name": "valence:fips:mode",
+          "value": "Standard"
+        },
+        {
+          "name": "valence:role",
+          "value": "server"
+        },
+        {
+          "name": "valence:ssh:hostKeyAlgorithm",
+          "value": "ssh-ed25519"
+        },
+        {
+          "name": "valence:ssh:kex",
+          "value": "mlkem768x25519-sha256"
+        },
+        {
+          "name": "valence:tunnel",
+          "value": "none"
+        }
+      ],
+      "type": "cryptographic-asset"
+    }
+  ],
+  "dependencies": [
+    {
+      "dependsOn": [
+        "algorithm/ml-kem-768",
+        "algorithm/x25519"
+      ],
+      "ref": "algorithm/mlkem768x25519-sha256"
+    },
+    {
+      "dependsOn": [
+        "algorithm/ed25519",
+        "algorithm/mlkem768x25519-sha256"
+      ],
+      "ref": "protocol/bastion/1"
+    },
+    {
+      "dependsOn": [
+        "protocol/bastion/1"
+      ],
+      "ref": "workload/payments-prod/Deployment/bastion"
+    }
+  ],
+  "metadata": {
+    "component": {
+      "bom-ref": "workload/payments-prod/Deployment/bastion",
+      "group": "payments-prod",
+      "name": "bastion",
+      "properties": [
+        {
+          "name": "valence:workload:kind",
+          "value": "Deployment"
+        },
+        {
+          "name": "valence:posture:digest",
+          "value": "sha256:86ab696b4441c7b2afee28d281cb8f5982fccf489c73c73e687b9719dab41daf"
+        }
+      ],
+      "type": "application"
+    },
+    "timestamp": "2026-12-20T09:00:00Z"
+  },
+  "serialNumber": "urn:uuid:6a1f3c2e-9b4d-4e8f-a0b1-c2d3e4f5a6b7",
+  "specVersion": "1.7",
+  "version": 1
+}

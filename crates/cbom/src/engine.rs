@@ -1,0 +1,1214 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! The shared engine state and its loops: slice closing, debounced publication, the summary
+//! writer, hydration of a new leader and the sunset and quantum level gauges.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant, SystemTime};
+
+use k8s_openapi::api::apps::v1::ReplicaSet;
+use k8s_openapi::api::core::v1::Secret;
+use kube::api::{Api, ApiResource, DynamicObject, ListParams, Patch, PatchParams};
+use proto::agility::v1::CohortSlice;
+use serde_json::{Value, json};
+use tokio::sync::{broadcast, mpsc, watch};
+
+use crate::cbom::{self, Snapshot};
+use crate::metrics::{self, Totals};
+use crate::model::{Model, Owner, Secs, SunsetRule, WorkloadKey};
+
+/// The first pod of a workload: (uid, name, owner).
+type PodRef = (String, String, Option<Owner>);
+use crate::oci::{self, Registry, Repository, Signer};
+use crate::slices::{Dedupe, Slices};
+use crate::status::{self, WritePolicy};
+
+pub const FIELD_MANAGER: &str = "valence-cbom-engine";
+
+pub fn now() -> Secs {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// Locks a mutex. A panic in another holder leaves consistent data, because every update is a
+/// single map operation.
+pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub struct Config {
+    /// The engine namespace: the Lease, the Secrets and the summaries of hosts.
+    pub namespace: String,
+    pub probe_sa: (String, String),
+    pub operator_sa: (String, String),
+    pub cluster: String,
+    pub oci_repository: String,
+    pub registry_ca: Option<Vec<u8>>,
+    pub signing_secret: String,
+    pub registry_secret: String,
+    pub debounce: Secs,
+    pub max_delay: Secs,
+    pub summary_interval: Secs,
+    pub summary_qps: u32,
+}
+
+/// The publication debounce of one workload: stable for `--cbom-debounce`, or at the latest
+/// `--cbom-max-delay` after the first change.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Debounce {
+    pub published: Option<String>,
+    /// (digest, first change, last change)
+    pending: Option<(String, Secs, Secs)>,
+}
+
+impl Debounce {
+    pub fn observe(&mut self, digest: &str, now: Secs) {
+        if self.published.as_deref() == Some(digest) {
+            self.pending = None;
+            return;
+        }
+        match &mut self.pending {
+            Some((d, _, last)) if d != digest => {
+                *d = digest.to_owned();
+                *last = now;
+            }
+            Some(_) => {}
+            None => self.pending = Some((digest.to_owned(), now, now)),
+        }
+    }
+
+    /// Stable for `debounce`, or pending for `max_delay` since the first change.
+    pub fn due(&self, now: Secs, debounce: Secs, max_delay: Secs) -> bool {
+        self.pending.as_ref().is_some_and(|(_, first, last)| {
+            now.saturating_sub(*last) >= debounce || now.saturating_sub(*first) >= max_delay
+        })
+    }
+
+    pub fn pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    pub fn done(&mut self, digest: &str) {
+        self.published = Some(digest.to_owned());
+        if self.pending.as_ref().is_some_and(|(d, ..)| d == digest) {
+            self.pending = None;
+        }
+    }
+}
+
+pub fn summary_resource() -> ApiResource {
+    ApiResource {
+        group: "valence.io".into(),
+        version: "v1alpha1".into(),
+        api_version: "valence.io/v1alpha1".into(),
+        kind: "WorkloadCryptoSummary".into(),
+        plural: "workloadcryptosummaries".into(),
+    }
+}
+
+pub struct Engine {
+    pub cfg: Config,
+    pub model: Mutex<Model>,
+    pub slices: Mutex<Slices>,
+    pub dedupe: Mutex<Dedupe>,
+    pub feed: broadcast::Sender<Arc<CohortSlice>>,
+    /// True on the leader after hydration: it serves the streams and reports Ready.
+    pub leading: AtomicBool,
+    /// (`latestCbomDigest`, `latestCbomOciUri`) per workload.
+    pub published: Mutex<HashMap<WorkloadKey, (String, String)>>,
+    /// The key hint of an attestation that each published document is known to have.
+    attested: Mutex<HashMap<WorkloadKey, String>>,
+    debounce: Mutex<HashMap<WorkloadKey, Debounce>>,
+    /// Published documents (digest, URI) that a new leader could not load yet. Their workloads
+    /// are not published, because a new document would lack the ratchet marks of the old one.
+    unrestored: Mutex<HashMap<WorkloadKey, (String, String)>>,
+    writes: mpsc::Sender<WorkloadKey>,
+    writes_rx: Mutex<Option<mpsc::Receiver<WorkloadKey>>>,
+}
+
+impl Engine {
+    pub fn new(cfg: Config, model: Model) -> Arc<Self> {
+        let (writes, rx) = mpsc::channel(4096);
+        Arc::new(Self {
+            cfg,
+            model: Mutex::new(model),
+            slices: Mutex::new(Slices::new(now(), 16_384)),
+            dedupe: Mutex::new(Dedupe::new(131_072)),
+            feed: broadcast::channel(4096).0,
+            leading: AtomicBool::new(false),
+            unrestored: Mutex::new(HashMap::new()),
+            published: Mutex::new(HashMap::new()),
+            attested: Mutex::new(HashMap::new()),
+            debounce: Mutex::new(HashMap::new()),
+            writes,
+            writes_rx: Mutex::new(Some(rx)),
+        })
+    }
+
+    pub fn is_leader(&self) -> bool {
+        self.leading.load(Ordering::Acquire)
+    }
+
+    /// Becomes the serving leader. Slices start at the next window, because the earlier ones
+    /// may hold counts of the previous leader.
+    pub fn lead(&self) {
+        *lock(&self.slices) = Slices::new(now(), 16_384);
+        self.leading.store(true, Ordering::Release);
+    }
+
+    /// Closes the cohort windows every 250 ms and sends their slices.
+    pub async fn run_slices(self: Arc<Self>, mut shutdown: watch::Receiver<bool>) {
+        let mut t = tokio::time::interval(Duration::from_millis(250));
+        loop {
+            tokio::select! {
+                _ = t.tick() => {}
+                _ = shutdown.wait_for(|s| *s) => return,
+            }
+            for s in lock(&self.slices).close(now()) {
+                // No watcher is not an error: a missing slice is a gap for the breaker.
+                let _ = self.feed.send(Arc::new(s));
+            }
+        }
+    }
+
+    /// Queues a status write when a ratchet mark of the workload rose, so the mark is durable
+    /// before the next publication.
+    pub fn save_marks(&self, k: &WorkloadKey) {
+        let dirty = lock(&self.model)
+            .workloads
+            .get_mut(k)
+            .is_some_and(|w| std::mem::take(&mut w.marks_dirty));
+        if dirty {
+            // A full queue means a writer pass is behind; the next pass writes every workload.
+            let _ = self.writes.try_send(k.clone());
+        }
+    }
+
+    /// Updates the debounce state from the workloads whose CBOM may have changed, and returns
+    /// the workloads that are due. `flush` returns every pending workload, for shutdown. It holds
+    /// one snapshot and one document at a time, so its memory does not grow with the cluster.
+    fn due(&self, now: Secs, flush: bool) -> Vec<WorkloadKey> {
+        let changed: Vec<WorkloadKey> = {
+            let mut m = lock(&self.model);
+            let all = std::mem::take(&mut m.cluster.changed);
+            let namespaces = std::mem::take(&mut m.cluster.changed_namespaces);
+            m.workloads
+                .iter_mut()
+                .filter(|(k, w)| all || w.changed || namespaces.contains(&k.namespace))
+                .map(|(k, w)| {
+                    w.changed = false;
+                    k.clone()
+                })
+                .collect()
+        };
+        for k in &changed {
+            let s = Snapshot::of(&lock(&self.model), k);
+            match cbom::document(&s, now) {
+                Ok(doc) => lock(&self.debounce)
+                    .entry(k.clone())
+                    .or_default()
+                    .observe(&doc.digest, now),
+                Err(e) => tracing::error!(workload = ?k, error = %e, "synthesize CBOM"),
+            }
+        }
+        let m = lock(&self.model);
+        let mut deb = lock(&self.debounce);
+        let unrestored = lock(&self.unrestored);
+        deb.retain(|k, _| m.workloads.contains_key(k));
+        deb.iter()
+            .filter(|(k, d)| {
+                // Marks that do not fit in the status are durable only in a document.
+                let urgent = flush || m.workloads.get(*k).is_some_and(|w| w.marks_overflow);
+                (d.due(now, self.cfg.debounce, self.cfg.max_delay) || (d.pending() && urgent))
+                    && !unrestored.contains_key(*k)
+            })
+            .map(|(k, _)| k.clone())
+            .collect()
+    }
+
+    /// The signer and registry client, read from the only two Secrets that the engine may read.
+    /// They are read for each publication round, so a rotated key or credential takes effect at
+    /// the next round.
+    async fn publisher(&self, kube: &kube::Client) -> Result<(Arc<Signer>, Arc<Registry>), String> {
+        let secrets: Api<Secret> = Api::namespaced(kube.clone(), &self.cfg.namespace);
+        let data = |s: Option<Secret>, key: &str| {
+            s.and_then(|s| s.data)
+                .and_then(|d| d.get(key).map(|b| b.0.clone()))
+        };
+        let signing = secrets
+            .get_opt(&self.cfg.signing_secret)
+            .await
+            .map_err(|e| format!("read Secret {}: {e}", self.cfg.signing_secret))?;
+        let key = data(signing, "key.pem")
+            .ok_or_else(|| format!("Secret {} has no key.pem", self.cfg.signing_secret))?;
+        let signer = Arc::new(Signer::from_pem(&key)?);
+        let host = self
+            .cfg
+            .oci_repository
+            .split('/')
+            .next()
+            .unwrap_or_default();
+        let creds = match data(
+            secrets
+                .get_opt(&self.cfg.registry_secret)
+                .await
+                .map_err(|e| format!("read Secret {}: {e}", self.cfg.registry_secret))?,
+            ".dockerconfigjson",
+        ) {
+            Some(cfg) => oci::docker_auth(&cfg, host)?,
+            None => None,
+        };
+        let registry = Arc::new(Registry::new(self.cfg.registry_ca.as_deref(), creds)?);
+        Ok((signer, registry))
+    }
+
+    /// Publishes the due documents, then queues their status writes, so a summary never points
+    /// at an artifact that is not complete.
+    pub async fn publish_due(&self, kube: &kube::Client, flush: bool) {
+        let t = now();
+        let due = self.due(t, flush);
+        if due.is_empty() {
+            return;
+        }
+        let (signer, registry) = match self.publisher(kube).await {
+            Ok(p) => p,
+            Err(e) => {
+                metrics::publication("credential_error");
+                tracing::error!(error = %e, "cannot publish CBOM documents");
+                return;
+            }
+        };
+        for k in &due {
+            let s = {
+                let mut m = lock(&self.model);
+                if let Some(w) = m.workloads.get_mut(k) {
+                    w.marks_overflow = false;
+                }
+                Snapshot::of(&m, k)
+            };
+            let doc = match cbom::document(&s, t) {
+                Ok(d) => d,
+                Err(e) => {
+                    tracing::error!(workload = ?s.key, error = %e, "synthesize CBOM");
+                    continue;
+                }
+            };
+            let repo = match Repository::for_workload(
+                &self.cfg.oci_repository,
+                &self.cfg.cluster,
+                &k.namespace,
+                &k.kind,
+                &k.name,
+            ) {
+                Ok(r) => r,
+                Err(e) => {
+                    tracing::error!(workload = ?k, error = %e, "CBOM repository");
+                    continue;
+                }
+            };
+            match registry.publish(&repo, &signer, &doc).await {
+                Ok((uri, referrers)) => {
+                    metrics::publication(if referrers {
+                        "referrers_api"
+                    } else {
+                        "referrers_tag"
+                    });
+                    tracing::info!(workload = ?k, digest = %doc.digest, %uri, "published CBOM");
+                    lock(&self.debounce)
+                        .entry(k.clone())
+                        .or_default()
+                        .done(&doc.digest);
+                    if let Some(w) = lock(&self.model).workloads.get_mut(k) {
+                        w.marks_published(&s.entries);
+                    }
+                    lock(&self.published).insert(k.clone(), (doc.digest.clone(), uri));
+                    lock(&self.attested).insert(k.clone(), signer.hint().to_owned());
+                    let _ = self.writes.try_send(k.clone());
+                }
+                Err(e) => {
+                    metrics::publication("registry_error");
+                    if let Some(w) = lock(&self.model).workloads.get_mut(k) {
+                        w.marks_overflow |= s.entries.iter().any(|e| e.2.is_some());
+                    }
+                    tracing::error!(workload = ?k, error = %e, "publish CBOM; retry at the next tick");
+                }
+            }
+        }
+    }
+
+    pub async fn run_publisher(
+        self: Arc<Self>,
+        kube: kube::Client,
+        mut shutdown: watch::Receiver<bool>,
+    ) {
+        let mut t = tokio::time::interval(PUBLISH_INTERVAL);
+        let mut keys = KeyRotation::default();
+        loop {
+            tokio::select! {
+                _ = t.tick() => {}
+                _ = shutdown.wait_for(|s| *s) => return,
+            }
+            self.publish_due(&kube, false).await;
+            self.attest_stale(&kube, &mut keys).await;
+        }
+    }
+
+    /// Attaches an attestation of the current signing key to published documents that have none,
+    /// at most [`ATTEST_PER_ROUND`] in one round. The posture and the document stay the same, so
+    /// the summary keeps its reference.
+    async fn attest_stale(&self, kube: &kube::Client, keys: &mut KeyRotation) {
+        let t = now();
+        if t < keys.check_at && self.stale(&keys.hint).is_empty() {
+            return;
+        }
+        let (signer, registry) = match self.publisher(kube).await {
+            Ok(p) => p,
+            Err(e) => {
+                tracing::error!(error = %e, "cannot check the attestations of the CBOM documents");
+                return;
+            }
+        };
+        if t >= keys.check_at {
+            keys.check_at = t + KEY_CHECK_INTERVAL;
+        }
+        signer.hint().clone_into(&mut keys.hint);
+        keys.retry_at.retain(|_, at| *at > t);
+        let mut stale = self.stale(&keys.hint);
+        let documents = lock(&self.published).len();
+        keys.totals
+            .attestations(documents.saturating_sub(stale.len()), stale.len());
+        let created = crate::rfc3339(i64::try_from(t).unwrap_or(i64::MAX));
+        stale.retain(|(k, _)| !keys.retry_at.contains_key(k));
+        for (k, uri) in stale.into_iter().take(ATTEST_PER_ROUND) {
+            let api = Api::<DynamicObject>::namespaced_with(
+                kube.clone(),
+                self.summary_namespace(&k),
+                &summary_resource(),
+            );
+            let result = async {
+                let summary = api.get_opt(&k.summary_name()).await;
+                if summary
+                    .map_err(|e| format!("read the summary: {e}"))?
+                    .is_none()
+                {
+                    return Ok(false); // The workload is gone, so nothing refers to the document.
+                }
+                if !registry.attested_by(&uri, &signer).await? {
+                    registry.attest_again(&uri, &signer, &created).await?;
+                    metrics::publication("attested_again");
+                    tracing::info!(workload = ?k, %uri, "attested the CBOM with the current signing key");
+                }
+                Ok::<_, String>(true)
+            };
+            match result.await {
+                Ok(true) => {
+                    lock(&self.attested).insert(k, signer.hint().to_owned());
+                }
+                Ok(false) => {
+                    lock(&self.published).remove(&k);
+                    lock(&self.attested).remove(&k);
+                }
+                Err(e) => {
+                    metrics::publication("registry_error");
+                    tracing::warn!(workload = ?k, %uri, error = %e, "attest the CBOM with the current signing key");
+                    keys.retry_at.insert(k, t + ATTEST_RETRY);
+                }
+            }
+        }
+    }
+
+    /// The published documents without a known attestation of the key `hint`.
+    fn stale(&self, hint: &str) -> Vec<(WorkloadKey, String)> {
+        let attested = lock(&self.attested);
+        lock(&self.published)
+            .iter()
+            .filter(|(k, _)| attested.get(*k).is_none_or(|h| h != hint))
+            .map(|(k, (_, uri))| (k.clone(), uri.clone()))
+            .collect()
+    }
+
+    fn summary_namespace<'a>(&'a self, k: &'a WorkloadKey) -> &'a str {
+        if k.kind == "Host" {
+            &self.cfg.namespace
+        } else {
+            &k.namespace
+        }
+    }
+
+    /// Writes summaries: a full pass every `summary_interval / 6`, and at once after a
+    /// publication or a raised ratchet mark. All writes share the `summary_qps` limit.
+    pub async fn run_writer(
+        self: Arc<Self>,
+        kube: kube::Client,
+        mut shutdown: watch::Receiver<bool>,
+    ) {
+        let Some(mut rx) = lock(&self.writes_rx).take() else {
+            return;
+        };
+        let mut w = Writer::new(kube, &self.cfg);
+        let mut t =
+            tokio::time::interval(Duration::from_secs((self.cfg.summary_interval / 6).max(1)));
+        let mut gauges_at = 0;
+        loop {
+            let keys: Option<Vec<WorkloadKey>> = tokio::select! {
+                _ = t.tick() => {
+                    let n = now();
+                    lock(&self.model).expire(n);
+                    if n >= gauges_at {
+                        self.gauges(&mut w.totals, n);
+                        gauges_at = n + self.cfg.summary_interval;
+                    }
+                    Some(lock(&self.model).workloads.keys().cloned().collect())
+                }
+                Some(k) = rx.recv() => Some(vec![k]),
+                _ = shutdown.wait_for(|s| *s) => None,
+            };
+            let Some(keys) = keys else {
+                // Shutdown publishes the pending documents first; their statuses follow.
+                while let Ok(k) = rx.try_recv() {
+                    self.write(&mut w, &k).await;
+                }
+                return;
+            };
+            for k in keys {
+                self.write(&mut w, &k).await;
+            }
+            let live: BTreeSet<WorkloadKey> = lock(&self.model).workloads.keys().cloned().collect();
+            w.policy.forget(&live);
+        }
+    }
+
+    async fn write(&self, w: &mut Writer, k: &WorkloadKey) {
+        let n = now();
+        let (st, owner) = {
+            let m = lock(&self.model);
+            if !m.workloads.contains_key(k) {
+                return;
+            }
+            let s = Snapshot::of(&m, k);
+            let e = m.evidence(k, n);
+            let last = m.workloads.get(k).map_or(0, |w| w.last_handshake);
+            let published = lock(&self.published).get(k).cloned();
+            let owner = m
+                .cluster
+                .workload_pods(k)
+                .next()
+                .map(|p| (p.uid.clone(), p.name.clone(), p.owner.clone()));
+            (status::status(&m, &s, &e, published.as_ref(), last), owner)
+        };
+        if !w.policy.due(k, &st, n, self.cfg.summary_interval) {
+            return;
+        }
+        w.pace().await;
+        match w.apply(k, &st, owner).await {
+            Ok(()) => {
+                metrics::summary_write("ok");
+                w.policy.written(k, &st, n);
+            }
+            Err(e) => {
+                metrics::summary_write("error");
+                tracing::warn!(workload = ?k, error = %e, "write WorkloadCryptoSummary status");
+            }
+        }
+    }
+
+    /// The gauges `valence.cbom.quantum_vulnerable_assets` and `valence.cbom.sunset_violations`.
+    fn gauges(&self, totals: &mut (Totals, Totals), now: Secs) {
+        let m = lock(&self.model);
+        let mut vulnerable: BTreeMap<Vec<(&'static str, String)>, i64> = BTreeMap::new();
+        let mut sunset: BTreeMap<Vec<(&'static str, String)>, i64> = BTreeMap::new();
+        for k in m.workloads.keys() {
+            let s = Snapshot::of(&m, k);
+            let ns = k.namespace.clone();
+            let mut add = |asset: &str, role: &str, n: usize| {
+                if n > 0 {
+                    *vulnerable
+                        .entry(vec![
+                            ("namespace", ns.clone()),
+                            ("asset_type", asset.into()),
+                            ("crypto_role", role.into()),
+                        ])
+                        .or_default() += n as i64;
+                }
+            };
+            let kex: HashSet<_> = s
+                .entries
+                .iter()
+                .filter(|e| e.1.kem_level() == 0)
+                .map(|e| (e.1.named_group, e.1.ssh_kex.clone()))
+                .collect();
+            add("algorithm", "kex", kex.len());
+            add(
+                "certificate",
+                "auth",
+                s.certs
+                    .iter()
+                    .filter(|c| {
+                        c.summary
+                            .key_algorithm()
+                            .is_none_or(|a| a.quantum_level == 0)
+                    })
+                    .count(),
+            );
+            add(
+                "token",
+                "auth",
+                s.tokens
+                    .iter()
+                    .filter(|t| {
+                        t.algorithm
+                            .as_deref()
+                            .and_then(registry::algorithm)
+                            .is_none_or(|a| a.quantum_level == 0)
+                    })
+                    .count(),
+            );
+            let facts = s.sunset_facts();
+            for r in &m.cluster.sunset {
+                if sunset_matches(r, &m.cluster.namespace_labels(&k.namespace), &facts, now) {
+                    *sunset
+                        .entry(vec![
+                            ("namespace", ns.clone()),
+                            ("rule", r.name.clone()),
+                            ("action", r.action.clone()),
+                        ])
+                        .or_default() += 1;
+                }
+            }
+        }
+        let issuers = m
+            .cluster
+            .issuer_tokens
+            .iter()
+            .filter(|t| {
+                t.algorithm
+                    .as_deref()
+                    .and_then(registry::algorithm)
+                    .is_none_or(|a| a.quantum_level == 0)
+            })
+            .count();
+        if issuers > 0 {
+            // External issuers belong to no namespace.
+            vulnerable.insert(
+                vec![
+                    ("namespace", String::new()),
+                    ("asset_type", "token".into()),
+                    ("crypto_role", "auth".into()),
+                ],
+                issuers as i64,
+            );
+        }
+        drop(m);
+        totals.0.vulnerable(vulnerable);
+        totals.1.sunset(sunset);
+    }
+
+    /// Restores the model from its two durable copies: the ratchet marks in the status of each
+    /// summary, and the published document that the status names. Without the statuses the engine
+    /// would overwrite the marks, so a failed list is an error. `run_restore` loads the documents
+    /// that the registry did not give in `RESTORE_WAIT`.
+    pub async fn hydrate(&self, kube: &kube::Client) -> Result<(), String> {
+        let api: Api<DynamicObject> = Api::all_with(kube.clone(), &summary_resource());
+        let mut lp = ListParams::default().limit(500);
+        loop {
+            let list = api
+                .list(&lp)
+                .await
+                .map_err(|e| format!("list WorkloadCryptoSummaries: {e}"))?;
+            for o in &list.items {
+                self.restore_status(o);
+            }
+            match list.metadata.continue_.filter(|c| !c.is_empty()) {
+                Some(c) => lp = lp.continue_token(&c),
+                None => break,
+            }
+        }
+        let documents = lock(&self.unrestored).len();
+        match tokio::time::timeout(RESTORE_WAIT, self.restore_documents(kube)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => tracing::warn!(error = %e, "restore the published CBOM documents"),
+            Err(_) => tracing::warn!("the registry is slow; the restore continues later"),
+        }
+        let missing = lock(&self.unrestored).len();
+        tracing::info!(documents, missing, "hydrated the posture model");
+        Ok(())
+    }
+
+    fn restore_status(&self, o: &DynamicObject) {
+        let r = &o.data["spec"]["workloadRef"];
+        let (kind, name) = (r["kind"].as_str(), r["name"].as_str());
+        let (Some(kind), Some(name)) = (kind, name) else {
+            return;
+        };
+        let ns = o.metadata.namespace.as_deref().unwrap_or_default();
+        let ns = if kind == "Host" { "" } else { ns };
+        let key = WorkloadKey::new(ns, kind, name);
+        let st = &o.data["status"];
+        let marks = status::pending_marks(st);
+        if !marks.is_empty()
+            && let Err(e) = lock(&self.model).restore_marks(&key, marks, now())
+        {
+            tracing::error!(workload = ?key, reason = e, "restore the ratchet marks of the status");
+        }
+        let digest = st["latestCbomDigest"].as_str();
+        if let (Some(d), Some(u)) = (digest, st["latestCbomOciUri"].as_str()) {
+            let published = (d.to_owned(), u.to_owned());
+            // The next status write must keep the reference, also when the registry is down now.
+            lock(&self.published).insert(key.clone(), published.clone());
+            lock(&self.debounce)
+                .entry(key.clone())
+                .or_default()
+                .published = Some(published.0.clone());
+            lock(&self.unrestored).insert(key, published);
+        }
+    }
+
+    /// Loads the documents of `unrestored`, eight at a time.
+    async fn restore_documents(&self, kube: &kube::Client) -> Result<(), String> {
+        let mut iter = lock(&self.unrestored).clone().into_iter();
+        if iter.len() == 0 {
+            return Ok(());
+        }
+        let (_, registry) = self.publisher(kube).await?;
+        let mut set = tokio::task::JoinSet::new();
+        loop {
+            while set.len() < 8 {
+                let Some((key, (digest, uri))) = iter.next() else {
+                    break;
+                };
+                let r = registry.clone();
+                set.spawn(async move {
+                    let doc = r.fetch_document(&uri).await;
+                    (key, digest, uri, doc)
+                });
+            }
+            let Some(res) = set.join_next().await else {
+                return Ok(());
+            };
+            let (key, digest, uri, doc) = res.map_err(|e| format!("fetch a CBOM: {e}"))?;
+            let entries = doc.and_then(|d| cbom::parse(&d)).and_then(|(w, d, e)| {
+                if (w.as_str(), &d) == (key.bom_ref().as_str(), &digest) {
+                    Ok(e)
+                } else {
+                    Err(format!("document describes {w} with posture {d}"))
+                }
+            });
+            let result = entries.and_then(|e| Ok(lock(&self.model).restore(&key, e, now())?));
+            match result {
+                Ok(()) => {
+                    lock(&self.unrestored).remove(&key);
+                }
+                Err(e) => tracing::warn!(%uri, error = %e, "restore the published CBOM"),
+            }
+        }
+    }
+
+    /// Retries the documents that `hydrate` could not load. After `RESTORE_ATTEMPTS` the engine
+    /// publishes without them: a document that the registry lost must not stop the inventory.
+    pub async fn run_restore(
+        self: Arc<Self>,
+        kube: kube::Client,
+        mut shutdown: watch::Receiver<bool>,
+    ) {
+        for _ in 0..RESTORE_ATTEMPTS {
+            if lock(&self.unrestored).is_empty() {
+                return;
+            }
+            tokio::select! {
+                _ = tokio::time::sleep(RESTORE_RETRY) => {}
+                _ = shutdown.wait_for(|s| *s) => return,
+            }
+            if let Err(e) = self.restore_documents(&kube).await {
+                tracing::warn!(error = %e, "restore the published CBOM documents");
+            }
+        }
+        for (k, (_, uri)) in lock(&self.unrestored).drain() {
+            tracing::error!(workload = ?k, %uri, "the published CBOM is lost; its ratchet marks start again");
+        }
+    }
+}
+
+const PUBLISH_INTERVAL: Duration = Duration::from_secs(5);
+/// After a key rotation or a failover, 10,000 documents take 52 minutes.
+const ATTEST_PER_ROUND: usize = 16;
+const ATTEST_RETRY: Secs = 600;
+const KEY_CHECK_INTERVAL: Secs = 60;
+
+/// The state of the publisher between its rounds.
+#[derive(Default)]
+struct KeyRotation {
+    /// The key hint of the signing key at the last check.
+    hint: String,
+    check_at: Secs,
+    /// Documents that the registry did not let the engine attest.
+    retry_at: HashMap<WorkloadKey, Secs>,
+    totals: Totals,
+}
+
+/// How long a new leader waits for the documents before it serves.
+const RESTORE_WAIT: Duration = Duration::from_secs(30);
+const RESTORE_RETRY: Duration = Duration::from_secs(30);
+const RESTORE_ATTEMPTS: usize = 20;
+
+/// `workload/<namespace>/<kind>/<name>`; a host has an empty namespace.
+pub fn parse_workload(r: &str) -> Option<WorkloadKey> {
+    let rest = r.strip_prefix("workload/")?;
+    let mut it = rest.splitn(3, '/');
+    let (ns, kind, name) = (it.next()?, it.next()?, it.next()?);
+    crate::model::WORKLOAD_KINDS
+        .contains(&kind)
+        .then(|| WorkloadKey::new(ns, kind, name))
+}
+
+/// A confirmed rule matches a workload after its `notAfter`, or at once without it, when its
+/// `namespaceSelector` selects the labels of the workload namespace.
+pub fn sunset_matches(
+    r: &SunsetRule,
+    namespace_labels: &BTreeMap<String, String>,
+    facts: &(Vec<(String, Option<u32>)>, BTreeSet<u16>),
+    now: Secs,
+) -> bool {
+    if r.not_after.is_some_and(|t| now < t) {
+        return false;
+    }
+    if r.namespace_selector
+        .as_ref()
+        .is_some_and(|sel| !sel.matches(namespace_labels))
+    {
+        return false;
+    }
+    r.matches.iter().any(|(classes, max_bits, groups)| {
+        let class = facts.0.iter().any(|(c, bits)| {
+            classes.contains(c)
+                && match (max_bits, bits) {
+                    (None, _) => true,
+                    (Some(max), Some(b)) => b <= max,
+                    (Some(_), None) => false,
+                }
+        });
+        class || groups.iter().any(|g| facts.1.contains(g))
+    })
+}
+
+struct Writer {
+    kube: kube::Client,
+    namespace: String,
+    policy: WritePolicy,
+    created: HashSet<WorkloadKey>,
+    every: Duration,
+    next: Instant,
+    totals: (Totals, Totals),
+}
+
+impl Writer {
+    fn new(kube: kube::Client, cfg: &Config) -> Self {
+        Self {
+            kube,
+            namespace: cfg.namespace.clone(),
+            policy: WritePolicy::default(),
+            created: HashSet::new(),
+            every: Duration::from_secs(1) / cfg.summary_qps.max(1),
+            next: Instant::now(),
+            totals: Default::default(),
+        }
+    }
+
+    async fn pace(&mut self) {
+        tokio::time::sleep_until(self.next.into()).await;
+        self.next = Instant::now() + self.every;
+    }
+
+    /// The owner reference of the summary: the workload of the pod (pod uid, pod name, owner), so
+    /// garbage collection removes the summary with the workload.
+    async fn owner(&self, k: &WorkloadKey, pod: Option<PodRef>) -> Result<Option<Owner>, String> {
+        let Some((uid, name, owner)) = pod else {
+            return Ok(None);
+        };
+        match (k.kind.as_str(), owner) {
+            ("Pod", _) => Ok(Some(("v1".into(), "Pod".into(), name, uid))),
+            ("Deployment", Some((_, kind, rs, _))) if kind == "ReplicaSet" => {
+                let rs = Api::<ReplicaSet>::namespaced(self.kube.clone(), &k.namespace)
+                    .get(&rs)
+                    .await
+                    .map_err(|e| format!("read ReplicaSet {rs}: {e}"))?;
+                Ok(rs
+                    .metadata
+                    .owner_references
+                    .unwrap_or_default()
+                    .into_iter()
+                    .find(|o| o.kind == "Deployment")
+                    .map(|o| (o.api_version, o.kind, o.name, o.uid)))
+            }
+            (_, Some(o)) if o.1 == k.kind => Ok(Some(o)),
+            _ => Ok(None),
+        }
+    }
+
+    async fn apply(
+        &mut self,
+        k: &WorkloadKey,
+        st: &Value,
+        pod: Option<PodRef>,
+    ) -> Result<(), String> {
+        let ns = if k.kind == "Host" {
+            self.namespace.clone()
+        } else {
+            k.namespace.clone()
+        };
+        let api: Api<DynamicObject> =
+            Api::namespaced_with(self.kube.clone(), &ns, &summary_resource());
+        let pp = PatchParams::apply(FIELD_MANAGER).force();
+        let name = k.summary_name();
+        let alive = pod.is_some() || k.kind == "Host";
+        // Without a pod the owner is unknown, and an apply without it would remove the owner
+        // reference of the existing object. Then only the status is written.
+        if !self.created.contains(k) && alive {
+            let owner = self.owner(k, pod).await?;
+            api.patch(&name, &pp, &Patch::Apply(status::object(k, &ns, owner)))
+                .await
+                .map_err(|e| format!("apply {ns}/{name}: {e}"))?;
+            self.created.insert(k.clone());
+        }
+        let body = json!({
+            "apiVersion": "valence.io/v1alpha1",
+            "kind": "WorkloadCryptoSummary",
+            "metadata": {"name": name, "namespace": ns},
+            "status": st,
+        });
+        match api.patch_status(&name, &pp, &Patch::Apply(body)).await {
+            Ok(_) => Ok(()),
+            Err(e) => {
+                let gone = matches!(&e, kube::Error::Api(s) if s.code == 404);
+                if gone {
+                    // Somebody deleted the summary. The next pass creates it again.
+                    self.created.remove(k);
+                }
+                if gone && !alive {
+                    return Ok(()); // The workload is gone, and its summary with it.
+                }
+                Err(format!("apply status {ns}/{name}: {e}"))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debounce_with_a_fake_clock() {
+        let mut d = Debounce::default();
+        d.observe("a", 0);
+        assert!(!d.due(59, 60, 600));
+        assert!(d.due(60, 60, 600), "stable for the debounce");
+        // A change restarts the debounce but not the maximum delay.
+        for t in (30..600).step_by(30) {
+            d.observe(&format!("d{t}"), t);
+            assert!(!d.due(t + 29, 60, 600), "t={t}");
+        }
+        assert!(
+            d.due(600, 60, 600),
+            "published at the latest after the maximum delay"
+        );
+        d.done("d570");
+        assert!(!d.pending());
+        d.observe("d570", 601);
+        assert!(!d.pending(), "the published digest is not pending");
+        d.observe("x", 602);
+        d.observe("d570", 603);
+        assert!(
+            !d.pending(),
+            "a return to the published digest needs no publication"
+        );
+    }
+
+    fn config() -> Config {
+        Config {
+            namespace: "valence-system".into(),
+            probe_sa: Default::default(),
+            operator_sa: Default::default(),
+            cluster: "c".into(),
+            oci_repository: "r.invalid/v".into(),
+            registry_ca: None,
+            signing_secret: String::new(),
+            registry_secret: String::new(),
+            debounce: 60,
+            max_delay: 600,
+            summary_interval: 60,
+            summary_qps: 10,
+        }
+    }
+
+    fn envoy() -> crate::model::PodInfo {
+        crate::model::PodInfo {
+            uid: "e1".into(),
+            namespace: "edge".into(),
+            name: "envoy-1".into(),
+            node: "n1".into(),
+            ips: vec![],
+            labels: BTreeMap::from([("app".into(), "envoy".into())]),
+            service_account: "envoy".into(),
+            workload: WorkloadKey::new("edge", "Deployment", "envoy"),
+            owner: None,
+            secrets: vec![],
+            sa_token: false,
+        }
+    }
+
+    fn engine() -> Arc<Engine> {
+        let mut m = Model::new(crate::model::Limits::default(), "cluster.local");
+        m.cluster.upsert_pod(envoy());
+        m.cluster.policies.insert(
+            ("edge".into(), "p".into()),
+            crate::model::Policy {
+                namespace: "edge".into(),
+                name: "p".into(),
+                stage: "HybridEnforced".into(),
+                selector: Some(crate::model::Selector {
+                    labels: envoy().labels,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        );
+        Engine::new(config(), m)
+    }
+
+    /// Ingests one record and returns the number of downgrades.
+    fn log(e: &Engine, peer: &str, group: &str) -> usize {
+        let r = crate::model::AccessLog {
+            connection_id: "1".into(),
+            downstream_group: Some(group.into()),
+            downstream_version: Some("TLSv1.3".into()),
+            downstream_peer: Some(peer.into()),
+            ..Default::default()
+        };
+        let n = lock(&e.model).ingest_access_log(&envoy(), &r, None, 100);
+        e.save_marks(&envoy().workload);
+        n.unwrap().0.len()
+    }
+
+    fn summary(e: &Engine) -> DynamicObject {
+        let k = envoy().workload;
+        let m = lock(&e.model);
+        let s = Snapshot::of(&m, &k);
+        let published = lock(&e.published).get(&k).cloned();
+        let mut o = status::object(&k, "edge", None);
+        o["status"] = status::status(&m, &s, &m.evidence(&k, 100), published.as_ref(), 100);
+        serde_json::from_value(o).unwrap()
+    }
+
+    #[test]
+    fn a_raised_mark_is_durable_before_the_publication() {
+        let e = engine();
+        let peer = "spiffe://c/ns/a/sa/b";
+        assert_eq!(log(&e, peer, "X25519MLKEM768"), 0);
+        let mut rx = lock(&e.writes_rx).take().unwrap();
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            envoy().workload,
+            "a write is queued at once"
+        );
+        assert!(
+            e.due(100, false).is_empty(),
+            "the publication still waits for the debounce"
+        );
+        log(&e, peer, "X25519MLKEM768");
+        assert!(rx.try_recv().is_err(), "an unchanged mark queues no write");
+
+        // The leader crashes here. No document exists; the status is all that is left.
+        let next = engine();
+        next.restore_status(&summary(&e));
+        assert_eq!(
+            log(&next, peer, "X25519"),
+            1,
+            "the new leader flags the downgrade"
+        );
+        assert_eq!(
+            summary(&next).data["status"]["pendingRatchetMarks"][0]["kemQuantumLevel"],
+            3,
+            "the lower handshake does not lower the durable mark"
+        );
+
+        // A document that holds the mark takes it over.
+        let k = envoy().workload;
+        let mut m = lock(&next.model);
+        let entries = Snapshot::of(&m, &k).entries;
+        m.workloads.get_mut(&k).unwrap().marks_published(&entries);
+        assert!(m.workloads[&k].pending_marks.is_empty());
+    }
+
+    #[test]
+    fn marks_that_do_not_fit_in_the_status_are_published_without_debounce() {
+        let e = engine();
+        for i in 0..16 {
+            log(&e, &format!("spiffe://c/ns/a/sa/{i}"), "X25519MLKEM768");
+        }
+        assert!(e.due(100, false).is_empty());
+        log(&e, "spiffe://c/ns/a/sa/16", "X25519MLKEM768");
+        assert_eq!(e.due(101, false).len(), 1);
+        let st = &summary(&e).data["status"];
+        assert_eq!(st["pendingRatchetMarks"].as_array().unwrap().len(), 16);
+        assert!(st.to_string().len() <= status::MAX_STATUS_BYTES);
+    }
+
+    #[tokio::test]
+    async fn a_new_leader_does_not_serve_without_the_statuses() {
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", closed.local_addr().unwrap());
+        drop(closed);
+        let kube = kube::Client::try_from(kube::Config::new(url.parse().unwrap())).unwrap();
+        assert!(engine().hydrate(&kube).await.is_err());
+    }
+
+    #[test]
+    fn a_registry_outage_at_failover_keeps_the_reference_and_holds_the_publication() {
+        let e = engine();
+        let k = envoy().workload;
+        let mut o = summary(&e);
+        o.data["status"]["latestCbomDigest"] = "sha256:aa".into();
+        o.data["status"]["latestCbomOciUri"] = "r.invalid/v@sha256:bb".into();
+        e.restore_status(&o);
+        // The registry does not answer, so the marks of the document are not in the model.
+        assert_eq!(summary(&e).data["status"]["latestCbomDigest"], "sha256:aa");
+        log(&e, "spiffe://c/ns/a/sa/b", "X25519");
+        assert!(e.due(100, false).is_empty() && e.due(5000, true).is_empty());
+        // The document arrives late: it raises the mark and keeps the newer posture.
+        let mut p = lock(&e.model).workloads[&k]
+            .edges
+            .values()
+            .next()
+            .unwrap()
+            .posture
+            .clone();
+        p.named_group = 0x11EC;
+        let mark = crate::model::Mark {
+            kem: 3,
+            sig: None,
+            tls: 0x0304,
+        };
+        let entry = (Some("spiffe://c/ns/a/sa/b".to_owned()), p, Some(mark));
+        lock(&e.model).restore(&k, vec![entry], 200).unwrap();
+        lock(&e.unrestored).clear();
+        assert_eq!(log(&e, "spiffe://c/ns/a/sa/b", "X25519"), 1);
+        assert_eq!(
+            lock(&e.model).workloads[&k]
+                .edges
+                .values()
+                .next()
+                .unwrap()
+                .posture
+                .named_group,
+            0x001D
+        );
+        assert_eq!(e.due(5000, false).len(), 1);
+    }
+
+    #[test]
+    fn sunset_rules() {
+        let ns = |name: &str, team: &str| {
+            BTreeMap::from([
+                ("kubernetes.io/metadata.name".to_owned(), name.to_owned()),
+                ("team".to_owned(), team.to_owned()),
+            ])
+        };
+        let facts = (
+            vec![("ECDSA".to_owned(), None), ("RSA".to_owned(), Some(2048))],
+            BTreeSet::from([0x6399u16]),
+        );
+        let rule = |classes: &[&str], bits, groups: Vec<u16>, not_after| SunsetRule {
+            name: "r".into(),
+            action: "Warn".into(),
+            not_after,
+            namespace_selector: None,
+            matches: vec![(
+                classes.iter().map(|s| s.to_string()).collect(),
+                bits,
+                groups,
+            )],
+        };
+        assert!(sunset_matches(
+            &rule(&["ECDSA"], None, vec![], None),
+            &ns("shop", "payments"),
+            &facts,
+            100
+        ));
+        assert!(
+            !sunset_matches(
+                &rule(&["ECDSA"], None, vec![], Some(101)),
+                &ns("shop", "payments"),
+                &facts,
+                100
+            ),
+            "before notAfter"
+        );
+        assert!(sunset_matches(
+            &rule(&["RSA"], Some(2048), vec![], Some(100)),
+            &ns("shop", "payments"),
+            &facts,
+            100
+        ));
+        assert!(
+            !sunset_matches(
+                &rule(&["RSA"], Some(1024), vec![], None),
+                &ns("shop", "payments"),
+                &facts,
+                100
+            ),
+            "the key is larger"
+        );
+        assert!(sunset_matches(
+            &rule(&[], None, vec![0x6399], None),
+            &ns("shop", "payments"),
+            &facts,
+            100
+        ));
+        assert!(!sunset_matches(
+            &rule(&["MLDSA"], None, vec![0x639A], None),
+            &ns("shop", "payments"),
+            &facts,
+            100
+        ));
+        let mut r = rule(&["ECDSA"], None, vec![], None);
+        r.namespace_selector = Some(crate::model::Selector {
+            expressions: vec![(
+                "kubernetes.io/metadata.name".into(),
+                "NotIn".into(),
+                vec!["kube-system".into()],
+            )],
+            ..Default::default()
+        });
+        assert!(sunset_matches(&r, &ns("shop", "payments"), &facts, 100));
+        assert!(!sunset_matches(
+            &r,
+            &ns("kube-system", "platform"),
+            &facts,
+            100
+        ));
+        // A rule scoped by a team label counts only the namespaces of that team.
+        r.namespace_selector = Some(crate::model::Selector {
+            labels: BTreeMap::from([("team".into(), "payments".into())]),
+            ..Default::default()
+        });
+        assert!(sunset_matches(&r, &ns("shop", "payments"), &facts, 100));
+        assert!(!sunset_matches(&r, &ns("ledger", "finance"), &facts, 100));
+    }
+
+    #[test]
+    fn workload_refs() {
+        assert_eq!(
+            parse_workload("workload/shop/Deployment/api"),
+            Some(WorkloadKey::new("shop", "Deployment", "api"))
+        );
+        assert_eq!(
+            parse_workload("workload//Host/node-1"),
+            Some(WorkloadKey::new("", "Host", "node-1"))
+        );
+        assert_eq!(parse_workload("workload/shop/Secret/x"), None);
+    }
+}

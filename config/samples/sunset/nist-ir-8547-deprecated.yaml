@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# Template. Confirm the date before you set confirmed to true.
+apiVersion: valence.io/v1alpha1
+kind: CryptoSunsetRule
+metadata:
+  name: nist-ir-8547-quantum-vulnerable-deprecated
+spec:
+  match:
+  - algorithmClasses: [RSA, ECDSA, EdDSA, ECDH, FFDH]
+  notAfter: "2031-01-01T00:00:00Z"
+  action: Warn
+  source: NIST IR 8547, quantum-vulnerable algorithms are deprecated after 2030
+  confirmed: false

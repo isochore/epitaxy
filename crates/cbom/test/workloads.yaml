@@ -1,0 +1,121 @@
+# SPDX-License-Identifier: Apache-2.0
+# Workloads and peers of the engine kind test.
+apiVersion: v1
+kind: Namespace
+metadata: {name: payments}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: envoy-gateway-system}
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata: {name: selfsigned, namespace: payments}
+spec: {selfSigned: {}}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: payments-ca, namespace: payments}
+spec:
+  isCA: true
+  commonName: payments-ca
+  secretName: payments-ca
+  privateKey: {algorithm: ECDSA, size: 256}
+  issuerRef: {name: selfsigned}
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata: {name: payments-ca, namespace: payments}
+spec: {ca: {secretName: payments-ca}}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: payments-api, namespace: payments}
+spec:
+  secretName: payments-api-tls
+  dnsNames: [payments-api.payments.svc]
+  privateKey: {algorithm: ECDSA, size: 256}
+  issuerRef: {name: payments-ca}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: payments-api, namespace: payments}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: checkout, namespace: payments}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: payments-api, namespace: payments}
+spec:
+  selector: {matchLabels: {app: payments-api}}
+  template:
+    metadata: {labels: {app: payments-api}}
+    spec:
+      serviceAccountName: payments-api
+      containers:
+      - {name: app, image: PEERS_IMAGE, args: [sleep]}
+      volumes:
+      - name: tls
+        secret: {secretName: payments-api-tls}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: checkout, namespace: payments}
+spec:
+  selector: {matchLabels: {app: checkout}}
+  template:
+    metadata: {labels: {app: checkout}}
+    spec:
+      serviceAccountName: checkout
+      containers:
+      - {name: app, image: PEERS_IMAGE, args: [sleep]}
+---
+apiVersion: valence.io/v1alpha1
+kind: CryptoMigrationPolicy
+metadata: {name: gw, namespace: payments}
+spec:
+  workloadSelector: {matchLabels: {app: payments-api}}
+  targetProfile: {certificateStrategy: ClassicalCertWithHybridKEM}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: valence-probe, namespace: valence-system}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: valence-operator, namespace: valence-system}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: envoy-sim, namespace: envoy-gateway-system}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: envoy-sim, namespace: envoy-gateway-system}
+spec:
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: envoy-sim}}
+  template:
+    metadata: {labels: {app: envoy-sim, gw: edge}}
+    spec:
+      serviceAccountName: envoy-sim
+      containers:
+      - name: peers
+        image: PEERS_IMAGE
+        imagePullPolicy: IfNotPresent
+        # Records come from the pod address with the pod identity, as from Envoy. A new group
+        # rolls a new pod of the same workload, so the ratchet compares on the same edge.
+        args: [otlp, -loop, -count=5, -group=$(GROUP), -peer-san=$(PEER)]
+        env:
+        - {name: GROUP, value: X25519MLKEM768}
+        - {name: PEER, value: "spiffe://cluster.local/ns/payments/sa/checkout"}
+        volumeMounts:
+        - {name: telemetry, mountPath: /etc/valence/telemetry, readOnly: true}
+        - {name: ca, mountPath: /etc/valence/ca, readOnly: true}
+      volumes:
+      - name: telemetry
+        secret: {secretName: envoy-sim-telemetry}
+      - name: ca
+        configMap: {name: valence-internal-ca}

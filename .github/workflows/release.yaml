@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: Apache-2.0
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+jobs:
+  # The end-to-end tests gate the release and record the CBOM of Valence itself.
+  e2e:
+    uses: ./.github/workflows/e2e.yaml
+    permissions:
+      contents: read
+    with:
+      targets: '["e2e"]'
+
+  # SLSA Build L3 needs the build in a reusable workflow, apart from its caller.
+  build:
+    needs: e2e
+    uses: ./.github/workflows/release-build.yaml
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write

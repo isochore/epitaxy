@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# Each node has its own /24 of pod addresses, so clients on the four nodes give the breaker and the
+# fuse four caller prefixes.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+- role: control-plane
+- role: worker
+- role: worker
+- role: worker
+containerdConfigPatches:
+- |-
+  [plugins."io.containerd.cri.v1.images".registry]
+    config_path = "/etc/containerd/certs.d"

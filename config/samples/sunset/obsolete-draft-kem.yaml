@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# Template. No framework sets a date for the pre-standard Kyber codepoints,
+# so the rule has no notAfter and applies as soon as you confirm it.
+apiVersion: valence.io/v1alpha1
+kind: CryptoSunsetRule
+metadata:
+  name: obsolete-draft-kem
+spec:
+  match:
+  - groupCodepoints: [25497, 25498] # 0x6399 X25519Kyber768Draft00, 0x639A SecP256r1Kyber768Draft00
+  action: Warn
+  source: IANA TLS Supported Groups, 0x6399 and 0x639A are obsolete pre-standard codepoints
+  confirmed: false

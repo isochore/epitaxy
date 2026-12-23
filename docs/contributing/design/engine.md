@@ -1,0 +1,115 @@
+# Engine and API server design
+
+This page explains how `valence-cbom-engine` decides what is true about a workload, and how a document gets from the engine to a reader.
+[Live CBOM](../../concepts/live-cbom.md) describes the result.
+
+## Trust of the inputs
+
+A posture is a security statement, and each input can come from a compromised node or workload. The engine gives each sender the smallest possible authority.
+
+| Input | Identity | What it can state |
+| :--- | :--- | :--- |
+| Probe batch | A ServiceAccount token for the audience `valence-cbom-engine`, bound to a pod and a node | Flows and certificates of that node, and only for workloads with a pod there |
+| Policy counters in a batch | The same token | Counts for a policy that selects a pod of the workload on that node |
+| Envoy access log | A client certificate whose SPIFFE ID belongs to the pod with the source address | Handshakes that this proxy terminated |
+| `CertificateRequest` | The namespace of the object | A certificate for a pod, only in the namespace of the pod or of its policy |
+
+- The bound node counts, and not the node name in the message. A stolen token of one node cannot change the inventory of another node.
+- A tenant can write each annotation in its own namespace. For this reason, `valence.io/pod-uid` on a request in a foreign namespace has no effect.
+- Each stream ends after 15 minutes, so the engine checks each token again.
+- Size, rate and count limits are in `grpc.rs` and `model.rs`. A full table rejects new entries and keeps the old ones. `memory_of_a_hostile_node` measures the largest effect of one node.
+
+All internal gRPC connections use TLS 1.3 with `X25519MLKEM768` only. Valence has no classical fallback in its own traffic, and its components are part of the inventory.
+
+## Resolution of a peer
+
+The probe sends addresses. The engine resolves them, because only the engine knows the pods of all nodes.
+
+1. The address of a pod gives the SPIFFE ID of its ServiceAccount. Pod names change with each rollout and would change each document.
+2. An identity in a proxy access log counts only when mutual TLS verified it.
+3. All other callers have no name. They share one entry for each posture.
+
+The server accepts a posture, and a client only offers one. An offer of an unverified caller goes only to counters and metrics. A scanner on the internet therefore cannot change a document.
+An offer of a verified caller also stays out of the levels: a workload is as strong as the weakest connection that it accepted.
+
+A certificate can come from several sources. The most specific source names it, in the order issued, CA bundle, wire, uprobe, mount.
+
+## Posture digest
+
+The digest answers one question: did the posture change? It covers the arrays `components` and `dependencies` of the document, sorted by reference, in the canonical form of RFC 8785.
+
+Keep these properties when you change `cbom.rs`:
+
+- No time, counter or pod name is inside the two arrays. Each of them would give a new document for the same posture.
+- The arrays contain the ratchet marks. A higher mark must be published.
+- A new leader rebuilds the model from the document. Each part of a posture must have a property or a field that the reader in the same file understands. The golden documents and the round-trip tests find a missing one.
+- An additional component changes the digest of each workload that has it. An upgrade then publishes many documents one time.
+
+Rules of the document that the CycloneDX schema does not explain:
+
+- A hybrid group is a `combiner` that depends on its two parts. The property for the secret order records which shared secret comes first, because an SP 800-56C evaluation needs it.
+- A certificate of a server that the workload called has the role `peer`. It has no effect on the levels, because the workload does not control it.
+- Email addresses in a certificate stay out of the document.
+- Draft Kyber groups have the level 0, because no standard gives them a claim. A composite signature has the classical level of its weakest part and the quantum level of its ML-DSA part.
+
+Levels come from `api/registry/registry.json` and never from code.
+
+## Ratchet marks
+
+For each authenticated caller, the engine keeps the highest KEM level, signature level and TLS version. Each value moves only up. A later handshake below a mark is a downgrade, and it gives an event when the policy of the workload is in an enforced stage.
+
+Only proxy access logs raise a mark, because only they contain an identity that mutual TLS verified. A probe sees an address.
+
+A mark must survive a crash. It has two durable copies:
+
+- The published document holds it.
+- Until then, the status of the summary holds it as a pending mark. The engine writes this status at once.
+
+The status has a small limit for pending marks. When more marks rise between two publications, the engine publishes without the debounce. A mark expires with its caller after 24 hours.
+
+## Publication
+
+The engine publishes a document when its digest did not change for 60 seconds, or 10 minutes after the first change. The first limit joins the changes of one rollout. The second one ensures progress in a cluster that always changes.
+
+The order prevents a reference to an incomplete artifact:
+
+1. Push the document and its manifest. The tag is the digest, so a repeated push has no effect.
+2. Push the attestation, a Sigstore bundle, as a referrer of the manifest.
+3. Write the digest and the reference into the status of the summary.
+
+After a crash between two steps, the old reference stays valid and the next round repeats the work.
+
+The API server is a second consumer of this format, and cosign is a third one. `internal/apiserver/publish_test.go` holds the reference implementation in Go. `make test-apiserver-kind` and `make test-cbom-registry` check both directions against cosign.
+Registry annotations have no signature, so no verifier reads them for a decision.
+
+The engine reads the signing key and the registry credential in each round. A rotation needs no restart.
+After a key change, the engine attaches new attestations to the existing documents, at most 16 in each round of 5 seconds. A cluster with 10,000 workloads needs 52 minutes. The document and the summary do not change.
+cosign 3.1.7 verifies only the ECDSA key. An ML-DSA key works in the API server and loses the check with cosign.
+
+## Change of the leader
+
+One replica holds the Lease. Followers do not listen on the gRPC port, so a client gets a refused connection and tries the next address.
+
+A new leader restores the model before it listens: first the pending marks, then the published documents. It renews the Lease during the restore.
+If it cannot read the summaries, it exits, because its next status write would remove the pending marks. For the documents it waits at most 30 seconds. Then it serves, and a task loads the rest.
+If a document does not load, the engine publishes nothing for its workload. A new document would lack the marks of the old one, and the loss would be permanent. After 20 attempts at intervals of 30 seconds, it logs the loss and publishes. A document that the registry lost must not stop the inventory.
+
+A leader that stops normally publishes its pending changes and releases the Lease. A leader that loses the Lease exits at once and publishes nothing, because another leader can already write.
+
+Cohort slices are not durable. A slice closes 2 seconds after its second ends, so late batches still count. After a leader change, the feed starts at the next second, and the missing slices are a gap. The breaker accepts a gap: it needs a recent slice and enough handshakes, and it does not need each slice.
+
+## API server
+
+A replica of `valence-apiserver` holds no state except a cache of verified documents. It trusts neither the registry nor the engine.
+
+1. It reads the summary from the kube-apiserver, without a cache. All replicas give the same answer, and a continue token works on each of them.
+2. It fetches the manifest by digest and checks the digests, sizes and media types.
+3. It accepts one attestation by a key from the ConfigMap `valence-cbom-signing-pub`, with the manifest digest as the subject.
+4. It compares the workload reference and the posture digest in the document with the summary. Without this check, a valid document of another workload would pass.
+
+A failed check gives an object without a document and with the reason in the condition `Verified`. An error response would hide the other items of a list.
+A registry that does not answer gives the status `Unknown` and not `False`, because nothing is known to be wrong.
+
+The cache key is the manifest digest, so an entry is never stale. A key change empties the cache, because each entry depends on the key that verified it. Only verified documents enter the cache, so a repaired registry has an effect at the next request.
+
+The limits in `oci.go` and `storage.go` bound the memory of a replica: the cache, plus the parallel fetches with their maximum size. Compare the sum with the memory limit in the chart before you raise one.

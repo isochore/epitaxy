@@ -1,0 +1,120 @@
+# SPDX-License-Identifier: Apache-2.0
+# Workloads of the PodCertificateRequest signer test.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: pki
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: app
+  namespace: pki
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pcrapp
+  namespace: pki
+spec:
+  selector:
+    app: pcrapp
+  ports:
+  - port: 443
+---
+# The webhook adds the podCertificate volume.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pcrapp
+  namespace: pki
+spec:
+  # The test scales up after the rollout core resolved the policy.
+  replicas: 0
+  selector:
+    matchLabels: {app: pcrapp}
+  template:
+    metadata:
+      labels: {app: pcrapp}
+    spec:
+      serviceAccountName: app
+      containers:
+      - name: app
+        image: docker.io/library/busybox:1.37.0
+        command: ["sleep", "86400"]
+---
+# Its own volume with the shortest lifetime that the API allows, for the renewal test.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: renew
+  namespace: pki
+spec:
+  replicas: 0
+  selector:
+    matchLabels: {app: renew}
+  template:
+    metadata:
+      labels: {app: renew}
+    spec:
+      serviceAccountName: app
+      containers:
+      - name: app
+        image: docker.io/library/busybox:1.37.0
+        command: ["sleep", "86400"]
+        volumeMounts:
+        - {name: creds, mountPath: /creds}
+      volumes:
+      - name: creds
+        projected:
+          sources:
+          - podCertificate:
+              signerName: valence.io/workload
+              keyType: ECDSAP256
+              maxExpirationSeconds: 3600
+              keyPath: tls.key
+              certificateChainPath: tls.crt
+---
+# No policy selects this pod: its request is denied.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: stranger
+  namespace: pki
+spec:
+  containers:
+  - name: app
+    image: docker.io/library/busybox:1.37.0
+    command: ["sleep", "86400"]
+    volumeMounts:
+    - {name: creds, mountPath: /creds}
+  volumes:
+  - name: creds
+    projected:
+      sources:
+      - podCertificate:
+          signerName: valence.io/workload
+          keyType: ECDSAP256
+          credentialBundlePath: bundle.pem
+---
+# Another pod that projects the signer-linked ClusterTrustBundles.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: verifier
+  namespace: pki
+spec:
+  containers:
+  - name: app
+    image: docker.io/library/busybox:1.37.0
+    command: ["sleep", "86400"]
+    volumeMounts:
+    - {name: trust, mountPath: /trust}
+  volumes:
+  - name: trust
+    projected:
+      sources:
+      - clusterTrustBundle:
+          signerName: valence.io/workload
+          labelSelector: {}
+          path: ca.crt

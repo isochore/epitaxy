@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+# Backend Service behind a gateway. The key exchange moves to hybrid groups and the certificates stay classical.
+apiVersion: valence.io/v1alpha1
+kind: CryptoMigrationPolicy
+metadata:
+  name: checkout-backend
+spec:
+  workloadSelector:
+    matchLabels:
+      app.kubernetes.io/name: checkout
+  targetProfile:
+    certificateStrategy: ClassicalCertWithHybridKEM
+  credentialBindings:
+    deliveryMode: ValenceCsiEphemeral
+    classicalFallbackIssuerRef:
+      name: ecdsa-p256-ca
+      kind: ClusterIssuer
+      group: cert-manager.io
+  rolloutStrategy:
+    executionMode: UpstreamBackendWeighted
+    canaryStepsPercent: [10, 50, 98]
+  downgradeProtection:
+    mode: AuditAndAlert

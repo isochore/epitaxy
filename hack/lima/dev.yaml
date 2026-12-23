@@ -1,0 +1,141 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Development VM for the eBPF, kind, interop and fault suites.
+# Create it with `make lima-up`. The Makefile sets the repository mount and
+# the GO_VERSION and RUST_VERSION parameters from go.mod and rust-toolchain.toml.
+# Lima runs the provision scripts at every boot, so each step checks first.
+
+minimumLimaVersion: 2.0.0
+
+base:
+- template:_images/ubuntu-26.04
+
+vmType: vz
+cpus: 8
+memory: 20GiB
+disk: 100GiB
+mountType: virtiofs
+# The kernel matrix runs nested VMs. This needs Apple M3 or later and macOS 15 or later.
+nestedVirtualization: true
+
+containerd:
+  system: false
+  user: false
+
+param:
+  GO_VERSION: ""
+  RUST_VERSION: ""
+  KIND_VERSION: v0.33.0
+  KIND_SHA256_ARM64: 20022bee6cfcd5086cb7234d218e3454e6090022f2a8f55d1fa7fcf42c3867a2
+  KIND_SHA256_AMD64: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+  HELM_VERSION: v4.3.3
+  HELM_SHA256_ARM64: 4df87b2eb63600185b960efb3eb16524e4cc50a0165555943639fae4ca462637
+  HELM_SHA256_AMD64: 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
+  BPFTOOL_VERSION: v7.8.1
+  BPFTOOL_SHA256_ARM64: 678cc6fdc545f6baf9fc80bbca3ab4cb0efcd3f4d814c6fada00ca0987a4c6b0
+  BPFTOOL_SHA256_AMD64: 112026bbdf48d0d00ccfc4926e59878d47943f97c197f959f110abe29c898ddc
+  KUBECTL_MINOR: v1.37
+
+provision:
+- mode: yq
+  path: /etc/systemd/system/docker.socket.d/override.conf
+  format: ini
+  expression: .Socket.SocketUser="{{.User}}"
+- mode: data
+  path: /etc/sysctl.d/90-valence-kind.conf
+  content: |
+    # Several kind clusters at once need more inotify instances than the default of 128.
+    fs.inotify.max_user_instances = 1024
+    fs.inotify.max_user_watches = 1048576
+- mode: data
+  path: /etc/gitconfig
+  content: |
+    # The macOS virtiofs mount reports the last user that touched a file as its owner. After a
+    # test with sudo, git then refuses the repository. The VM has one user and one mount.
+    [safe]
+    	directory = *
+- mode: data
+  path: /etc/profile.d/valence.sh
+  content: |
+    export PATH="/usr/local/go/bin:$HOME/go/bin:$PATH"
+    # A VM-local target directory keeps Linux artifacts apart from host builds in the shared mount.
+    export CARGO_TARGET_DIR="$HOME/.cache/valence/target"
+- mode: system
+  script: |
+    #!/bin/bash
+    set -eux -o pipefail
+    export DEBIAN_FRONTEND=noninteractive
+    arch=$(dpkg --print-architecture)
+
+    if [ ! -e /etc/apt/sources.list.d/kubernetes.list ]; then
+      install -d -m 0755 /etc/apt/keyrings
+      curl -fsSL https://pkgs.k8s.io/core:/stable:/{{.Param.KUBECTL_MINOR}}/deb/Release.key | gpg --dearmor -o /etc/apt/keyrings/kubernetes.gpg
+      echo "deb [signed-by=/etc/apt/keyrings/kubernetes.gpg] https://pkgs.k8s.io/core:/stable:/{{.Param.KUBECTL_MINOR}}/deb/ /" >/etc/apt/sources.list.d/kubernetes.list
+    fi
+    # qemu runs the kernel matrix (make test-kernels), libclang-rt-dev has the sanitizer
+    # runtimes of the fuzz harness, and iperf3 drives hack/bench-skb.sh.
+    pkgs="build-essential pkg-config git jq clang llvm lld libelf-dev zlib1g-dev libzstd-dev iproute2 ethtool docker.io docker-buildx kubectl qemu-system-arm qemu-system-x86 libclang-rt-dev iperf3"
+    if ! dpkg -s $pkgs >/dev/null 2>&1; then
+      apt-get update
+      apt-get install -y --no-install-recommends $pkgs
+    fi
+    # The kernel matrix starts nested VMs through /dev/kvm.
+    usermod -aG kvm "{{.User}}"
+    # Cloud kernels ship sch_netem in the extra modules package.
+    if ! modinfo sch_netem >/dev/null 2>&1; then
+      apt-get install -y "linux-modules-extra-$(uname -r)"
+    fi
+
+    fetch() { # url sha256 file
+      curl -fsSLo "$3" "$1"
+      echo "$2  $3" | sha256sum -c -
+    }
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    if [ "$arch" = arm64 ]; then
+      kind_sum={{.Param.KIND_SHA256_ARM64}} helm_sum={{.Param.HELM_SHA256_ARM64}} bpftool_sum={{.Param.BPFTOOL_SHA256_ARM64}}
+    else
+      kind_sum={{.Param.KIND_SHA256_AMD64}} helm_sum={{.Param.HELM_SHA256_AMD64}} bpftool_sum={{.Param.BPFTOOL_SHA256_AMD64}}
+    fi
+
+    go_version="go{{.Param.GO_VERSION}}"
+    test "$go_version" != go
+    if [ "$(/usr/local/go/bin/go env GOVERSION 2>/dev/null)" != "$go_version" ]; then
+      f="$go_version.linux-$arch.tar.gz"
+      sum=$(curl -fsSL 'https://go.dev/dl/?mode=json&include=all' | jq -r --arg f "$f" '.[].files[] | select(.filename == $f) | .sha256')
+      fetch "https://go.dev/dl/$f" "$sum" "$tmp/go.tgz"
+      rm -rf /usr/local/go
+      tar -C /usr/local -xzf "$tmp/go.tgz"
+    fi
+    if ! kind version 2>/dev/null | grep -q "kind {{.Param.KIND_VERSION}} "; then
+      fetch "https://github.com/kubernetes-sigs/kind/releases/download/{{.Param.KIND_VERSION}}/kind-linux-$arch" "$kind_sum" "$tmp/kind"
+      install -m 0755 "$tmp/kind" /usr/local/bin/kind
+    fi
+    if ! helm version --short 2>/dev/null | grep -q "^{{.Param.HELM_VERSION}}+"; then
+      fetch "https://get.helm.sh/helm-{{.Param.HELM_VERSION}}-linux-$arch.tar.gz" "$helm_sum" "$tmp/helm.tgz"
+      tar -C "$tmp" -xzf "$tmp/helm.tgz"
+      install -m 0755 "$tmp/linux-$arch/helm" /usr/local/bin/helm
+    fi
+    if ! bpftool version 2>/dev/null | grep -q "^bpftool {{.Param.BPFTOOL_VERSION}}$"; then
+      fetch "https://github.com/libbpf/bpftool/releases/download/{{.Param.BPFTOOL_VERSION}}/bpftool-{{.Param.BPFTOOL_VERSION}}-$arch.tar.gz" "$bpftool_sum" "$tmp/bpftool.tgz"
+      tar -C "$tmp" -xzf "$tmp/bpftool.tgz"
+      install -m 0755 "$tmp/bpftool" /usr/local/bin/bpftool
+    fi
+- mode: user
+  script: |
+    #!/bin/bash
+    set -eux -o pipefail
+    rust_version="{{.Param.RUST_VERSION}}"
+    test -n "$rust_version"
+    if [ ! -x "$HOME/.cargo/bin/rustup" ]; then
+      curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+    fi
+    "$HOME/.cargo/bin/rustup" toolchain install "$rust_version" --profile minimal -c rustfmt,clippy
+    "$HOME/.cargo/bin/rustup" default "$rust_version"
+
+probes:
+- script: |
+    #!/bin/bash
+    set -eux -o pipefail
+    timeout 60s bash -c 'until docker info >/dev/null 2>&1; do sleep 3; done'
+  hint: See /var/log/cloud-init-output.log in the guest.

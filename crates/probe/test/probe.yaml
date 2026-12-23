@@ -1,0 +1,146 @@
+# SPDX-License-Identifier: Apache-2.0
+# The probe DaemonSet for the kind test. The kind test replaces IMAGE and ENGINE.
+# Privileges: CAP_BPF and CAP_NET_ADMIN only, a read-only root filesystem, the seccomp
+# profile valence-probe.json, no hostPID and no hostNetwork. RBAC: pods and
+# cryptomigrationpolicies, read only; the probe lists pods with spec.nodeName=<node>.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: valence-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: valence-probe
+  namespace: valence-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: valence-probe
+rules:
+- apiGroups: [""]
+  resources: [pods]
+  verbs: [get, list, watch]
+- apiGroups: [valence.io]
+  resources: [cryptomigrationpolicies]
+  verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: valence-probe
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: valence-probe
+subjects:
+- kind: ServiceAccount
+  name: valence-probe
+  namespace: valence-system
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: valence-probe
+  namespace: valence-system
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: valence-probe
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: valence-probe
+    spec:
+      serviceAccountName: valence-probe
+      hostNetwork: false
+      hostPID: false
+      containers:
+      - name: probe
+        image: IMAGE
+        imagePullPolicy: Never
+        args:
+        - --engine-address=ENGINE
+        env:
+        - name: NODE_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: spec.nodeName
+        - name: RUST_LOG
+          value: info,probe=debug,valence_probe=debug
+        ports:
+        - name: metrics
+          containerPort: 9090
+        readinessProbe:
+          httpGet:
+            path: /readyz
+            port: metrics
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: metrics
+        securityContext:
+          # Kubernetes puts added capabilities of a non-root user only in the bounding set.
+          runAsUser: 0
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: [ALL]
+            add: [BPF, NET_ADMIN]
+          seccompProfile:
+            type: Localhost
+            localhostProfile: valence-probe.json
+          appArmorProfile:
+            type: Unconfined
+          seLinuxOptions:
+            type: spc_t
+        volumeMounts:
+        - name: cgroup
+          mountPath: /host/sys/fs/cgroup
+          readOnly: true
+        - name: bpffs
+          mountPath: /sys/fs/bpf
+        - name: run
+          mountPath: /var/run/valence
+          readOnly: true
+        - name: engine-token
+          mountPath: /var/run/secrets/valence/engine
+          readOnly: true
+        - name: agent-token
+          mountPath: /var/run/secrets/valence/agent
+          readOnly: true
+        - name: ca
+          mountPath: /etc/valence/ca
+          readOnly: true
+      volumes:
+      - name: cgroup
+        hostPath:
+          path: /sys/fs/cgroup
+          type: Directory
+      - name: bpffs
+        hostPath:
+          path: /sys/fs/bpf
+          type: Directory
+      # The NodeLocal socket of the agent. A socket on a read-only mount still accepts connects.
+      - name: run
+        hostPath:
+          path: /var/run/valence
+          type: DirectoryOrCreate
+      - name: engine-token
+        projected:
+          sources:
+          - serviceAccountToken:
+              audience: valence-cbom-engine
+              expirationSeconds: 3600
+              path: token
+      - name: agent-token
+        projected:
+          sources:
+          - serviceAccountToken:
+              audience: valence-credential-agent
+              expirationSeconds: 3600
+              path: token
+      - name: ca
+        configMap:
+          name: valence-internal-ca

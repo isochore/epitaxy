@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: Apache-2.0
+version: 2
+updates:
+- package-ecosystem: gomod
+  directories: [/, /hack/tools, /test/reference-peers, /crates/wire/testdata/gen]
+  schedule: {interval: weekly}
+  cooldown: {default-days: 7}
+  groups:
+    gomod: {patterns: ["*"]}
+- package-ecosystem: cargo
+  directories: [/, /crates/wire/fuzz, /test/reference-peers/peer]
+  schedule: {interval: weekly}
+  cooldown: {default-days: 7}
+  groups:
+    cargo: {patterns: ["*"]}
+- package-ecosystem: github-actions
+  directory: /
+  schedule: {interval: weekly}
+  cooldown: {default-days: 7}
+  groups:
+    github-actions: {patterns: ["*"]}
+- package-ecosystem: docker
+  directories:
+  - /cmd/*
+  - /crates/*
+  - /crates/cbom/test/peers
+  - /test/*/peer
+  - /test/reference-peers
+  - /internal/admission/testdata/kind/*
+  schedule: {interval: weekly}
+  cooldown: {default-days: 7}
+  groups:
+    docker: {patterns: ["*"]}

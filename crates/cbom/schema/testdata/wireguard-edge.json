@@ -1,0 +1,137 @@
+{
+  "bomFormat": "CycloneDX",
+  "components": [
+    {
+      "bom-ref": "algorithm/aes-128-gcm",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "algorithmFamily": "AES",
+          "classicalSecurityLevel": 128,
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ],
+          "mode": "gcm",
+          "nistQuantumSecurityLevel": 1,
+          "parameterSetIdentifier": "128",
+          "primitive": "ae"
+        },
+        "assetType": "algorithm"
+      },
+      "name": "AES-128-GCM",
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "algorithm/x25519",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "algorithmFamily": "ECDH",
+          "classicalSecurityLevel": 128,
+          "cryptoFunctions": [
+            "keygen",
+            "keyderive"
+          ],
+          "ellipticCurve": "other/Curve25519",
+          "nistQuantumSecurityLevel": 0,
+          "primitive": "key-agree"
+        },
+        "assetType": "algorithm",
+        "oid": "1.3.101.110"
+      },
+      "name": "X25519",
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "protocol/worker/1",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "cipherSuites": [
+            {
+              "algorithms": [
+                "algorithm/aes-128-gcm"
+              ],
+              "identifiers": [
+                "0x13",
+                "0x01"
+              ],
+              "name": "TLS_AES_128_GCM_SHA256",
+              "tlsGroups": [
+                "x25519"
+              ]
+            }
+          ],
+          "relatedCryptographicAssets": [
+            {
+              "ref": "algorithm/x25519",
+              "type": "algorithm"
+            }
+          ],
+          "type": "tls",
+          "version": "1.3"
+        }
+      },
+      "name": "TLSv1.3",
+      "properties": [
+        {
+          "name": "valence:edge:peer",
+          "value": "spiffe://cluster.local/ns/payments-prod/sa/checkout"
+        },
+        {
+          "name": "valence:fips:mode",
+          "value": "Standard"
+        },
+        {
+          "name": "valence:role",
+          "value": "client"
+        },
+        {
+          "name": "valence:tls:namedGroup",
+          "value": "0x001D"
+        },
+        {
+          "name": "valence:tunnel",
+          "value": "wireguard"
+        }
+      ],
+      "type": "cryptographic-asset"
+    }
+  ],
+  "dependencies": [
+    {
+      "dependsOn": [
+        "algorithm/aes-128-gcm",
+        "algorithm/x25519"
+      ],
+      "ref": "protocol/worker/1"
+    },
+    {
+      "dependsOn": [
+        "protocol/worker/1"
+      ],
+      "ref": "workload/payments-prod/Deployment/worker"
+    }
+  ],
+  "metadata": {
+    "component": {
+      "bom-ref": "workload/payments-prod/Deployment/worker",
+      "group": "payments-prod",
+      "name": "worker",
+      "properties": [
+        {
+          "name": "valence:workload:kind",
+          "value": "Deployment"
+        },
+        {
+          "name": "valence:posture:digest",
+          "value": "sha256:5f19bf5a1376fb8268c2b67f0e51da6241bced40022d7d074f2a5a30d8159d29"
+        }
+      ],
+      "type": "application"
+    },
+    "timestamp": "2026-12-20T09:00:00Z"
+  },
+  "serialNumber": "urn:uuid:6a1f3c2e-9b4d-4e8f-a0b1-c2d3e4f5a6b7",
+  "specVersion": "1.7",
+  "version": 1
+}

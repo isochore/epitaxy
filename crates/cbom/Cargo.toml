@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "cbom"
+description = "valence-cbom-engine: telemetry ingest, posture model, CycloneDX 1.7 synthesis and signed OCI publication."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "valence-cbom-engine"
+path = "src/main.rs"
+
+[dependencies]
+aws-lc-rs = { workspace = true, features = ["unstable"] }
+base64.workspace = true
+clap.workspace = true
+cyclonedx-bom.workspace = true
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["client", "http1", "server"] }
+hyper-rustls = { workspace = true, default-features = false, features = ["aws-lc-rs", "http1"] }
+hyper-util = { workspace = true, features = ["client-legacy", "http1", "tokio"] }
+k8s-openapi.workspace = true
+kube.workspace = true
+opentelemetry = { workspace = true, features = ["logs", "metrics"] }
+opentelemetry-otlp = { workspace = true, default-features = false, features = ["grpc-tonic", "logs", "metrics"] }
+opentelemetry-proto = { workspace = true, default-features = false, features = ["gen-tonic", "logs"] }
+prost-types.workspace = true
+opentelemetry_sdk = { workspace = true, features = ["experimental_metrics_custom_reader", "experimental_metrics_periodicreader_with_async_runtime", "experimental_logs_batch_log_processor_with_async_runtime", "logs", "metrics", "rt-tokio"] }
+rustls.workspace = true
+rustls-native-certs.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+time.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-stream = { workspace = true, features = ["net", "sync"] }
+tonic.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+proto = { path = "../proto" }
+registry = { path = "../registry" }
+wire = { path = "../wire" }
+x509-parser.workspace = true
+
+[dev-dependencies]
+prost-types.workspace = true
+rcgen.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

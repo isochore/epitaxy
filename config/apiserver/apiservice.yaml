@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+# The operator sets caBundle and rotates it.
+apiVersion: apiregistration.k8s.io/v1
+kind: APIService
+metadata:
+  name: v1alpha1.agility.valence.io
+spec:
+  group: agility.valence.io
+  version: v1alpha1
+  groupPriorityMinimum: 1000
+  versionPriority: 15
+  service:
+    name: valence-apiserver
+    namespace: valence-system
+    port: 443

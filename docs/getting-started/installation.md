@@ -1,0 +1,218 @@
+# Installation
+
+This page tells you how to install Valence in your own cluster, check it, upgrade it and remove it.
+For a first look in a local cluster, use the [quickstart](quickstart.md).
+
+The installation changes no workload. Valence starts with the inventory, and a workload changes only when you create a `CryptoMigrationPolicy`.
+
+## Requirements
+
+| Part | Requirement |
+| :--- | :--- |
+| Kubernetes | 1.36 or later. 1.37 or later for ML-DSA certificates on workloads (`ClusterTrustBundle`) and for pod certificates |
+| Nodes | Linux 5.15 or later with BTF (`/sys/kernel/btf/vmlinux`), cgroup v2, a mounted `/sys/fs/bpf`, x86-64 or arm64 |
+| cert-manager | v1.22 |
+| OCI registry | HTTPS, with a certificate that the engine can verify. Plain HTTP is not supported |
+| Envoy Gateway | v1.10 with Gateway API v1.4, only for policies on a Gateway |
+| Helm | 3 or 4, with OCI support |
+
+On Google Kubernetes Engine (GKE), use a Standard cluster without Dataplane V2. On private nodes, the webhooks need no additional firewall rule. Valence is not tested with Dataplane V2.
+
+Nodes with SELinux are not tested.
+
+The agent runs a privileged container, and the probe needs `CAP_BPF` and `CAP_NET_ADMIN`. A cluster with Pod Security Admission must permit this in `valence-system`.
+The [security model](../concepts/security-model.md) lists all privileges.
+
+## 1. Install cert-manager
+
+Valence uses cert-manager for its internal certificates and for the certificates of your workloads.
+
+```sh
+helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager --version v1.22.0 \
+  --namespace cert-manager --create-namespace --wait \
+  --set crds.enabled=true \
+  --set featureGates=MLDSAPrivateKeys=true \
+  --set webhook.featureGates=MLDSAPrivateKeys=true
+```
+
+The two gates let cert-manager create and accept ML-DSA keys. Set both: the webhook rejects an ML-DSA request without its gate, also when another issuer signs it.
+You can leave them out when you use hybrid key exchange only.
+
+## 2. Install Envoy Gateway
+
+Skip this step when no policy will target a Gateway.
+
+```sh
+helm upgrade --install eg oci://docker.io/envoyproxy/gateway-helm --version v1.10.1 \
+  --namespace envoy-gateway-system --create-namespace --wait \
+  --set config.envoyGateway.extensionApis.enableEnvoyPatchPolicy=true \
+  --set config.envoyGateway.extensionApis.enableSDSSecretRef=true
+```
+
+`EnvoyPatchPolicy` lets Valence add the canary filter chain. The SDS secret reference lets a listener take its certificate from the credential agent.
+
+Install Envoy Gateway before Valence. The operator looks for the Gateway API and Envoy Gateway types when it starts, and watches only the types that exist.
+When you add them later, restart it:
+
+```sh
+kubectl -n valence-system rollout restart deployment/valence-operator
+```
+
+## 3. Prepare the registry
+
+Choose a repository prefix for the CBOM documents. Then create the namespace and two Secrets. Use an account that can push for the first one, and a read-only account for the second one.
+
+```sh
+kubectl create namespace valence-system
+
+kubectl -n valence-system create secret docker-registry valence-cbom-registry \
+  --docker-server=<registry host> --docker-username=<push user> --docker-password=<password>
+
+kubectl -n valence-system create secret docker-registry valence-cbom-registry-pull \
+  --docker-server=<registry host> --docker-username=<pull user> --docker-password=<password>
+```
+
+Both Secrets are optional for a registry without authentication.
+
+When a private CA signed the certificate of the registry, give Valence this CA:
+
+```sh
+kubectl -n valence-system create configmap valence-cbom-registry-ca --from-file=ca.crt=<CA file>
+```
+
+## 4. Build the images
+
+No images are published. Build them from the source, and push them to a registry that your nodes can read.
+The build runs in Docker on Linux, or in the Lima VM on macOS. See the [development guide](../contributing/development.md).
+
+```sh
+make e2e-images E2E_REGISTRY=<your registry> E2E_TAG=<tag>
+hack/e2e-images.sh <your registry> <tag>
+```
+
+The script pushes the images and writes their digests to `bin/e2e-images.yaml`, a values file for the chart.
+You can instead set `image.registry` and `image.tag`.
+
+## 5. Install the chart
+
+Write a values file.
+
+```yaml
+# values.yaml
+clusterName: production-1          # part of each repository path; use a unique name for each cluster
+trustDomain: cluster.local         # SPIFFE trust domain of the workload identities
+cbom:
+  ociRepository: registry.example.com/security/cbom
+  registryCAConfigMap: ""          # valence-cbom-registry-ca for a private CA
+otlpEndpoint: ""                   # OTLP over gRPC, for example http://otel-collector.monitoring.svc:4317
+networkPolicy:
+  metricsFrom:
+  - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}
+```
+
+The release namespace must be `valence-system`.
+
+```sh
+helm upgrade --install valence charts/valence \
+  --namespace valence-system --create-namespace --wait --timeout 10m \
+  --values bin/e2e-images.yaml --values values.yaml
+```
+
+The [Helm values reference](../reference/helm-values.md) describes each value. These have consequences that you must know before the installation:
+
+| Value | Decide now because |
+| :--- | :--- |
+| `clusterName` | It is part of each document. A change creates new repositories and leaves the old ones. |
+| `internalPKI.algorithm` | `ML-DSA-65` protects the connections between the components also against forged certificates. It needs the cert-manager gate, and a Kubernetes API server that accepts ML-DSA. Valence tests this before it changes a certificate. |
+| `webhooks.sunset.failurePolicy` | With `Fail`, a stopped operator blocks changes of the watched objects outside the protected namespaces. |
+| `protectedNamespaces` | Add the namespaces that your cluster needs to start, for example the one of your network plugin. |
+| `deepDiscovery.enabled` | Keep it off, and read [Deep discovery](../guides/deep-discovery.md) first. |
+
+### Network policies
+
+The chart installs a NetworkPolicy for each component. Three cases need a value:
+
+- Prometheus must scrape port 9090. Name its namespace in `networkPolicy.metricsFrom`; the default permits nobody.
+- A NetworkPolicy sees the port of the pod, not of the Service. When your registry runs in the cluster and its Service uses another port, add the pod port to `networkPolicy.extraEgressPorts`.
+- When the kube-apiserver endpoints use another port than 443 or 6443, set `networkPolicy.kubeAPIServerPorts`.
+
+## 6. Verify
+
+The operator issues the certificate of the API server after its start. Wait for the API:
+
+```sh
+kubectl wait --for=create apiservice/v1alpha1.agility.valence.io --timeout=5m
+kubectl wait --for=condition=Available apiservice/v1alpha1.agility.valence.io --timeout=5m
+kubectl -n valence-system get pods
+```
+
+Expect one probe and one agent for each node, and two pods each for the operator, the engine and the API server:
+
+```text
+NAME                                   READY   STATUS    RESTARTS   AGE
+valence-apiserver-d685c97f4-nkzqf      1/1     Running   0          45s
+valence-apiserver-d685c97f4-t2tgj      1/1     Running   0          45s
+valence-cbom-engine-5fd95789d7-78bnz   1/1     Running   0          45s
+valence-cbom-engine-5fd95789d7-drtqj   1/1     Running   0          45s
+valence-credential-agent-2bscf         2/2     Running   0          45s
+valence-operator-cdb7bcfd4-hfbws       1/1     Running   0          45s
+valence-operator-cdb7bcfd4-mhgv5       1/1     Running   0          45s
+valence-probe-2pf96                    1/1     Running   0          45s
+```
+
+A probe can show `CreateContainerError` for some seconds. It waits until the agent installs its seccomp profile on the node.
+
+After about one minute, the inventory has entries:
+
+```sh
+kubectl get workloadcryptosummaries -A
+kubectl get livecboms -A
+```
+
+An empty list means that no TLS, QUIC or SSH handshake occurred, or that telemetry does not arrive. See [Troubleshooting](../operations/troubleshooting.md#the-inventory-is-empty).
+
+## Upgrade
+
+1. Read the changes of the new version. The API is `v1alpha1` and can change.
+2. Build and push the new images.
+3. Run the same `helm upgrade --install` command. The CRDs are templates of the chart, so the upgrade updates them.
+
+You can upgrade during a rollout. The stage and the generation are in the status of the policy, and the agents keep their fence on disk. The breaker windows start again, so the current step needs new evidence.
+
+## Uninstall
+
+Pods with a `csi.valence.io` volume cannot terminate without the agent, and a changed route stays changed without the operator. Remove the uses first.
+
+1. Delete all policies. The operator restores the routes, the Services and the replicas.
+
+   ```sh
+   kubectl delete cryptomigrationpolicies --all --all-namespaces
+   ```
+
+2. Remove the `csi.valence.io` volumes from your Deployments and `EnvoyProxy` objects, and restart pods that got the volume from the webhook.
+3. Uninstall.
+
+   ```sh
+   helm uninstall valence --namespace valence-system --wait
+   ```
+
+A check runs before anything is deleted. When something is still in use, the uninstall stops and prints a list:
+
+```text
+delete the policies first, then restart the pods without the volume, and uninstall again; still in use:
+  CryptoMigrationPolicy shop/shop
+  Pod shop/shop-6485d96b9c-8rbdz with a csi.valence.io volume
+to keep Valence instead, run: helm rollback valence 1 --namespace valence-system
+```
+
+Helm marks the release as `uninstalling` at this point, but nothing is removed. To keep Valence, run the `helm rollback` command from the message.
+
+These objects stay after an uninstall, because a mistake would lose data:
+
+| Object | Delete it with |
+| :--- | :--- |
+| The three CRDs and all their objects | `kubectl delete crd cryptomigrationpolicies.valence.io cryptosunsetrules.valence.io workloadcryptosummaries.valence.io` |
+| Secret `valence-cbom-signing`, ConfigMap `valence-cbom-signing-pub` | `kubectl delete namespace valence-system` |
+| The documents in the registry | The tools of your registry |
+
+Without the public key, nobody can verify the published documents. Save `valence-cbom-signing-pub` before you delete the namespace.

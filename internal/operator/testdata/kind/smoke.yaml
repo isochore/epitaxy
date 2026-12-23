@@ -1,0 +1,169 @@
+# SPDX-License-Identifier: Apache-2.0
+# Objects of the kind smoke test (make kind-smoke). Namespace smoke.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: smoke
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata:
+  name: eg
+spec:
+  controllerName: gateway.envoyproxy.io/gatewayclass-controller
+---
+# Two HTTPS listeners on one port: the patch must keep the selection of the admin chain.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: edge
+  namespace: smoke
+spec:
+  gatewayClassName: eg
+  listeners:
+  - name: https
+    port: 443
+    protocol: HTTPS
+    hostname: pay.smoke.example
+    tls:
+      mode: Terminate
+      certificateRefs:
+      - name: edge-tls
+  - name: admin
+    port: 443
+    protocol: HTTPS
+    hostname: admin.smoke.example
+    tls:
+      mode: Terminate
+      certificateRefs:
+      - name: edge-tls
+---
+# The PROXY protocol header carries the client address that SourceIPInput hashes.
+# The test then replaces it with HTTP/3, which adds the QUIC listener: Envoy
+# rejects the proxy_protocol listener filter on a QUIC listener.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: ClientTrafficPolicy
+metadata:
+  name: edge
+  namespace: smoke
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: edge
+  proxyProtocol: {}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+  namespace: smoke
+spec:
+  selector:
+    matchLabels:
+      app: backend
+  template:
+    metadata:
+      labels:
+        app: backend
+    spec:
+      containers:
+      - name: backend
+        image: registry.k8s.io/gateway-api/conformance/echo-basic:v0.1.0
+        env:
+        - name: POD_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.name
+        - name: NAMESPACE
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.namespace
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend
+  namespace: smoke
+spec:
+  selector:
+    app: backend
+  ports:
+  - port: 3000
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: backend
+  namespace: smoke
+spec:
+  parentRefs:
+  - name: edge
+  rules:
+  - backendRefs:
+    - name: backend
+      port: 3000
+---
+# A CA issuer for classicalFallbackIssuerRef.
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: selfsigned
+  namespace: smoke
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: smoke-ca
+  namespace: smoke
+spec:
+  isCA: true
+  commonName: smoke CA
+  secretName: smoke-ca
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    name: selfsigned
+    kind: Issuer
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: classical-ca
+  namespace: smoke
+spec:
+  ca:
+    secretName: smoke-ca
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: web
+  namespace: smoke
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: web
+  namespace: smoke
+  labels:
+    app: web
+spec:
+  serviceAccountName: web
+  containers:
+  - name: pause
+    image: registry.k8s.io/pause:3.10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  namespace: smoke
+spec:
+  selector:
+    app: web
+  ports:
+  - port: 443

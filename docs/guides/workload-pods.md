@@ -1,0 +1,279 @@
+# Migrate workload pods
+
+This guide moves a Deployment that terminates TLS itself to hybrid post-quantum key exchange, and then to ML-DSA certificates.
+Use it for services that clients reach without a Gateway. It also shows a rollback, the kernel guard and pod certificates.
+
+The example continues the [quickstart](../getting-started/quickstart.md): the Deployment `shop` in the namespace `shop`. All commands work in that cluster.
+
+## Requirements
+
+- A Deployment. Valence does not change StatefulSets, DaemonSets or bare pods.
+- A TLS library with `X25519MLKEM768`: OpenSSL 3.5, Go 1.24, JDK 27, or rustls with the aws-lc-rs provider.
+- An application that opens its certificate file again after a change. A certificate lives 24 hours.
+- No HorizontalPodAutoscaler on the Deployment during the rollout. With an autoscaler, use the mode of the [Gateway backend](gateway-backend.md).
+- Enough quota for more pods. A second Deployment with canary pods runs during the canary stages.
+
+## Configure the runtime
+
+Valence cannot change the TLS library of your application. The pod webhook writes the group list into the environment of each container, and the application must use it.
+
+| Library | What the webhook sets | What you do |
+| :--- | :--- | :--- |
+| OpenSSL 3.5 or later | `OPENSSL_CONF` with a generated file that includes `/etc/ssl/openssl.cnf` | Nothing, when the application reads the OpenSSL configuration and sets no groups itself |
+| JDK 27 or later | `-Djdk.tls.namedGroups=...` at the end of `JDK_JAVA_OPTIONS` | Nothing, when the `java` launcher starts the application |
+| Go, rustls | `VALENCE_TLS_GROUPS`, a list with commas | Read the variable in the application |
+
+The value for a policy with `preferredTlsGroups: [X25519MLKEM768]` is `X25519MLKEM768,x25519,secp256r1`. The two classical groups are part of the list until `classicalSunsetDeadline`.
+
+A Go server reads it like this:
+
+```go
+var ids = map[string]tls.CurveID{
+	"X25519MLKEM768": tls.X25519MLKEM768, "x25519": tls.X25519, "secp256r1": tls.CurveP256,
+}
+
+var groups []tls.CurveID
+for _, name := range strings.Split(os.Getenv("VALENCE_TLS_GROUPS"), ",") {
+	if id, ok := ids[name]; ok {
+		groups = append(groups, id)
+	}
+}
+config := &tls.Config{CurvePreferences: groups} // nil selects the defaults of Go
+```
+
+When the OpenSSL configuration of your image has another path, name it in the annotation `valence.io/openssl-conf-include` of the pod template.
+
+The webhook never changes a value that the container sets. It skips init containers, and containers with `envFrom`, because it cannot see what they already set. Configure those yourself.
+When a setting removes the hybrid groups, for example `GODEBUG=tlsmlkem=0`, the policy stops in `PreFlight` with the reason `RuntimeGroupsDisabled`.
+
+## Move to hybrid key exchange
+
+The [quickstart](../getting-started/quickstart.md#6-migrate-the-service) does this step by step. For your own Deployment, the order is:
+
+1. Create the policy, with `executionMode: ReplicaCanary`, `deliveryMode: ValenceCsiEphemeral` and `certificateStrategy: ClassicalCertWithHybridKEM`. `workloadSelector` compares with the labels of the pod template.
+
+2. Replace the certificate volume of the Deployment with a `csi.valence.io` volume that names the policy. Keep the mount path.
+
+   ```yaml
+         volumes:
+         - name: credentials
+           csi:
+             driver: csi.valence.io
+             readOnly: true
+             volumeAttributes: {mode: files, policy: shop/shop}      # <namespace>/<policy>
+   ```
+
+   When the Deployment has no such volume, the webhook adds one at `/var/run/valence/credentials`.
+   A pod that starts before the policy is resolved waits in `ContainerCreating`, so create the policy first.
+
+3. Wait until `currentStage` is `HybridEnforced`.
+
+Clients must trust the CA of `classicalFallbackIssuerRef`, because Valence requests a new certificate from it. Use the CA that signed your present certificate.
+
+The share of the traffic is the share of the pods. With 4 replicas, a step of 5 percent is 1 pod, which gets 25 percent.
+
+## Move to ML-DSA certificates
+
+Do this when all clients can verify an ML-DSA certificate. It needs Kubernetes 1.37, and both ML-DSA feature gates of cert-manager.
+
+1. Give the clients the new trust anchors. Each client pod mounts the `ClusterTrustBundle` of the policy by a label. The bundle does not exist yet, so set `optional`.
+
+   ```yaml
+         volumes:
+         - name: trust
+           projected:
+             sources:
+             - configMap: {name: classical-ca, items: [{key: ca.crt, path: classical.crt}]}
+             - clusterTrustBundle:
+                 signerName: valence.io/workload
+                 labelSelector: {matchLabels: {valence.io/trust: shop}}
+                 path: pqc.crt
+                 optional: true
+   ```
+
+   The clients of the quickstart have this volume already. The application must read the files again when they change, or restart.
+   The clients need a service account that they do not share with other pods. The policy does not check each kind of caller; read the gaps in [Trust distribution](../concepts/credentials.md#trust-distribution), which also lists the other methods.
+
+2. Change the policy. You do not need a new one.
+
+   ```yaml
+   # pqc.yaml
+   spec:
+     targetProfile:
+       certificateStrategy: DualStackECDSAAndMLDSA
+       targetSignatureAlgorithm: ML-DSA-65
+     credentialBindings:
+       pqcIssuerRef: {name: pqc-ca, kind: ClusterIssuer, group: cert-manager.io}
+       trustBundleSelector: {matchLabels: {valence.io/trust: shop}}
+   ```
+
+   ```sh
+   kubectl -n shop patch cryptomigrationpolicy shop --type=merge --patch-file=pqc.yaml
+   kubectl -n shop get cryptomigrationpolicy shop -w
+   ```
+
+   The stages are `TrustSync`, `PurePQCCanary` and `PurePQCEnforced`. In `TrustSync`, the policy waits for the callers and for the kubelets. This can take two minutes, because the kubelet reads a new bundle only from time to time.
+
+   ```sh
+   kubectl get clustertrustbundle valence.io:workload:shop.shop.pqc
+   kubectl -n shop get cryptomigrationpolicy shop \
+     -o jsonpath='{.status.conditions[?(@.type=="TrustSynced")].message}{"\n"}{.status.unsyncedTrustCallers}{"\n"}'
+   ```
+
+   ```text
+   all 1 in-cluster callers have the PQC trust anchors
+   ```
+
+3. Look at the result.
+
+   ```sh
+   kubectl -n shop wait cryptomigrationpolicy/shop --for=jsonpath='{.status.currentStage}'=PurePQCEnforced --timeout=10m
+   kubectl -n shop logs deployment/callers --tail=1
+   ```
+
+   ```json
+   {"time":"2026-12-22T23:51:11.814006451Z","ok":5,"failed":0,"groups":{"X25519MLKEM768":5},"sigs":{"ML-DSA":5},"servers":{"shop-dcd6b6877-bffgk":2,"shop-dcd6b6877-hmq7x":3}}
+   ```
+
+The volume now has both key pairs:
+
+| File | Content |
+| :--- | :--- |
+| `tls.crt`, `tls.key` | The active certificate. It is the ML-DSA certificate in the pods that serve it, and the classical one in the others |
+| `classical/`, `pqc/` | Both certificates, for a server that can choose |
+
+### Which strategy to choose
+
+A server that reads only `tls.crt` presents one certificate to all clients. A client that does not know ML-DSA then fails, with `DualStackECDSAAndMLDSA` too.
+Valence handles `PureMLDSA` and `DualStackECDSAAndMLDSA` the same way: both put the two key pairs in the volume.
+
+When clients without ML-DSA remain, use one of these:
+
+- Load `classical/` and `pqc/` in the server, and select the certificate by the `signature_algorithms` of the ClientHello. OpenSSL does this when you configure two certificates.
+- Stay on `ClassicalCertWithHybridKEM` until they are updated. The key exchange is protected in the meantime.
+
+## See a rollback
+
+This section shows what a client without ML-DSA causes. Do it in the quickstart cluster only.
+
+1. Start a client that rejects ML-DSA certificates, and watch the policy.
+
+   ```sh
+   kubectl -n shop run old-client --image=localhost:5001/valence-e2e-peer:quickstart --restart=Never -- \
+     get -addr=shop.shop.svc:8443 -rate=15 -reject-mldsa
+   kubectl -n shop get cryptomigrationpolicy shop -w
+   ```
+
+   After about 10 seconds, the stage is `RolledBack`:
+
+   ```sh
+   kubectl -n shop get cryptomigrationpolicy shop -o jsonpath='{.status.breaker}{"\n"}'
+   ```
+
+   ```json
+   {"reason":"AbsoluteCeiling","state":"HoldForReview","trippedAt":"2026-12-23T00:02:37Z","trippedGeneration":11}
+   ```
+
+2. Read the log of the client. Its connections work again, with the ECDSA certificate:
+
+   ```sh
+   kubectl -n shop logs old-client --tail=1
+   ```
+
+   ```json
+   {"time":"2026-12-23T00:02:40.453883268Z","ok":15,"failed":0,"groups":{"X25519MLKEM768":15},"sigs":{"ECDSA":15},"servers":{"shop-7c4c6d9bc5-464tj":5,"shop-7c4c6d9bc5-jx7k5":4,"shop-7c4c6d9bc5-zxt5f":6}}
+   ```
+
+   The agent changed the certificate files in the running pods. Then the operator replaced the pods. The hybrid key exchange stays, because only the certificate failed.
+
+3. Remove the cause and acknowledge the trip. The policy starts `PurePQCCanary` again.
+
+   ```sh
+   kubectl -n shop delete pod old-client
+   G=$(kubectl -n shop get cryptomigrationpolicy shop -o jsonpath='{.status.breaker.trippedGeneration}')
+   kubectl -n shop annotate cryptomigrationpolicy/shop valence.io/acknowledge-trip="$G" --overwrite
+   ```
+
+The runbook [A breaker tripped](../operations/runbooks.md#a-breaker-tripped) tells you how to find the cause in a real case.
+
+## Drop classical connections in the kernel
+
+With `downgradeProtection.mode: SocketReset`, the sensor drops a connection to these pods that has no hybrid group or a TLS version before 1.3. The application does not take part.
+
+1. Read who would lose the connection.
+
+   ```sh
+   kubectl -n shop get cryptomigrationpolicy shop \
+     -o jsonpath='{.status.conditions[?(@.type=="ClassicalCallers")].message}{"\n"}'
+   ```
+
+   ```text
+   every observed caller offers a hybrid group
+   ```
+
+   The data covers 10 minutes only. Use the [query for a longer time](../operations/runbooks.md#classical-callers-block-enforcement) too.
+
+2. Set the mode, and check that the guard covers all pods.
+
+   ```sh
+   kubectl -n shop patch cryptomigrationpolicy shop --type=merge \
+     -p '{"spec":{"downgradeProtection":{"mode":"SocketReset"}}}'
+   kubectl -n shop get cryptomigrationpolicy shop \
+     -o jsonpath='{.status.conditions[?(@.type=="PodsGuarded")].message}{"\n"}'
+   ```
+
+   ```text
+   the kernel guard covers every running pod of the policy
+   ```
+
+   In an enforced stage, the mode is active at once, without a canary. When you set it before the rollout, the policy stops before enforcement while classical callers exist.
+
+3. Test it with a client that offers only `x25519`.
+
+   ```sh
+   kubectl -n shop run classical-client --image=localhost:5001/valence-e2e-peer:quickstart --restart=Never -- \
+     get -addr=shop.shop.svc:8443 -rate=5 -groups=x25519
+   kubectl -n shop logs classical-client --tail=1
+   ```
+
+   The log shows only failures with `connection reset by peer`. A TLS 1.3 client sends its last handshake message before the reset arrives. Some clients therefore report the reset as an error of the first request, and not of the handshake.
+
+These failures do not trip the breaker, because they are intended.
+To restore classical clients, set the mode to `AuditAndAlert`. New connections work after some seconds.
+
+To guard a pod without a policy, set the label `valence.io/ratchet-strict: "true"` on it. The label has no gate, so check the callers first.
+
+`SocketReset` does not guard QUIC and does not guard Envoy pods. [Sensor](../concepts/sensor.md#the-kernel-guard) explains how the guard works.
+
+## Use pod certificates of the kubelet
+
+With `deliveryMode: ControlPlanePodCertificateRequest`, the kubelet creates the key and requests the certificate. The operator signs it. Use this mode when your rules do not permit another component to handle keys.
+It needs Kubernetes 1.37 and `ReplicaCanary`. ML-DSA keys need Kubernetes 1.38 and two alpha gates, so use the strategy `ClassicalCertWithHybridKEM`.
+
+1. Create the policy with this delivery mode. Remove the certificate volume from your Deployment.
+
+2. Wait until the policy selects the pods, then start the pods. The webhook adds the volume at `/var/run/valence/credentials` only for a resolved policy.
+
+   ```sh
+   kubectl -n <namespace> wait cryptomigrationpolicy/<policy> --for=condition=TargetResolved --timeout=2m
+   kubectl -n <namespace> rollout restart deployment/<name>
+   ```
+
+3. Check the requests.
+
+   ```sh
+   kubectl -n <namespace> get podcertificaterequests
+   ```
+
+   Each pod has one request with the signer `valence.io/workload` and the state `Issued`.
+
+The certificate chain has an intermediate CA of Valence below your `ClusterIssuer`. Clients need only the CA of the issuer.
+
+## Go back
+
+```sh
+kubectl -n shop delete cryptomigrationpolicy shop
+```
+
+The operator restores the replicas and removes the canary Deployment. Running pods keep their groups and their present certificate.
+Nobody renews the certificate without a policy. Within 24 hours, change the volume back to your Secret.

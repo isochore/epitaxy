@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+# The Envoy pods of Gateway payments get their credentials from the agent through this volume. Valence
+# never changes pods in envoy-gateway-system, so the EnvoyProxy object must declare it. The Gateway
+# names this object in spec.infrastructure.parametersRef. policy is <namespace>/<name> of the
+# CryptoMigrationPolicy that targets the Gateway.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  name: payments
+spec:
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyDeployment:
+        pod:
+          volumes:
+          - name: valence-sds
+            csi:
+              driver: csi.valence.io
+              volumeAttributes:
+                mode: sds
+                policy: default/payments-gateway
+        container:
+          volumeMounts:
+          - name: valence-sds
+            mountPath: /var/run/valence/sds

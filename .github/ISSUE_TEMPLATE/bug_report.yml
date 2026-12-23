@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Bug report
+description: Valence does not do what the documentation says.
+labels: [kind/bug]
+body:
+- type: textarea
+  id: what
+  attributes:
+    label: What happened
+    description: Include the command, the logs and the objects that you applied.
+  validations:
+    required: true
+- type: textarea
+  id: expected
+  attributes:
+    label: What you expected
+  validations:
+    required: true
+- type: textarea
+  id: reproduce
+  attributes:
+    label: How to reproduce it
+  validations:
+    required: true
+- type: textarea
+  id: environment
+  attributes:
+    label: Environment
+    description: Valence version or commit, Kubernetes version, kernel version (uname -r), node OS and CNI.
+  validations:
+    required: true

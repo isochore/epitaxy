@@ -1,0 +1,258 @@
+{
+  "bomFormat": "CycloneDX",
+  "components": [
+    {
+      "bom-ref": "algorithm/ecdh-p256",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "algorithmFamily": "ECDH",
+          "classicalSecurityLevel": 128,
+          "cryptoFunctions": [
+            "keygen",
+            "keyderive"
+          ],
+          "ellipticCurve": "nist/P-256",
+          "nistQuantumSecurityLevel": 0,
+          "primitive": "key-agree"
+        },
+        "assetType": "algorithm"
+      },
+      "name": "ECDH-P256",
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "algorithm/rsa-2048",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "classicalSecurityLevel": 112,
+          "cryptoFunctions": [
+            "sign",
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 0,
+          "parameterSetIdentifier": "2048",
+          "primitive": "signature"
+        },
+        "assetType": "algorithm"
+      },
+      "name": "RSA-2048",
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "algorithm/rsa-3072",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "classicalSecurityLevel": 128,
+          "cryptoFunctions": [
+            "sign",
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 0,
+          "parameterSetIdentifier": "3072",
+          "primitive": "signature"
+        },
+        "assetType": "algorithm"
+      },
+      "name": "RSA-3072",
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "certificate/95ad3c4a14b30301",
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "certificateExtensions": [
+            {
+              "commonExtensionName": "keyUsage",
+              "commonExtensionValue": "digitalSignature"
+            },
+            {
+              "commonExtensionName": "subjectAlternativeName",
+              "commonExtensionValue": "DNS:server.valence.test"
+            }
+          ],
+          "certificateFormat": "X.509",
+          "fingerprint": {
+            "alg": "SHA-256",
+            "content": "95ad3c4a14b30301f31317fd020d2b9e64decbfe66a863bd354f8b42e9652ae1"
+          },
+          "issuerName": "CN=Valence test root,O=Valence test",
+          "notValidAfter": "2036-01-01T00:00:00Z",
+          "notValidBefore": "2026-01-01T00:00:00Z",
+          "relatedCryptographicAssets": [
+            {
+              "ref": "algorithm/rsa-3072",
+              "type": "signatureAlgorithm"
+            },
+            {
+              "ref": "algorithm/rsa-2048",
+              "type": "publicKeyAlgorithm"
+            }
+          ],
+          "serialNumber": "142856aef791cdf6",
+          "subjectName": "CN=server.valence.test,O=Valence test"
+        }
+      },
+      "name": "server.valence.test",
+      "properties": [
+        {
+          "name": "valence:certificate:source",
+          "value": "wire"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "certificate/a7386e47be7123d8",
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "certificateExtensions": [
+            {
+              "commonExtensionName": "keyUsage",
+              "commonExtensionValue": "digitalSignature,keyCertSign,cRLSign"
+            },
+            {
+              "commonExtensionName": "basicConstraints",
+              "commonExtensionValue": "CA:TRUE"
+            }
+          ],
+          "certificateFormat": "X.509",
+          "fingerprint": {
+            "alg": "SHA-256",
+            "content": "a7386e47be7123d86581f5ba4dfef316ea0be78a8e103f332357040c40de830f"
+          },
+          "issuerName": "CN=Valence test root,O=Valence test",
+          "notValidAfter": "2036-01-01T00:00:00Z",
+          "notValidBefore": "2026-01-01T00:00:00Z",
+          "relatedCryptographicAssets": [
+            {
+              "ref": "algorithm/rsa-3072",
+              "type": "signatureAlgorithm"
+            },
+            {
+              "ref": "algorithm/rsa-3072",
+              "type": "publicKeyAlgorithm"
+            }
+          ],
+          "serialNumber": "0fec65a3a48c6be7",
+          "subjectName": "CN=Valence test root,O=Valence test"
+        }
+      },
+      "name": "Valence test root",
+      "properties": [
+        {
+          "name": "valence:certificate:source",
+          "value": "wire"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "protocol/billing/1",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "cipherSuites": [
+            {
+              "identifiers": [
+                "0xC0",
+                "0x2F"
+              ],
+              "name": "0xC02F",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            }
+          ],
+          "relatedCryptographicAssets": [
+            {
+              "ref": "algorithm/ecdh-p256",
+              "type": "algorithm"
+            },
+            {
+              "ref": "certificate/95ad3c4a14b30301",
+              "type": "certificate"
+            }
+          ],
+          "type": "tls",
+          "version": "1.2"
+        }
+      },
+      "name": "TLSv1.2",
+      "properties": [
+        {
+          "name": "valence:cert:signatureAlgorithm",
+          "value": "1.2.840.113549.1.1.11"
+        },
+        {
+          "name": "valence:fips:mode",
+          "value": "Standard"
+        },
+        {
+          "name": "valence:role",
+          "value": "server"
+        },
+        {
+          "name": "valence:tls:namedGroup",
+          "value": "0x0017"
+        },
+        {
+          "name": "valence:tunnel",
+          "value": "none"
+        }
+      ],
+      "type": "cryptographic-asset"
+    }
+  ],
+  "dependencies": [
+    {
+      "dependsOn": [
+        "algorithm/rsa-2048",
+        "algorithm/rsa-3072"
+      ],
+      "ref": "certificate/95ad3c4a14b30301"
+    },
+    {
+      "dependsOn": [
+        "algorithm/rsa-3072"
+      ],
+      "ref": "certificate/a7386e47be7123d8"
+    },
+    {
+      "dependsOn": [
+        "algorithm/ecdh-p256",
+        "certificate/95ad3c4a14b30301"
+      ],
+      "ref": "protocol/billing/1"
+    },
+    {
+      "dependsOn": [
+        "protocol/billing/1"
+      ],
+      "ref": "workload/payments-prod/Deployment/billing"
+    }
+  ],
+  "metadata": {
+    "component": {
+      "bom-ref": "workload/payments-prod/Deployment/billing",
+      "group": "payments-prod",
+      "name": "billing",
+      "properties": [
+        {
+          "name": "valence:workload:kind",
+          "value": "Deployment"
+        },
+        {
+          "name": "valence:posture:digest",
+          "value": "sha256:ffc7e6c0628319b090fc169bcfe5b8c441f01f516c997c5d1d69d4aa023ad014"
+        }
+      ],
+      "type": "application"
+    },
+    "timestamp": "2026-12-20T09:00:00Z"
+  },
+  "serialNumber": "urn:uuid:6a1f3c2e-9b4d-4e8f-a0b1-c2d3e4f5a6b7",
+  "specVersion": "1.7",
+  "version": 1
+}

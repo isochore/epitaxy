@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: Apache-2.0
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "Apache-2.0"
+repository = "https://github.com/isoyuki/valence"
+publish = false
+
+[workspace.dependencies]
+aws-lc-rs = { version = "1.20.0", default-features = false, features = ["aws-lc-sys"] }
+base64 = "0.22.1"
+clap = { version = "4.6.10", features = ["derive", "env"] }
+cyclonedx-bom = "0.9.0"
+envoy-types = "0.8.0"
+http-body-util = "0.1.5"
+hyper = "1.13.1"
+hyper-rustls = { version = "0.27.11", default-features = false }
+hyper-util = "0.1.22"
+k8s-openapi = { version = "0.29.0", features = ["v1_37"] }
+kube = { version = "5.3.0", default-features = false, features = ["aws-lc-rs", "client", "runtime", "rustls-tls"] }
+libbpf-cargo = "0.28.0"
+nix = "0.32.0"
+libbpf-rs = { version = "0.28.0", features = ["static"] }
+libc = "0.2.191"
+opentelemetry = "0.33.1"
+opentelemetry-otlp = "0.33.1"
+opentelemetry-proto = { version = "0.33.1", default-features = false }
+opentelemetry_sdk = "0.33.1"
+prost = "0.14.6"
+prost-types = "0.14.6"
+protox = "0.10.0"
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "pem", "zeroize"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std"] }
+rustls-native-certs = "0.8.5"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tempfile = "3.27.0"
+time = { version = "0.3.55", features = ["formatting", "parsing"] }
+tokio = "1.54.2"
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs"] }
+tokio-stream = "0.1.19"
+tonic = "0.14.11"
+tonic-prost = "0.14.11"
+tonic-prost-build = "0.14.11"
+tower = "0.5.3"
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter", "json"] }
+x509-parser = "0.18.1"
+xxhash-rust = { version = "0.8.21", features = ["xxh64"] }
+zeroize = "1.9.2"
+
+[workspace.lints.rust]
+# Crates that need unsafe allow it on the item and say why.
+unsafe_code = "deny"
+
+[workspace.lints.cargo]
+# The pins above serve the probe, agent and engine crates that later changes add.
+unused_workspace_dependencies = "allow"

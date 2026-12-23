@@ -1,0 +1,121 @@
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "probe"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "valence-probe"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["http1", "server"] }
+hyper-util = { workspace = true, features = ["tokio"] }
+k8s-openapi.workspace = true
+kube.workspace = true
+opentelemetry = { workspace = true, features = ["logs", "metrics"] }
+opentelemetry-otlp = { workspace = true, default-features = false, features = ["grpc-tonic", "logs", "metrics"] }
+opentelemetry_sdk = { workspace = true, features = ["experimental_metrics_custom_reader", "experimental_metrics_periodicreader_with_async_runtime", "logs", "metrics", "rt-tokio"] }
+prost.workspace = true
+prost-types.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-stream.workspace = true
+tonic.workspace = true
+tracing.workspace = true
+proto = { path = "../proto" }
+registry = { path = "../registry" }
+wire = { path = "../wire" }
+xxhash-rust.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libbpf-rs.workspace = true
+libc.workspace = true
+nix = { workspace = true, features = ["fs", "inotify", "poll"] }
+tracing-subscriber.workspace = true
+zeroize.workspace = true
+
+[target.'cfg(target_os = "linux")'.build-dependencies]
+libbpf-cargo.workspace = true
+
+[dev-dependencies]
+cbom = { path = "../cbom" }
+rcgen.workspace = true
+tempfile.workspace = true
+tokio-stream = { workspace = true, features = ["net"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+nix = { workspace = true, features = ["net", "socket"] }
+rustls = { workspace = true, features = ["tls12"] }
+
+# The kernel tests need root, the Lima VM or a Linux host, and real network
+# namespaces. `make test-bpf` runs them; plain `cargo test` skips them.
+[[test]]
+name = "bpf-unit"
+path = "../../test/bpf/unit.rs"
+harness = false
+test = false
+
+[[test]]
+name = "bpf-net"
+path = "../../test/bpf/net.rs"
+harness = false
+test = false
+
+[[test]]
+name = "probe-uplink"
+path = "../../test/probe/uplink.rs"
+
+# The DaemonSet in kind with the credential agent; `make test-probe-kind` runs it.
+[[test]]
+name = "probe-kind"
+path = "../../test/probe/kind.rs"
+
+# The whole probe with real peers in network namespaces; `make test-probe` runs it as root.
+[[test]]
+name = "probe-net"
+path = "../../test/probe/net.rs"
+harness = false
+test = false
+
+# Attack traffic through the real quota and cohort slices; `make faults` feeds it to the breaker.
+[[example]]
+name = "attack-traffic"
+path = "../../test/netem-faults/traffic.rs"
+
+# Network faults between real peers; `make faults` runs it as root.
+[[test]]
+name = "faults-net"
+path = "../../test/netem-faults/net.rs"
+harness = false
+test = false
+
+# TLS implementations against each other; `make interop` runs it as root.
+[[test]]
+name = "interop"
+path = "../../test/interop-matrix/matrix.rs"
+harness = false
+test = false
+
+# The measurements of `make bench`.
+[[bench]]
+name = "measure"
+path = "../../test/bench/measure.rs"
+harness = false
+bench = false
+
+# Deep discovery against real TLS libraries; `make test-probe-deep` runs it as root.
+[[test]]
+name = "probe-deep"
+path = "../../test/probe/deep.rs"
+
+[lints]
+workspace = true
