@@ -72,7 +72,7 @@ spec:
       containers:
       - {name: app, image: PEERS_IMAGE, args: [sleep]}
 ---
-apiVersion: valence.io/v1alpha1
+apiVersion: valence.yukiku.me/v1alpha1
 kind: CryptoMigrationPolicy
 metadata: {name: gw, namespace: payments}
 spec:

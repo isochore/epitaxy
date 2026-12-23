@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package v1alpha1 holds the agility.valence.io/v1alpha1 API types that
+// Package v1alpha1 holds the agility.valence.yukiku.me/v1alpha1 API types that
 // valence-apiserver serves.
 // +k8s:deepcopy-gen=package
-// +groupName=agility.valence.io
+// +groupName=agility.valence.yukiku.me
 package v1alpha1
 
 import (
@@ -13,7 +13,7 @@ import (
 )
 
 var (
-	SchemeGroupVersion = schema.GroupVersion{Group: "agility.valence.io", Version: "v1alpha1"}
+	SchemeGroupVersion = schema.GroupVersion{Group: "agility.valence.yukiku.me", Version: "v1alpha1"}
 	SchemeBuilder      = runtime.NewSchemeBuilder(addKnownTypes)
 	AddToScheme        = SchemeBuilder.AddToScheme
 )

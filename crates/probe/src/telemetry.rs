@@ -265,7 +265,7 @@ mod tests {
             name: "web-c".into(),
             labels: labels(&[
                 ("app", "web"),
-                ("valence.io/cohort", "canary"),
+                ("valence.yukiku.me/cohort", "canary"),
                 (RATCHET_STRICT, "true"),
             ]),
             ips: vec!["10.0.0.5".parse().unwrap()],

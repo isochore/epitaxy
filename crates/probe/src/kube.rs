@@ -71,7 +71,7 @@ pub type CryptoMigrationPolicy = Object<PolicySpec, PolicyStatus>;
 
 pub fn policy_resource() -> ApiResource {
     ApiResource::from_gvk_with_plural(
-        &GroupVersionKind::gvk("valence.io", "v1alpha1", "CryptoMigrationPolicy"),
+        &GroupVersionKind::gvk("valence.yukiku.me", "v1alpha1", "CryptoMigrationPolicy"),
         "cryptomigrationpolicies",
     )
 }
@@ -387,7 +387,7 @@ mod tests {
     #[test]
     fn policies_map_status_and_defaults() {
         let p: CryptoMigrationPolicy = serde_json::from_value(json!({
-            "apiVersion": "valence.io/v1alpha1", "kind": "CryptoMigrationPolicy",
+            "apiVersion": "valence.yukiku.me/v1alpha1", "kind": "CryptoMigrationPolicy",
             "metadata": {"name": "web-pqc", "namespace": "shop", "creationTimestamp": "2026-01-02T03:04:05Z"},
             "spec": {"targetProfile": {"targetSignatureAlgorithm": "ML-DSA-65"},
                      "rolloutStrategy": {"executionMode": "ReplicaCanary", "callerPrefixHandshakeCap": 20},
@@ -432,7 +432,7 @@ mod tests {
         }
 
         let fresh: CryptoMigrationPolicy = serde_json::from_value(json!({
-            "apiVersion": "valence.io/v1alpha1", "kind": "CryptoMigrationPolicy",
+            "apiVersion": "valence.yukiku.me/v1alpha1", "kind": "CryptoMigrationPolicy",
             "metadata": {"name": "gw", "namespace": "shop"}, "spec": {"targetProfile": {}}
         }))
         .unwrap();
@@ -457,7 +457,7 @@ mod tests {
                 "initContainers": [{"name": "sidecar", "volumeMounts": [{"name": "tls", "mountPath": "/s"}]}],
                 "volumes": [
                     {"name": "tls", "secret": {"secretName": "x"}}, {"name": "tmp", "emptyDir": {}},
-                    {"name": "csi", "csi": {"driver": "csi.valence.io"}},
+                    {"name": "csi", "csi": {"driver": "csi.valence.yukiku.me"}},
                     {"name": "pcr", "projected": {"sources": [{"podCertificate": {"signerName": "s", "keyType": "ED25519"}}]}},
                     {"name": "sa", "projected": {"sources": [
                         {"serviceAccountToken": {"path": "token"}}, {"configMap": {"name": "kube-root-ca.crt"}}]}},

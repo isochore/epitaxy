@@ -102,7 +102,7 @@ spec:
         image: registry.k8s.io/sig-storage/csi-node-driver-registrar:v2.18.1@sha256:f847fb218cdf1d0f0fa79772ca6f46e11d25635eb49c06efb5dccd00b5245ef5
         args:
         - --csi-address=/csi/csi.sock
-        - --kubelet-registration-path=/var/lib/kubelet/plugins/csi.valence.io/csi.sock
+        - --kubelet-registration-path=/var/lib/kubelet/plugins/csi.valence.yukiku.me/csi.sock
         securityContext:
           readOnlyRootFilesystem: true
           allowPrivilegeEscalation: false
@@ -116,7 +116,7 @@ spec:
       volumes:
       - name: plugin
         hostPath:
-          path: /var/lib/kubelet/plugins/csi.valence.io
+          path: /var/lib/kubelet/plugins/csi.valence.yukiku.me
           type: DirectoryOrCreate
       - name: registration
         hostPath:

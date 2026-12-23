@@ -59,8 +59,8 @@ kubectl -n valence-system create configmap valence-cbom-registry-ca --from-file=
 ```sh
 helm upgrade --install valence charts/valence --namespace valence-system --wait --timeout 10m \
   --values bin/e2e-images.yaml --values docs/getting-started/quickstart/values.yaml
-kubectl wait --for=create apiservice/v1alpha1.agility.valence.io --timeout=5m
-kubectl wait --for=condition=Available apiservice/v1alpha1.agility.valence.io --timeout=5m
+kubectl wait --for=create apiservice/v1alpha1.agility.valence.yukiku.me --timeout=5m
+kubectl wait --for=condition=Available apiservice/v1alpha1.agility.valence.yukiku.me --timeout=5m
 ```
 
 ## 4. Start a service with classical TLS
@@ -91,12 +91,12 @@ kubectl get workloadcryptosummaries,livecboms -n shop
 ```
 
 ```text
-NAME                                                   KEM-LEVEL   OUTBOUND-KEM-LEVEL   SIGNATURE-LEVEL   QUIC   TUNNELS   OBSERVED
-workloadcryptosummary.valence.io/deployment-callers    0                                0                                  24s
-workloadcryptosummary.valence.io/deployment-shop       0                                0                                  4s
+NAME                                                          KEM-LEVEL   OUTBOUND-KEM-LEVEL   SIGNATURE-LEVEL   QUIC   TUNNELS   OBSERVED
+workloadcryptosummary.valence.yukiku.me/deployment-callers    0                                0                                  24s
+workloadcryptosummary.valence.yukiku.me/deployment-shop       0                                0                                  4s
 
-NAME                                          VERIFIED   REASON     DIGEST         COMPONENTS   GENERATED
-livecbom.agility.valence.io/deployment-shop   True       Verified   4ac4d8b24db8   7            42s
+NAME                                                 VERIFIED   REASON     DIGEST         COMPONENTS   GENERATED
+livecbom.agility.valence.yukiku.me/deployment-shop   True       Verified   4ac4d8b24db8   7            42s
 ```
 
 `KEM-LEVEL` 0 means that a quantum computer breaks the key exchange. The summary names the clients:

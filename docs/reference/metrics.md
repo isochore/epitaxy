@@ -81,7 +81,7 @@ The operator also serves the standard controller-runtime metrics. Each series ha
 | Name | Type | Labels | Meaning |
 |---|---|---|---|
 | `valence.rollout.circuit_breaker_trips` | counter | `namespace`, `policy`, `stage`, `tier`, `trigger_reason` | Trips of the circuit breaker. `tier` is `cluster` or `local`. `trigger_reason` is `ClusterBound`, `EwmaBound`, `AbsoluteCeiling`, or `LocalFuse`. |
-| `valence.admission.emergency_bypass` | counter | `namespace`, `resource` | Requests that used the `valence.io/emergency-bypass` annotation. |
+| `valence.admission.emergency_bypass` | counter | `namespace`, `resource` | Requests that used the `valence.yukiku.me/emergency-bypass` annotation. |
 | `valence.rollout.rollback_held` | gauge | `namespace`, `policy` | 1 while the condition `RollbackHeld` is `True`: the breaker sees failures in a finished migration and does not roll back. |
 | `valence.admission.uninjected_pods` | gauge | `namespace`, `policy` | Pods of the target workload without injection. The operator does not record it for `Downstream` policies. |
 

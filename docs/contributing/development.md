@@ -156,7 +156,7 @@ All traffic starts inside the cluster, so the suite needs only a kubeconfig and 
 | `charts/valence/values.yaml` and its schema | `go run ./hack/docs` | `docs/reference/helm-values.md` |
 | `api/registry/registry.json` | `go run ./hack/docs` | `docs/reference/algorithms.md` |
 | `api/v1alpha1`, `api/agility/v1alpha1` | controller-gen `object` | `zz_generated.deepcopy.go` in each package |
-| Markers in `api/v1alpha1` | controller-gen `crd` | `config/crd/valence.io_*.yaml` |
+| Markers in `api/v1alpha1` | controller-gen `crd` | `config/crd/valence.yukiku.me_*.yaml` |
 | RBAC markers in `cmd/operator` and `internal` | controller-gen `rbac` | `config/rbac/role.yaml` |
 | `config/crd`, `config/rbac`, the CSIDriver and the break-glass policy in `config/samples` | `cp` in `make generate` | `charts/valence/files`, which the chart renders |
 | `proto/valence/agility/v1/agility.proto` | buf with protoc-gen-go and protoc-gen-go-grpc | `agility.pb.go` and `agility_grpc.pb.go` next to the proto file |
@@ -169,10 +169,10 @@ The Rust build compiles the proto file with protox, so it needs no `protoc` bina
 
 `buf lint` uses the STANDARD rules. `buf.yaml` disables the rules that conflict with the contract names.
 
-The `agility.valence.io` group has no CRD, because `valence-apiserver` serves it. controller-gen generates only its deepcopy code.
+The `agility.valence.yukiku.me` group has no CRD, because `valence-apiserver` serves it. controller-gen generates only its deepcopy code.
 
 The other pages of `docs/reference` are written by hand. The tests in `hack/docs` compare them with the code,
-so `make test` fails when a metric, condition reason, `valence.io` key or feature gate differs.
+so `make test` fails when a metric, condition reason, `valence.yukiku.me` key or feature gate differs.
 
 ## Shared contracts
 

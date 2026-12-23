@@ -87,7 +87,7 @@ func TestCheckUninstall(t *testing.T) {
 	}{
 		"unused":            {[]client.Object{pod("plain"), pod("other", csi("csi.example.com"))}, ""},
 		"policy":            {[]client.Object{&v1alpha1.CryptoMigrationPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: "shop", Name: "web"}}}, "CryptoMigrationPolicy shop/web"},
-		"pod with a volume": {[]client.Object{pod("web", csi("csi.valence.io"))}, "Pod shop/web"},
+		"pod with a volume": {[]client.Object{pod("web", csi("csi.valence.yukiku.me"))}, "Pod shop/web"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("KEEP_COMMAND", "helm rollback valence 3")

@@ -69,7 +69,7 @@ spec:
         projected:
           sources:
           - podCertificate:
-              signerName: valence.io/workload
+              signerName: valence.yukiku.me/workload
               keyType: ECDSAP256
               maxExpirationSeconds: 3600
               keyPath: tls.key
@@ -93,7 +93,7 @@ spec:
     projected:
       sources:
       - podCertificate:
-          signerName: valence.io/workload
+          signerName: valence.yukiku.me/workload
           keyType: ECDSAP256
           credentialBundlePath: bundle.pem
 ---
@@ -115,6 +115,6 @@ spec:
     projected:
       sources:
       - clusterTrustBundle:
-          signerName: valence.io/workload
+          signerName: valence.yukiku.me/workload
           labelSelector: {}
           path: ca.crt

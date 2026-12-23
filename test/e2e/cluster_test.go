@@ -89,7 +89,7 @@ func (c *cluster) deleteNamespace(t *testing.T) {
 	if _, err := c.try("get", "namespace", c.ns); err != nil {
 		return
 	}
-	if _, err := c.try("get", "crd", "cryptomigrationpolicies.valence.io"); err == nil {
+	if _, err := c.try("get", "crd", "cryptomigrationpolicies.valence.yukiku.me"); err == nil {
 		c.kubectl(t, "delete", "cryptomigrationpolicies", "--all", "-n", c.ns, "--timeout=120s")
 	}
 	c.kubectl(t, "delete", "namespace", c.ns, "--timeout=180s")
@@ -209,8 +209,8 @@ func (c *cluster) install(t *testing.T) {
 	start = time.Now()
 	c.valence(t)
 	t.Logf("helm upgrade --install valence took %s", time.Since(start).Round(time.Second))
-	c.kubectl(t, "wait", "--for=create", "apiservice/v1alpha1.agility.valence.io", "--timeout=180s")
-	c.kubectl(t, "wait", "--for=condition=Available", "apiservice/v1alpha1.agility.valence.io", "--timeout=180s")
+	c.kubectl(t, "wait", "--for=create", "apiservice/v1alpha1.agility.valence.yukiku.me", "--timeout=180s")
+	c.kubectl(t, "wait", "--for=condition=Available", "apiservice/v1alpha1.agility.valence.yukiku.me", "--timeout=180s")
 	c.kubectl(t, "wait", "--for=create", "mutatingwebhookconfiguration/valence-pods", "--timeout=60s")
 }
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package apiserver is valence-apiserver: the aggregated API server that
-// serves LiveCBOM in agility.valence.io/v1alpha1.
+// serves LiveCBOM in agility.valence.yukiku.me/v1alpha1.
 package apiserver
 
 import (

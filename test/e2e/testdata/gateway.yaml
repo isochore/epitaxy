@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # A Gateway that terminates TLS for two listeners on one port, with the objects that a user writes for
-# Valence: the csi.valence.io volume in the EnvoyProxy, and the SDS Secret unless Keep is true.
+# Valence: the csi.valence.yukiku.me volume in the EnvoyProxy, and the SDS Secret unless Keep is true.
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: EnvoyProxy
 metadata: {name: edge, namespace: {{.NS}}}
@@ -15,7 +15,7 @@ spec:
           volumes:
           - name: valence-sds
             csi:
-              driver: csi.valence.io
+              driver: csi.valence.yukiku.me
               volumeAttributes: {mode: {{if .Keep}}telemetry{{else}}sds{{end}}, policy: {{.NS}}/edge}
         container:
           resources: {requests: {cpu: 20m, memory: 64Mi}}
@@ -84,7 +84,7 @@ spec:
     - type: ExtensionRef
       extensionRef: {group: gateway.envoyproxy.io, kind: HTTPRouteFilter, name: ok}
 ---
-apiVersion: valence.io/v1alpha1
+apiVersion: valence.yukiku.me/v1alpha1
 kind: CryptoMigrationPolicy
 metadata: {name: edge, namespace: {{.NS}}}
 spec:

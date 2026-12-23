@@ -135,7 +135,7 @@ Three rules protect other traffic:
 
 - The probe writes the strict map only after both watches (pods and policies) are complete. An incomplete list could remove or add a minimum.
 - Protected namespaces never get a minimum.
-- A policy applies only to pods with the canary label and the annotation `valence.io/injected`. A pod without the injected configuration would lose all connections.
+- A policy applies only to pods with the canary label and the annotation `valence.yukiku.me/injected`. A pod without the injected configuration would lose all connections.
 
 The map is pinned. The guard continues while the probe is down, with the last known minimum.
 

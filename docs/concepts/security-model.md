@@ -23,7 +23,7 @@ Give it to the person who approves the installation.
 
 The probe runs without an AppArmor profile, because the default profile denies writes to the BPF file system. It has the SELinux type `spc_t`, because the usual type `container_t` may not load BPF programs. The two capabilities, the seccomp profile and the read-only root file system confine the probe. With `container_t`, SELinux denies `map_create` and `prog_load`, and the probe stops.
 
-On a node with SELinux, a `csi.valence.io` volume gets the label of its pod, with the categories of the pod. A container of another pod cannot read the private key, even when it reaches the directory of the volume on the node.
+On a node with SELinux, a `csi.valence.yukiku.me` volume gets the label of its pod, with the categories of the pod. A container of another pod cannot read the private key, even when it reaches the directory of the volume on the node.
 The kubelet sets this label only on a volume without `readOnly: true`. The volume that the webhook adds has read-only mounts instead. Do the same in your own manifests: with `readOnly: true` on the volume, each container that reaches the directory can read the key.
 
 The chart tests compare the rendered privileges with two lists: [`privileges.txt`](../../charts/valence/testdata/privileges.txt) for the default installation and [`privileges-deep-discovery.txt`](../../charts/valence/testdata/privileges-deep-discovery.txt) with deep discovery.
@@ -66,7 +66,7 @@ The list also protects the way back: when Valence itself fails, you can still ch
 
 ## Break glass
 
-A person in the group `valence:break-glass` or `system:masters` can set the annotation `valence.io/emergency-bypass: "true"` on an object. The sunset webhook then permits the object.
+A person in the group `valence:break-glass` or `system:masters` can set the annotation `valence.yukiku.me/emergency-bypass: "true"` on an object. The sunset webhook then permits the object.
 A `ValidatingAdmissionPolicy` rejects the annotation from everyone else. It runs in the kube-apiserver and works when the operator is down.
 Each use increments `valence_admission_emergency_bypass_total`.
 

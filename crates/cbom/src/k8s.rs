@@ -267,7 +267,7 @@ pub fn policy(o: &DynamicObject) -> Policy {
 pub async fn policies(e: Arc<Engine>, client: kube::Client, shutdown: watch::Receiver<bool>) {
     let api = dynamic(
         &client,
-        "valence.io",
+        "valence.yukiku.me",
         "v1alpha1",
         "CryptoMigrationPolicy",
         "cryptomigrationpolicies",
@@ -323,7 +323,7 @@ pub fn certificate_request(o: &DynamicObject) -> Option<IssuedCert> {
         pem.extend(ca);
     }
     let ann = o.metadata.annotations.clone().unwrap_or_default();
-    let pod_uid = ann.get("valence.io/pod-uid").cloned();
+    let pod_uid = ann.get("valence.yukiku.me/pod-uid").cloned();
     let certificate = o
         .metadata
         .owner_references
@@ -335,7 +335,9 @@ pub fn certificate_request(o: &DynamicObject) -> Option<IssuedCert> {
     let group = match (&pod_uid, &certificate) {
         (Some(uid), _) => format!(
             "pod/{uid}/{}",
-            ann.get("valence.io/slot").cloned().unwrap_or_default()
+            ann.get("valence.yukiku.me/slot")
+                .cloned()
+                .unwrap_or_default()
         ),
         (None, Some(c)) => format!("certificate/{ns}/{c}"),
         (None, None) => return None,
@@ -623,7 +625,7 @@ pub fn sunset_rule(o: &DynamicObject) -> Option<SunsetRule> {
 pub async fn sunset_rules(e: Arc<Engine>, client: kube::Client, shutdown: watch::Receiver<bool>) {
     let api = dynamic(
         &client,
-        "valence.io",
+        "valence.yukiku.me",
         "v1alpha1",
         "CryptoSunsetRule",
         "cryptosunsetrules",
@@ -1091,7 +1093,7 @@ mod tests {
     #[test]
     fn sunset_rule_parse() {
         let o: DynamicObject = serde_json::from_value(serde_json::json!({
-            "apiVersion": "valence.io/v1alpha1", "kind": "CryptoSunsetRule", "metadata": {"name": "drafts"},
+            "apiVersion": "valence.yukiku.me/v1alpha1", "kind": "CryptoSunsetRule", "metadata": {"name": "drafts"},
             "spec": {"confirmed": true, "action": "Deny", "source": "x", "match": [{"groupCodepoints": [25497, 25498]}]},
         }))
         .unwrap();

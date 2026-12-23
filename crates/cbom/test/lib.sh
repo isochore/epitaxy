@@ -112,6 +112,6 @@ EOF
 	kubectl -n envoy-gateway-system create secret tls envoy-sim-telemetry --cert "$dir/envoy-sim.crt" --key "$dir/envoy-sim.key" >/dev/null
 	kubectl apply -f config/crd -f config/apiserver >/dev/null
 	kubectl -n valence-system set image deployment/valence-apiserver valence-apiserver=$APISERVER_IMAGE >/dev/null
-	kubectl patch apiservice v1alpha1.agility.valence.io --type=merge -p "{\"spec\":{\"caBundle\":\"$(base64 -w0 <"$dir/internal.crt")\"}}" >/dev/null
+	kubectl patch apiservice v1alpha1.agility.valence.yukiku.me --type=merge -p "{\"spec\":{\"caBundle\":\"$(base64 -w0 <"$dir/internal.crt")\"}}" >/dev/null
 	sed "s|CBOM_IMAGE|$CBOM_IMAGE|" crates/cbom/test/engine.yaml | kubectl apply -f - >/dev/null
 }

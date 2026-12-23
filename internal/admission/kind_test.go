@@ -160,7 +160,7 @@ func setupKind(t *testing.T) *kind {
 	})
 	k.run("-n", "valence-system", "wait", "--for=condition=Available", "deployment/valence-apiserver", "--timeout=300s")
 	// One summary, so the LiveCBOM list has a row.
-	k.apply(`apiVersion: valence.io/v1alpha1
+	k.apply(`apiVersion: valence.yukiku.me/v1alpha1
 kind: WorkloadCryptoSummary
 metadata: {name: deployment-demo, namespace: default}
 spec: {workloadRef: {group: apps, kind: Deployment, name: demo}}
@@ -176,7 +176,7 @@ func policyYAML(ns, name string, groups ...string) string {
 	if len(groups) > 0 {
 		g = "\n    preferredTlsGroups: [" + strings.Join(groups, ", ") + "]"
 	}
-	return fmt.Sprintf(`apiVersion: valence.io/v1alpha1
+	return fmt.Sprintf(`apiVersion: valence.yukiku.me/v1alpha1
 kind: CryptoMigrationPolicy
 metadata: {name: %[2]s, namespace: %[1]s}
 spec:
@@ -286,7 +286,7 @@ func TestKind(t *testing.T) {
 func kindPodCertificate(t *testing.T, k *kind) {
 	pod := podName(k, "pki", "pcrapp")
 	vol := k.run("-n", "pki", "get", "pod", pod, "-o", "jsonpath={.spec.volumes[?(@.name=='valence-credentials')].projected.sources[0].podCertificate}")
-	if !strings.Contains(vol, `"keyType":"ECDSAP256"`) || !strings.Contains(vol, "valence.io/workload") {
+	if !strings.Contains(vol, `"keyType":"ECDSAP256"`) || !strings.Contains(vol, "valence.yukiku.me/workload") {
 		t.Fatalf("injected podCertificate source %s", vol)
 	}
 	chain := parseChain(t, k.run("-n", "pki", "exec", pod, "--", "cat", "/var/run/valence/credentials/tls.crt"))
@@ -347,7 +347,7 @@ func kindRuntimes(t *testing.T, k *kind) {
 	}
 	for _, app := range apps {
 		eventually(t, 5*time.Minute, func() error {
-			out, err := k.try("-n", "rt", "get", "pod", "-l", "app="+app, "-o", `jsonpath={range .items[*]}{.metadata.annotations.valence\.io/injected} {.status.phase} {.metadata.labels.valence\.io/cohort}{"\n"}{end}`)
+			out, err := k.try("-n", "rt", "get", "pod", "-l", "app="+app, "-o", `jsonpath={range .items[*]}{.metadata.annotations.valence\.yukiku\.me/injected} {.status.phase} {.metadata.labels.valence\.yukiku\.me/cohort}{"\n"}{end}`)
 			lines := strings.Fields(strings.TrimSpace(out))
 			if err != nil {
 				return fmt.Errorf("pods of %s: %w: %s", app, err, out)
@@ -414,7 +414,7 @@ func kindRuntimes(t *testing.T, k *kind) {
 // kindRotation replaces the internal CA and checks that the webhooks and the
 // LiveCBOM API answer during the whole rotation.
 func kindRotation(t *testing.T, k *kind) {
-	k.apply(`apiVersion: valence.io/v1alpha1
+	k.apply(`apiVersion: valence.yukiku.me/v1alpha1
 kind: CryptoSunsetRule
 metadata: {name: kind-probe}
 spec:

@@ -40,7 +40,7 @@ spec:
           sources:
           - configMap: {name: e2e-ca, items: [{key: ca.crt, path: classical.crt}]}
           - clusterTrustBundle:
-              signerName: valence.io/workload
-              labelSelector: {matchLabels: {valence.io/trust: {{.NS}}}}
+              signerName: valence.yukiku.me/workload
+              labelSelector: {matchLabels: {valence.yukiku.me/trust: {{.NS}}}}
               path: policy.crt
               optional: true

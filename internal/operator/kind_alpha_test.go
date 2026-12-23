@@ -227,7 +227,7 @@ func alphaPlatform(t *testing.T, k kube, c client.Client) *testenv.Engine {
 	k.run("-n", "valence-system", "rollout", "status", "daemonset/valence-credential-agent", "--timeout=300s")
 	k.run("-n", "reference-ca", "rollout", "status", "deployment/reference-ca", "--timeout=300s")
 	poll(t, 5*time.Minute, "the pod webhook and the LiveCBOM API", func() (bool, string) {
-		for _, args := range [][]string{{"get", "mutatingwebhookconfiguration", "valence-pods"}, {"get", "--raw", "/apis/agility.valence.io/v1alpha1"}} {
+		for _, args := range [][]string{{"get", "mutatingwebhookconfiguration", "valence-pods"}, {"get", "--raw", "/apis/agility.valence.yukiku.me/v1alpha1"}} {
 			cmd := exec.Command("kubectl", args...)
 			cmd.Env = append(os.Environ(), "KUBECONFIG="+k.kubeconfig)
 			if out, err := cmd.CombinedOutput(); err != nil {
@@ -259,20 +259,20 @@ ports: [{name: tls, port: %[4]s}]
 // liveCBOMs serves a LiveCBOM whose only caller is pod <namespace>/client.
 func liveCBOMs() http.Handler {
 	mux := http.NewServeMux()
-	const root = "/apis/agility.valence.io/v1alpha1"
+	const root = "/apis/agility.valence.yukiku.me/v1alpha1"
 	reply := func(w http.ResponseWriter, v any) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(v)
 	}
 	mux.HandleFunc("GET "+root, func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, metav1.APIResourceList{
-			TypeMeta: metav1.TypeMeta{Kind: "APIResourceList", APIVersion: "v1"}, GroupVersion: "agility.valence.io/v1alpha1",
+			TypeMeta: metav1.TypeMeta{Kind: "APIResourceList", APIVersion: "v1"}, GroupVersion: "agility.valence.yukiku.me/v1alpha1",
 			APIResources: []metav1.APIResource{{Name: "livecboms", Kind: "LiveCBOM", Namespaced: true, Verbs: metav1.Verbs{"get"}}},
 		})
 	})
 	mux.HandleFunc("GET "+root+"/namespaces/{ns}/livecboms/{name}", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, map[string]any{
-			"apiVersion": "agility.valence.io/v1alpha1", "kind": "LiveCBOM", "metadata": map[string]any{"namespace": r.PathValue("ns"), "name": r.PathValue("name")},
+			"apiVersion": "agility.valence.yukiku.me/v1alpha1", "kind": "LiveCBOM", "metadata": map[string]any{"namespace": r.PathValue("ns"), "name": r.PathValue("name")},
 			"bom": map[string]any{"components": []any{map[string]any{"properties": []any{
 				map[string]any{"name": "valence:role", "value": "server"}, map[string]any{"name": "valence:edge:peer", "value": r.PathValue("ns") + "/client"},
 			}}}},
@@ -286,7 +286,7 @@ func alphaWorkload(f alphaFeature, peer string) string {
 kind: Namespace
 metadata: {name: %[1]s}
 ---
-apiVersion: reference-ca.valence.io/v1alpha1
+apiVersion: reference-ca.valence.yukiku.me/v1alpha1
 kind: ReferenceClusterIssuer
 metadata: {name: %[1]s}
 spec: %[2]s
@@ -346,7 +346,7 @@ spec:
   - name: trust
     projected:
       sources:
-      - clusterTrustBundle: {signerName: valence.io/workload, labelSelector: {matchLabels: {valence.io/trust: %[1]s}}, path: bundle.pem, optional: true}
+      - clusterTrustBundle: {signerName: valence.yukiku.me/workload, labelSelector: {matchLabels: {valence.yukiku.me/trust: %[1]s}}, path: bundle.pem, optional: true}
 `, f.name, f.issuer, peer, f.credentials)
 }
 
@@ -426,8 +426,8 @@ func alphaRollout(t *testing.T, k kube, c client.Client, engine *testenv.Engine,
 			TargetProfile:    f.profile,
 			CredentialBindings: v1alpha1.CredentialBindingsSpec{
 				DeliveryMode: rollout.CSI, ClassicalFallbackIssuerRef: &v1alpha1.ExternalIssuerReference{Name: "classical-ca"},
-				PqcIssuerRef:        &v1alpha1.ExternalIssuerReference{Name: f.name, Kind: "ReferenceClusterIssuer", Group: "reference-ca.valence.io"},
-				TrustBundleSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"valence.io/trust": f.name}},
+				PqcIssuerRef:        &v1alpha1.ExternalIssuerReference{Name: f.name, Kind: "ReferenceClusterIssuer", Group: "reference-ca.valence.yukiku.me"},
+				TrustBundleSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"valence.yukiku.me/trust": f.name}},
 			},
 			RolloutStrategy: v1alpha1.CanaryRolloutSpec{
 				ExecutionMode: rollout.Replica, CanaryStepsPercent: []int32{50}, StepSoakDuration: metav1.Duration{Duration: 15 * time.Second},

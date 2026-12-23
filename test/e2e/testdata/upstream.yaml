@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# A gateway that calls a TLS backend. The backend gets its certificates from a csi.valence.io volume.
+# A gateway that calls a TLS backend. The backend gets its certificates from a csi.valence.yukiku.me volume.
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata: {name: gateway, namespace: {{.NS}}}
@@ -83,10 +83,10 @@ spec:
       volumes:
       - name: credentials
         csi:
-          driver: csi.valence.io
+          driver: csi.valence.yukiku.me
           volumeAttributes: {mode: files, policy: {{.NS}}/shop}
 ---
-apiVersion: valence.io/v1alpha1
+apiVersion: valence.yukiku.me/v1alpha1
 kind: CryptoMigrationPolicy
 metadata: {name: shop, namespace: {{.NS}}}
 spec:

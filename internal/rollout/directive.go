@@ -22,7 +22,7 @@ import (
 )
 
 var uninjectedPods, _ = otel.Meter("valence-operator").Int64Gauge("valence.admission.uninjected_pods",
-	metric.WithDescription("Pods of a policy without the valence.io/injected annotation. The operator counts them as baseline."))
+	metric.WithDescription("Pods of a policy without the valence.yukiku.me/injected annotation. The operator counts them as baseline."))
 
 // directive builds the StageDirective of the plan and the hex digest of its content.
 // Every node with pods of the policy gets the same directive.

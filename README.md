@@ -36,7 +36,7 @@ You can use the inventory alone. The [feature status](docs/overview.md#feature-s
 This policy from the [quickstart](docs/getting-started/quickstart.md) moves a Deployment to `X25519MLKEM768`, first on half of the pods:
 
 ```yaml
-apiVersion: valence.io/v1alpha1
+apiVersion: valence.yukiku.me/v1alpha1
 kind: CryptoMigrationPolicy
 metadata: {name: shop, namespace: shop}
 spec:

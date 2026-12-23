@@ -178,7 +178,7 @@ step "sunset rules select namespaces by label"
 kubectl label namespace payments team=payments >/dev/null
 for team in payments other; do
 	kubectl apply -f - >/dev/null <<EOF
-apiVersion: valence.io/v1alpha1
+apiVersion: valence.yukiku.me/v1alpha1
 kind: CryptoSunsetRule
 metadata: {name: ecdh-team-$team}
 spec:

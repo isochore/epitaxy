@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Moves Deployment shop to hybrid key exchange, one half of the pods first. The pods keep
 # their certificate. The short times suit a demonstration only.
-apiVersion: valence.io/v1alpha1
+apiVersion: valence.yukiku.me/v1alpha1
 kind: CryptoMigrationPolicy
 metadata: {name: shop, namespace: shop}
 spec:

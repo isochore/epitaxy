@@ -55,7 +55,7 @@ The canary is off already. Clients use the previous configuration, so you've tim
 
    ```sh
    G=$(kubectl -n shop get cryptomigrationpolicy shop -o jsonpath='{.status.breaker.trippedGeneration}')
-   kubectl -n shop annotate cryptomigrationpolicy/shop valence.io/acknowledge-trip="$G" --overwrite
+   kubectl -n shop annotate cryptomigrationpolicy/shop valence.yukiku.me/acknowledge-trip="$G" --overwrite
    ```
 
 6. Check that the breaker is `Closed`.
@@ -120,7 +120,7 @@ The policy has the mode `ProxyReject` or `SocketReset`, and the next stage would
 
    ```sh
    G=$(kubectl -n shop get cryptomigrationpolicy shop -o jsonpath='{.status.stageGeneration}')
-   kubectl -n shop annotate cryptomigrationpolicy/shop valence.io/accept-classical-callers="$G" --overwrite
+   kubectl -n shop annotate cryptomigrationpolicy/shop valence.yukiku.me/accept-classical-callers="$G" --overwrite
    ```
 
 4. Check that `status.currentStage` becomes `HybridEnforced`.
@@ -204,7 +204,7 @@ A connection of an enforced policy used a weaker group or TLS version than befor
 The message of the API server names the rule, its source and the algorithm:
 
 ```text
-admission webhook "sunset.valence.io" denied the request:
+admission webhook "sunset.valence.yukiku.me" denied the request:
 CryptoSunsetRule no-new-rsa (Company crypto policy, section 3): privateKey RSA-2048 is sunset
 ```
 
@@ -222,7 +222,7 @@ Decide which case you have.
   ```yaml
   metadata:
     annotations:
-      valence.io/emergency-bypass: "true"
+      valence.yukiku.me/emergency-bypass: "true"
   ```
 
   Remove the annotation after the emergency. Each use raises the alert `ValenceEmergencyBypass`.
@@ -261,11 +261,11 @@ You have about 8 hours. The agents renew a certificate after 16 of its 24 hours.
 3. After the repair, find the pods that started in the meantime. They run without the hybrid configuration.
 
    ```sh
-   kubectl get pods -A -l valence.io/cohort -o json | jq -r '.items[]
-     | select(.metadata.annotations["valence.io/injected"] == null) | "\(.metadata.namespace)/\(.metadata.name)"'
+   kubectl get pods -A -l valence.yukiku.me/cohort -o json | jq -r '.items[]
+     | select(.metadata.annotations["valence.yukiku.me/injected"] == null) | "\(.metadata.namespace)/\(.metadata.name)"'
    ```
 
-   A pod without the label `valence.io/cohort` never reached the webhook, and this list doesn't show it. The metric `valence_admission_uninjected_pods` counts both kinds for each policy.
+   A pod without the label `valence.yukiku.me/cohort` never reached the webhook, and this list doesn't show it. The metric `valence_admission_uninjected_pods` counts both kinds for each policy.
 
 4. Restart their Deployments.
 
@@ -275,7 +275,7 @@ You have about 8 hours. The agents renew a certificate after 16 of its 24 hours.
 
 ## The agent is down
 
-Running pods keep their certificates. New pods with a `csi.valence.io` volume stay in `ContainerCreating`, and old ones can stay in `Terminating`, because the kubelet needs the driver for both.
+Running pods keep their certificates. New pods with a `csi.valence.yukiku.me` volume stay in `ContainerCreating`, and old ones can stay in `Terminating`, because the kubelet needs the driver for both.
 
 1. Find the node.
 
@@ -288,7 +288,7 @@ Running pods keep their certificates. New pods with a `csi.valence.io` volume st
 
    | Message | What to do |
    | :--- | :--- |
-   | `driver name csi.valence.io not found` in the pod events | The agent isn't registered. Restart the agent pod |
+   | `driver name csi.valence.yukiku.me not found` in the pod events | The agent isn't registered. Restart the agent pod |
    | A message about the fence file | The disk of the node is full or read-only. The agent stops on purpose, because it can't remember a trip. Repair the disk, or drain the node |
    | `is selected by 0 policies, want exactly one` | No policy selects the pod, or it isn't `TargetResolved` yet. Correct `spec.workloadSelector` |
 
@@ -326,7 +326,7 @@ kubectl -n shop get livecbom deployment-shop -o jsonpath='{.status.conditions[0]
 The certificate of the API server is valid for 24 hours, and the operator renews it after 16. Before it uses a new one, it tests this certificate on a separate endpoint. A failed test sets a condition and keeps the old certificate, so you've up to 8 hours.
 
 ```sh
-kubectl get apiservice v1alpha1.agility.valence.io \
+kubectl get apiservice v1alpha1.agility.valence.yukiku.me \
   -o jsonpath='{.status.conditions[?(@.type=="ServingCertificateRotationBlocked")]}{"\n"}'
 ```
 
@@ -347,5 +347,5 @@ kubectl get apiservice v1alpha1.agility.valence.io \
   The operator restores the routes, the Service and the replicas before the object disappears.
   Pods that the webhook configured keep the hybrid groups until they restart. Hybrid groups in these pods don't harm a classical client.
 
-  Pods with a `csi.valence.io` volume can't renew their certificate without a policy. Within 24 hours, change the volume back to your earlier Secret, or create the policy again.
+  Pods with a `csi.valence.yukiku.me` volume can't renew their certificate without a policy. Within 24 hours, change the volume back to your earlier Secret, or create the policy again.
   With `deliveryMode: ExistingCertificate`, the certificate is yours, and this step isn't necessary.

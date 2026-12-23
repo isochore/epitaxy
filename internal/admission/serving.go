@@ -53,7 +53,7 @@ const (
 	APIServerSecret = "valence-apiserver-tls"
 	StateSecret     = "valence-serving-state"
 
-	// ConditionRotationBlocked is set on APIService v1alpha1.agility.valence.io.
+	// ConditionRotationBlocked is set on APIService v1alpha1.agility.valence.yukiku.me.
 	ConditionRotationBlocked = "ServingCertificateRotationBlocked"
 
 	fieldOwner = client.FieldOwner("valence-operator")
@@ -80,7 +80,7 @@ func nextKey(r role) string { return "next-" + r.name + ".key" }
 func nextCrt(r role) string { return "next-" + r.name + ".crt" }
 
 // Serving rotates the serving certificates of the webhooks and of APIService
-// v1alpha1.agility.valence.io through the canary APIService, and renders the webhook configurations and the APIService with the
+// v1alpha1.agility.valence.yukiku.me through the canary APIService, and renders the webhook configurations and the APIService with the
 // trusted CA bundle. It runs on the leader.
 type Serving struct {
 	Client client.Client
@@ -526,7 +526,7 @@ func (s *Serving) render(ctx context.Context, bundle []byte, create bool) error 
 	if err := s.ensure(ctx, create, owner, vwc, &gotV, func() bool { return equality.Semantic.DeepEqual(gotV.Webhooks, vwc.Webhooks) }, func() { gotV.Webhooks = vwc.Webhooks }); err != nil {
 		return err
 	}
-	api := apiService(APIServiceName, "agility.valence.io", APIServerName, 443, bundle)
+	api := apiService(APIServiceName, "agility.valence.yukiku.me", APIServerName, 443, bundle)
 	gotA := &unstructured.Unstructured{}
 	gotA.SetGroupVersionKind(api.GroupVersionKind())
 	want, _, _ := unstructured.NestedMap(api.Object, "spec")

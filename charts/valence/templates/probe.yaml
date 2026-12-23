@@ -16,7 +16,7 @@ rules:
 - apiGroups: [""]
   resources: [pods]
   verbs: [get, list, watch]
-- apiGroups: [valence.io]
+- apiGroups: [valence.yukiku.me]
   resources: [cryptomigrationpolicies]
   verbs: [get, list, watch]
 ---

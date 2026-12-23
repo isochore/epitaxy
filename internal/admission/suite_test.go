@@ -116,7 +116,7 @@ func run(m *testing.M) int {
 	}
 	kube138 = version.MustParseGeneric(strings.TrimPrefix(strings.TrimSpace(string(out)), "Kubernetes ")).AtLeast(version.MajorMinor(1, 38))
 	env, err = testenv.Start(ctx, func(e *envtest.Environment) {
-		// A CRD for agility.valence.io would own the group of the APIService under test.
+		// A CRD for agility.valence.yukiku.me would own the group of the APIService under test.
 		e.CRDDirectoryPaths = slices.DeleteFunc(e.CRDDirectoryPaths, func(p string) bool { return strings.HasSuffix(p, "testdata") })
 		// The kube-apiserver dials endpoint addresses: envtest has no kube-proxy.
 		args := e.ControlPlane.GetAPIServer().Configure().Set("enable-aggregator-routing", "true")
@@ -280,9 +280,9 @@ func certManager(ctx context.Context) {
 // Secret valence-apiserver-tls, read at each handshake as a mounted file would be.
 func fakeAPIServer(ctx context.Context) {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/apis/agility.valence.io/v1alpha1", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("/apis/agility.valence.yukiku.me/v1alpha1", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"kind":"APIResourceList","apiVersion":"v1","groupVersion":"agility.valence.io/v1alpha1","resources":[]}`))
+		_, _ = w.Write([]byte(`{"kind":"APIResourceList","apiVersion":"v1","groupVersion":"agility.valence.yukiku.me/v1alpha1","resources":[]}`))
 	})
 	srv := &http.Server{Addr: fmt.Sprintf("0.0.0.0:%d", apiPort), Handler: mux, ReadHeaderTimeout: 5 * time.Second, TLSConfig: &tls.Config{
 		MinVersion: tls.VersionTLS12,

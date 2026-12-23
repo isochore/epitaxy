@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # DownstreamListenerWeighted with the real valence-credential-agent in the kind smoke test.
-# The Envoy pods mount the csi.valence.io SDS volume through an EnvoyProxy, in place of the pod webhook.
+# The Envoy pods mount the csi.valence.yukiku.me SDS volume through an EnvoyProxy, in place of the pod webhook.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -20,7 +20,7 @@ spec:
           volumes:
           - name: valence-sds
             csi:
-              driver: csi.valence.io
+              driver: csi.valence.yukiku.me
               volumeAttributes:
                 mode: sds
                 policy: smoke-agent/gw

@@ -8,7 +8,7 @@ metadata:
     # The cert-manager webhook cannot verify a composite signature and rejects each request.
     cert-manager.io/disable-validation: "true"
 ---
-apiVersion: reference-ca.valence.io/v1alpha1
+apiVersion: reference-ca.valence.yukiku.me/v1alpha1
 kind: ReferenceClusterIssuer
 metadata: {name: composite}
 spec: {mode: X509, algorithm: id-MLDSA65-ECDSA-P256-SHA512, trustAnchorID: "32473.20"}
@@ -37,7 +37,7 @@ spec:
       volumes:
       - name: credentials
         csi:
-          driver: csi.valence.io
+          driver: csi.valence.yukiku.me
           volumeAttributes: {mode: files, policy: composite/web}
 ---
 # Its own identity: TrustSync checks all pods of the service account of a caller.
@@ -66,12 +66,12 @@ spec:
           sources:
           - configMap: {name: classical-ca, items: [{key: ca.crt, path: classical.crt}]}
           - clusterTrustBundle:
-              signerName: valence.io/workload
-              labelSelector: {matchLabels: {valence.io/trust: composite}}
+              signerName: valence.yukiku.me/workload
+              labelSelector: {matchLabels: {valence.yukiku.me/trust: composite}}
               path: pqc.crt
               optional: true
 ---
-apiVersion: valence.io/v1alpha1
+apiVersion: valence.yukiku.me/v1alpha1
 kind: CryptoMigrationPolicy
 metadata: {name: web, namespace: composite}
 spec:
@@ -82,8 +82,8 @@ spec:
   credentialBindings:
     deliveryMode: ValenceCsiEphemeral
     classicalFallbackIssuerRef: {name: classical-ca, kind: ClusterIssuer, group: cert-manager.io}
-    pqcIssuerRef: {name: composite, kind: ReferenceClusterIssuer, group: reference-ca.valence.io}
-    trustBundleSelector: {matchLabels: {valence.io/trust: composite}}
+    pqcIssuerRef: {name: composite, kind: ReferenceClusterIssuer, group: reference-ca.valence.yukiku.me}
+    trustBundleSelector: {matchLabels: {valence.yukiku.me/trust: composite}}
   rolloutStrategy:
     executionMode: ReplicaCanary
     canaryStepsPercent: [50]

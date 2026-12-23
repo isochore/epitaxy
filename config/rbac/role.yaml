@@ -59,7 +59,7 @@ rules:
   verbs:
   - update
 - apiGroups:
-  - agility.valence.io
+  - agility.valence.yukiku.me
   resources:
   - livecboms
   verbs:
@@ -76,7 +76,7 @@ rules:
 - apiGroups:
   - apiregistration.k8s.io
   resourceNames:
-  - v1alpha1.canary.agility.valence.io
+  - v1alpha1.canary.agility.valence.yukiku.me
   resources:
   - apiservices
   verbs:
@@ -84,7 +84,7 @@ rules:
 - apiGroups:
   - apiregistration.k8s.io
   resourceNames:
-  - v1alpha1.agility.valence.io
+  - v1alpha1.agility.valence.yukiku.me
   resources:
   - apiservices
   - apiservices/status
@@ -152,7 +152,7 @@ rules:
 - apiGroups:
   - certificates.k8s.io
   resourceNames:
-  - valence.io/workload
+  - valence.yukiku.me/workload
   resources:
   - signers
   verbs:
@@ -209,7 +209,7 @@ rules:
   verbs:
   - get
 - apiGroups:
-  - valence.io
+  - valence.yukiku.me
   resources:
   - cryptomigrationpolicies
   verbs:
@@ -218,7 +218,7 @@ rules:
   - update
   - watch
 - apiGroups:
-  - valence.io
+  - valence.yukiku.me
   resources:
   - cryptomigrationpolicies/finalizers
   - cryptomigrationpolicies/status
@@ -226,7 +226,7 @@ rules:
   verbs:
   - update
 - apiGroups:
-  - valence.io
+  - valence.yukiku.me
   resources:
   - cryptosunsetrules
   - workloadcryptosummaries

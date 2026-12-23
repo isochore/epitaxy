@@ -44,7 +44,7 @@ For a policy with both certificate types, the agent holds a classical and a post
 
 ### CSI volume
 
-The driver `csi.valence.io` mounts a memory file system in the pod. The path is `/var/run/valence/credentials` when the pod webhook adds the volume.
+The driver `csi.valence.yukiku.me` mounts a memory file system in the pod. The path is `/var/run/valence/credentials` when the pod webhook adds the volume.
 
 | File | Content |
 | :--- | :--- |
@@ -76,7 +76,7 @@ While a policy selects the listener, a new proxy pod becomes ready only after it
 
 ### Pod certificates
 
-The kubelet creates the key and a `PodCertificateRequest`. The operator signs it as the signer `valence.io/workload`, with an intermediate CA that your `ClusterIssuer` signs.
+The kubelet creates the key and a `PodCertificateRequest`. The operator signs it as the signer `valence.yukiku.me/workload`, with an intermediate CA that your `ClusterIssuer` signs.
 The key never passes through the agent. The cost is control: the kubelet decides when it renews, and it supports only the key types of its Kubernetes version. ML-DSA keys need Kubernetes 1.38 and an alpha gate.
 
 ### Existing certificate
@@ -116,7 +116,7 @@ In the other delivery modes, the application owns its tickets. The condition `Se
 Before a server can present an ML-DSA certificate, each client needs the CA that signed it. The stage `TrustSync` handles this.
 
 1. The operator collects the CA certificates of the post-quantum issuer.
-2. It writes them to the `ClusterTrustBundle` `valence.io:workload:<namespace>.<policy>.pqc`, with the labels of `trustBundleSelector`.
+2. It writes them to the `ClusterTrustBundle` `valence.yukiku.me:workload:<namespace>.<policy>.pqc`, with the labels of `trustBundleSelector`.
 3. Each caller mounts bundles by signer and label. The kubelet updates the file in running pods.
 
 ```yaml
@@ -125,8 +125,8 @@ volumes:
   projected:
     sources:
     - clusterTrustBundle:
-        signerName: valence.io/workload
-        labelSelector: {matchLabels: {valence.io/trust: shop}}
+        signerName: valence.yukiku.me/workload
+        labelSelector: {matchLabels: {valence.yukiku.me/trust: shop}}
         path: pqc.crt
         optional: true
 ```
@@ -135,7 +135,7 @@ The operator knows the callers from the CBOM of the workload. A caller is ready 
 
 - a projected volume that matches the bundle, as above,
 - a SPIRE volume (`csi.spiffe.io`) together with a bundle that contains the anchors, or
-- the annotation `valence.io/trust-synced` with the digest of the CA file, for an application that gets its CA in another way.
+- the annotation `valence.yukiku.me/trust-synced` with the digest of the CA file, for an application that gets its CA in another way.
 
 A caller is a service account. All pods with this service account must be ready, so give each client its own service account. A client that shares the service account `default` with the server becomes ready only when the pods of the server mount the bundle too.
 The CBOM keeps a caller for 24 hours after its last connection. You can thus change the service account of a client, and the stage still waits for the old one. This occurs when other pods use the old account.

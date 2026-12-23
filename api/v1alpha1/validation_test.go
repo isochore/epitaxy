@@ -103,7 +103,7 @@ func defaultedSpec() v1alpha1.CryptoMigrationPolicySpec {
 		},
 		CredentialBindings: v1alpha1.CredentialBindingsSpec{
 			DeliveryMode:                  "EnvoySds",
-			PodCertificateSignerName:      "valence.io/workload",
+			PodCertificateSignerName:      "valence.yukiku.me/workload",
 			RotateSessionTicketsOnEnforce: ptr.To(true),
 			StekDrainDuration:             metav1.Duration{Duration: 20 * time.Minute},
 		},
@@ -131,7 +131,7 @@ func defaultedSpec() v1alpha1.CryptoMigrationPolicySpec {
 func TestMinimalPolicyGetsDefaults(t *testing.T) {
 	var u unstructured.Unstructured
 	readYAMLString(t, `
-apiVersion: valence.io/v1alpha1
+apiVersion: valence.yukiku.me/v1alpha1
 kind: CryptoMigrationPolicy
 metadata: {name: minimal}
 spec:
@@ -184,7 +184,7 @@ func TestTypedClientKeepsExplicitZeroValues(t *testing.T) {
 func TestSunsetRuleDefaults(t *testing.T) {
 	var u unstructured.Unstructured
 	readYAMLString(t, `
-apiVersion: valence.io/v1alpha1
+apiVersion: valence.yukiku.me/v1alpha1
 kind: CryptoSunsetRule
 metadata: {name: defaults}
 spec:

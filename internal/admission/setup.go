@@ -23,11 +23,11 @@ import (
 // +kubebuilder:rbac:groups=admissionregistration.k8s.io,resources=mutatingwebhookconfigurations,resourceNames=valence-pods,verbs=update
 // +kubebuilder:rbac:groups=admissionregistration.k8s.io,resources=validatingwebhookconfigurations,resourceNames=valence-sunset,verbs=update
 // +kubebuilder:rbac:groups=apiregistration.k8s.io,resources=apiservices,verbs=get;list;watch;create
-// +kubebuilder:rbac:groups=apiregistration.k8s.io,resources=apiservices;apiservices/status,resourceNames=v1alpha1.agility.valence.io,verbs=update
-// +kubebuilder:rbac:groups=apiregistration.k8s.io,resources=apiservices,resourceNames=v1alpha1.canary.agility.valence.io,verbs=delete
+// +kubebuilder:rbac:groups=apiregistration.k8s.io,resources=apiservices;apiservices/status,resourceNames=v1alpha1.agility.valence.yukiku.me,verbs=update
+// +kubebuilder:rbac:groups=apiregistration.k8s.io,resources=apiservices,resourceNames=v1alpha1.canary.agility.valence.yukiku.me,verbs=delete
 // +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=clusterroles,resourceNames=valence-operator,verbs=get
-// +kubebuilder:rbac:groups=valence.io,resources=cryptosunsetrules,verbs=get;list;watch
-// +kubebuilder:rbac:groups=valence.io,resources=cryptosunsetrules/status,verbs=update
+// +kubebuilder:rbac:groups=valence.yukiku.me,resources=cryptosunsetrules,verbs=get;list;watch
+// +kubebuilder:rbac:groups=valence.yukiku.me,resources=cryptosunsetrules/status,verbs=update
 // +kubebuilder:rbac:groups="",resources=namespaces,verbs=get;list;watch
 // +kubebuilder:rbac:groups=events.k8s.io,namespace=valence-system,resources=events,verbs=create;patch
 

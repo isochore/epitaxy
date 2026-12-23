@@ -7,7 +7,7 @@ For an alert or a problem in a running migration, use the [runbooks](runbooks.md
 
 ```sh
 kubectl -n valence-system get pods -o wide
-kubectl get apiservice v1alpha1.agility.valence.io
+kubectl get apiservice v1alpha1.agility.valence.yukiku.me
 kubectl get workloadcryptosummaries,livecboms -A
 kubectl get cryptomigrationpolicies -A
 kubectl -n <namespace> describe cryptomigrationpolicy <name>
@@ -24,7 +24,7 @@ Each component writes the reason of a failure to its log. A policy reports its s
 | The probe stays in `CreateContainerError` for more than one minute | The agent did not install the seccomp profile on the node | Look at the agent pod of the same node |
 | The probe exits at once | The kernel has no BTF, or is older than 5.15 | Check `/sys/kernel/btf/vmlinux` and `uname -r` on the node |
 | Pods of the agent do not appear | Pod Security Admission rejects a privileged pod | Label the namespace `valence-system` with `pod-security.kubernetes.io/enforce=privileged` |
-| `APIService v1alpha1.agility.valence.io` does not exist | The operator creates it after it issued the serving certificate | Read the operator log. Usually cert-manager is not ready |
+| `APIService v1alpha1.agility.valence.yukiku.me` does not exist | The operator creates it after it issued the serving certificate | Read the operator log. Usually cert-manager is not ready |
 | The APIService shows `FailedDiscoveryCheck` | The kube-apiserver does not reach the pods | Check the NetworkPolicy and the firewall for port 6443 of the pods |
 | A policy reacts late to a change of a Gateway or an HTTPRoute | You installed Envoy Gateway after Valence | `kubectl -n valence-system rollout restart deployment/valence-operator` |
 
@@ -105,9 +105,9 @@ The [conditions reference](../reference/conditions.md) has the complete list.
 
 | Symptom | Cause | Remedy |
 | :--- | :--- | :--- |
-| A pod waits with `FailedMount` and `csi.valence.io` | No policy selects the pod yet | Create the policy before the pods, or wait until `TargetResolved` is `True` |
+| A pod waits with `FailedMount` and `csi.valence.yukiku.me` | No policy selects the pod yet | Create the policy before the pods, or wait until `TargetResolved` is `True` |
 | A new Envoy pod is not ready, or its container `envoy` restarts every five minutes | It waits for its certificate. No listener of the pod accepts connections in this time | Look at the log of the agent on the node and at the operator. The pod becomes ready when the certificate arrives, or at the next start of the container |
-| A pod has no annotation `valence.io/injected` | It started before the policy, or while the operator was down | Restart it |
+| A pod has no annotation `valence.yukiku.me/injected` | It started before the policy, or while the operator was down | Restart it |
 | One container has no `VALENCE_TLS_GROUPS` | It has `envFrom`, or it is an init container | Set the variable yourself. The webhook does not change such a container, because it cannot see the variables from `envFrom` |
 | `permission denied` for `tls.key` | The pod sets `fsGroup`, and the process is not in this group | Run the process with this supplementary group, or remove `fsGroup` |
 | A gateway sends plaintext to the canary pods | The `BackendTLSPolicy` does not name the canary Service | See [Gateway backend](../guides/gateway-backend.md) |

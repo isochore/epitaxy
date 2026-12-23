@@ -6,7 +6,7 @@ metadata:
   name: valence-node
   labels: {{- include "valence.labels" . | nindent 4 }}
 value: 1000000000
-description: The node pods of Valence. Pods with a csi.valence.io volume wait for the credential agent.
+description: The node pods of Valence. Pods with a csi.valence.yukiku.me volume wait for the credential agent.
 ---
 apiVersion: scheduling.k8s.io/v1
 kind: PriorityClass

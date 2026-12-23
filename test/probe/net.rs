@@ -107,7 +107,7 @@ impl Env {
                 "web-0",
                 "web",
                 ADDR_S,
-                &[("app", "web"), ("valence.io/cohort", "canary")],
+                &[("app", "web"), ("valence.yukiku.me/cohort", "canary")],
             ),
             pod(
                 CLIENT_UID,

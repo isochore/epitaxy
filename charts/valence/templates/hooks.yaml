@@ -50,7 +50,7 @@ subjects:
   (dict "name" "valence-probe" "command" "check-uninstall" "hook" "pre-delete" "retries" 0) }}
 ---
 {{- if eq .command "check-uninstall" }}
-# Stops the uninstall while a policy or a csi.valence.io volume is in use: without the operator
+# Stops the uninstall while a policy or a csi.valence.yukiku.me volume is in use: without the operator
 # and the agent, the data plane stays changed and the pods with the volume never terminate.
 # The account of the probe reads pods and policies and nothing else, which is what the check needs.
 {{- end }}

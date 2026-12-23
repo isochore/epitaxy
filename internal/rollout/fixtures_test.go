@@ -61,7 +61,7 @@ func summaries(t *testing.T, ns, name string, callers ...string) {
 		}})
 	}
 	lc := &unstructured.Unstructured{Object: map[string]any{
-		"apiVersion": "agility.valence.io/v1alpha1", "kind": "LiveCBOM",
+		"apiVersion": "agility.valence.yukiku.me/v1alpha1", "kind": "LiveCBOM",
 		"metadata": map[string]any{"namespace": ns, "name": name},
 		"spec":     map[string]any{},
 		"bom":      map[string]any{"bomFormat": "CycloneDX", "specVersion": "1.7", "components": comps},
@@ -82,8 +82,8 @@ func callerPods(t *testing.T, ns string) []string {
 		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "projected"}, Spec: corev1.PodSpec{Containers: container(), Volumes: []corev1.Volume{{
 			Name: "trust", VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{Sources: []corev1.VolumeProjection{{
 				ClusterTrustBundle: &corev1.ClusterTrustBundleProjection{
-					SignerName: ptr.To("valence.io/workload"), Path: "ca.pem",
-					LabelSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"valence.io/trust": ns}},
+					SignerName: ptr.To("valence.yukiku.me/workload"), Path: "ca.pem",
+					LabelSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"valence.yukiku.me/trust": ns}},
 				},
 			}}}},
 		}}}},
@@ -96,7 +96,7 @@ func callerPods(t *testing.T, ns string) []string {
 	)
 	// The SPIRE k8s_clustertrustbundle BundlePublisher writes a bundle with the new root.
 	spire := &certificatesv1.ClusterTrustBundle{
-		ObjectMeta: metav1.ObjectMeta{Name: "spire-" + ns, Labels: map[string]string{"valence.io/trust": ns}},
+		ObjectMeta: metav1.ObjectMeta{Name: "spire-" + ns, Labels: map[string]string{"valence.yukiku.me/trust": ns}},
 		Spec:       certificatesv1.ClusterTrustBundleSpec{TrustBundle: string(pqc.PEM)},
 	}
 	create(t, spire)
@@ -139,7 +139,7 @@ func gatewayFixture(t *testing.T, ns string, mutate func(*v1alpha1.CryptoMigrati
 			},
 			CredentialBindings: v1alpha1.CredentialBindingsSpec{
 				DeliveryMode: "EnvoySds", PqcIssuerRef: issuer("pqc-ca"), ClassicalFallbackIssuerRef: issuer("classical-ca"),
-				TrustBundleSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"valence.io/trust": ns}},
+				TrustBundleSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"valence.yukiku.me/trust": ns}},
 				StekDrainDuration:   metav1.Duration{Duration: time.Minute},
 			},
 			RolloutStrategy:     v1alpha1.CanaryRolloutSpec{ExecutionMode: "DownstreamListenerWeighted", StepSoakDuration: metav1.Duration{Duration: soak}},
@@ -186,7 +186,7 @@ func deploymentFixture(t *testing.T, ns string, replicas int32, mutate func(*v1a
 			TargetProfile:    v1alpha1.TargetCryptoProfileSpec{CertificateStrategy: "ClassicalCertWithHybridKEM"},
 			CredentialBindings: v1alpha1.CredentialBindingsSpec{
 				DeliveryMode: "ValenceCsiEphemeral", ClassicalFallbackIssuerRef: issuer("classical-ca"),
-				TrustBundleSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"valence.io/trust": ns}},
+				TrustBundleSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"valence.yukiku.me/trust": ns}},
 			},
 			RolloutStrategy: v1alpha1.CanaryRolloutSpec{ExecutionMode: "UpstreamBackendWeighted", StepSoakDuration: metav1.Duration{Duration: soak}},
 		},

@@ -143,8 +143,8 @@ The chart installs a NetworkPolicy for each component. Three cases need a value:
 The operator issues the certificate of the API server after its start. Wait for the API:
 
 ```sh
-kubectl wait --for=create apiservice/v1alpha1.agility.valence.io --timeout=5m
-kubectl wait --for=condition=Available apiservice/v1alpha1.agility.valence.io --timeout=5m
+kubectl wait --for=create apiservice/v1alpha1.agility.valence.yukiku.me --timeout=5m
+kubectl wait --for=condition=Available apiservice/v1alpha1.agility.valence.yukiku.me --timeout=5m
 kubectl -n valence-system get pods
 ```
 
@@ -187,7 +187,7 @@ Earlier versions read only the first Gateway in `targetRefs`. When a policy name
 
 ## Uninstall
 
-Pods with a `csi.valence.io` volume cannot terminate without the agent, and a changed route stays changed without the operator. Remove the uses first.
+Pods with a `csi.valence.yukiku.me` volume cannot terminate without the agent, and a changed route stays changed without the operator. Remove the uses first.
 
 1. Delete all policies. The operator restores the routes, the Services and the replicas.
 
@@ -195,7 +195,7 @@ Pods with a `csi.valence.io` volume cannot terminate without the agent, and a ch
    kubectl delete cryptomigrationpolicies --all --all-namespaces
    ```
 
-2. Remove the `csi.valence.io` volumes from your Deployments and `EnvoyProxy` objects, and restart pods that got the volume from the webhook.
+2. Remove the `csi.valence.yukiku.me` volumes from your Deployments and `EnvoyProxy` objects, and restart pods that got the volume from the webhook.
 3. Uninstall.
 
    ```sh
@@ -207,7 +207,7 @@ A check runs before anything is deleted. When something is still in use, the uni
 ```text
 delete the policies first, then restart the pods without the volume, and uninstall again; still in use:
   CryptoMigrationPolicy shop/shop
-  Pod shop/shop-6485d96b9c-8rbdz with a csi.valence.io volume
+  Pod shop/shop-6485d96b9c-8rbdz with a csi.valence.yukiku.me volume
 to keep Valence instead, run: helm rollback valence 1 --namespace valence-system
 ```
 
@@ -217,7 +217,7 @@ These objects stay after an uninstall, because a mistake would lose data:
 
 | Object | Delete it with |
 | :--- | :--- |
-| The three CRDs and all their objects | `kubectl delete crd cryptomigrationpolicies.valence.io cryptosunsetrules.valence.io workloadcryptosummaries.valence.io` |
+| The three CRDs and all their objects | `kubectl delete crd cryptomigrationpolicies.valence.yukiku.me cryptosunsetrules.valence.yukiku.me workloadcryptosummaries.valence.yukiku.me` |
 | Secret `valence-cbom-signing`, ConfigMap `valence-cbom-signing-pub` | `kubectl delete namespace valence-system` |
 | The documents in the registry | The tools of your registry |
 

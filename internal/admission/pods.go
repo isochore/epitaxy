@@ -41,17 +41,17 @@ const (
 	CredentialsMountPath = "/var/run/valence/credentials"
 	RuntimeMountPath     = "/var/run/valence/runtime"
 
-	AnnotationOpenSSLInclude = "valence.io/openssl-conf-include"
+	AnnotationOpenSSLInclude = "valence.yukiku.me/openssl-conf-include"
 	// AnnotationOpenSSLConf holds the generated openssl.cnf. A downward API volume projects it.
-	AnnotationOpenSSLConf = "valence.io/openssl-conf"
-	AnnotationBypass      = "valence.io/emergency-bypass"
+	AnnotationOpenSSLConf = "valence.yukiku.me/openssl-conf"
+	AnnotationBypass      = "valence.yukiku.me/emergency-bypass"
 	defaultOpenSSLInclude = "/etc/ssl/openssl.cnf"
 
 	volCredentials = "valence-credentials"
 	volRuntime     = "valence-runtime"
 )
 
-// Pods is the mutating webhook pods.valence.io.
+// Pods is the mutating webhook pods.valence.yukiku.me.
 type Pods struct {
 	// Reader is the manager cache, the same informers that the rollout reconciler reads.
 	Reader    client.Reader

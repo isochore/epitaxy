@@ -66,7 +66,7 @@ kubectl -n store patch backendtlspolicy store --type=json \
 
 ```yaml
 # policy.yaml
-apiVersion: valence.io/v1alpha1
+apiVersion: valence.yukiku.me/v1alpha1
 kind: CryptoMigrationPolicy
 metadata: {name: store, namespace: store}
 spec:

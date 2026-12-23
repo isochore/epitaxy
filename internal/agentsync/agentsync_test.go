@@ -548,7 +548,7 @@ func TestBroker(t *testing.T) {
 		}
 		var cr *unstructured.Unstructured
 		for i := range list.Items {
-			if list.Items[i].GetAnnotations()["valence.io/pod-uid"] == uid && list.Items[i].GetAnnotations()["valence.io/slot"] == "classical" {
+			if list.Items[i].GetAnnotations()["valence.yukiku.me/pod-uid"] == uid && list.Items[i].GetAnnotations()["valence.yukiku.me/slot"] == "classical" {
 				cr = &list.Items[i]
 			}
 		}
@@ -558,7 +558,7 @@ func TestBroker(t *testing.T) {
 		dur, _, _ := unstructured.NestedString(cr.Object, "spec", "duration")
 		issuer, _, _ := unstructured.NestedStringMap(cr.Object, "spec", "issuerRef")
 		owner := cr.GetOwnerReferences()
-		if dur != "24h" || issuer["name"] != "classical-ca" || issuer["kind"] != "Issuer" || cr.GetAnnotations()["valence.io/policy"] != ns+"/web" ||
+		if dur != "24h" || issuer["name"] != "classical-ca" || issuer["kind"] != "Issuer" || cr.GetAnnotations()["valence.yukiku.me/policy"] != ns+"/web" ||
 			len(owner) != 1 || owner[0].Kind != "Pod" || string(owner[0].UID) != uid {
 			t.Fatalf("CertificateRequest %v", cr.Object)
 		}
@@ -663,12 +663,12 @@ func TestBrokerEnvoyPods(t *testing.T) {
 			t.Fatal(err)
 		}
 		return slices.DeleteFunc(list.Items, func(u unstructured.Unstructured) bool {
-			return u.GetAnnotations()["valence.io/pod-uid"] != string(envoy.UID)
+			return u.GetAnnotations()["valence.yukiku.me/pod-uid"] != string(envoy.UID)
 		})
 	}
 	for namespace, slot := range map[string]string{ns: "classical", "valence-system": "telemetry-client"} {
 		crs := brokered(namespace)
-		if len(crs) != 1 || crs[0].GetAnnotations()["valence.io/slot"] != slot || crs[0].GetAnnotations()["valence.io/policy"] != ns+"/gw" || len(crs[0].GetOwnerReferences()) != 0 {
+		if len(crs) != 1 || crs[0].GetAnnotations()["valence.yukiku.me/slot"] != slot || crs[0].GetAnnotations()["valence.yukiku.me/policy"] != ns+"/gw" || len(crs[0].GetOwnerReferences()) != 0 {
 			t.Fatalf("%s: CertificateRequests %v", namespace, crs)
 		}
 	}

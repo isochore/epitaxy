@@ -91,7 +91,7 @@ sequenceDiagram
 
 ## Cohorts
 
-In the pod modes, the label `valence.io/cohort` separates `baseline` and `canary` pods. The pod webhook configures a pod when it starts, and records this in the annotation `valence.io/injected`.
+In the pod modes, the label `valence.yukiku.me/cohort` separates `baseline` and `canary` pods. The pod webhook configures a pod when it starts, and records this in the annotation `valence.yukiku.me/injected`.
 A pod that started while the operator was down has no annotation and counts as baseline.
 
 Each change of the data plane increments `status.rolloutGeneration`. Every counter, certificate and command carries the generation, so late data of an old step never decides about a new one.
@@ -151,7 +151,7 @@ A caller that offers no hybrid group is safe as long as the server also offers c
 | `SocketReset` | The kernel guard drops the connection. Native pods only. |
 
 A policy with one of the two rejecting modes enters `HybridEnforced` only after 24 hours in which each caller offered a hybrid group. The message of the condition `Progressing` names the callers and the earliest time at which the wait ends.
-You can accept the loss with the annotation `valence.io/accept-classical-callers`. The annotation also ends the wait for the evidence.
+You can accept the loss with the annotation `valence.yukiku.me/accept-classical-callers`. The annotation also ends the wait for the evidence.
 The [runbook](../operations/runbooks.md#classical-callers-block-enforcement) has the steps.
 
 The engine collects the evidence from the first server handshake of the workload, also without a policy. It is in the field `callerEvidence` of the `WorkloadCryptoSummary`, and it survives a change of the engine leader.
@@ -173,7 +173,7 @@ During a rollout, the operator changes objects that you also manage. A GitOps co
 | :--- | :--- |
 | Upstream | `spec.rules` of each HTTPRoute that names the Service; the selector of the Service; a second Deployment and Service with the suffix `-valence-canary` |
 | Replica | `spec.replicas` of the target; a second Deployment with the suffix `-valence-canary` |
-| Both | The annotation `valence.io/restartedAt` in the pod template of the target |
+| Both | The annotation `valence.yukiku.me/restartedAt` in the pod template of the target |
 | Downstream | An `EnvoyPatchPolicy` that the operator creates |
 
 When you delete the policy, a finalizer restores routes, Services and replicas before the object disappears.

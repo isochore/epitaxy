@@ -40,7 +40,7 @@ for _, name := range strings.Split(os.Getenv("VALENCE_TLS_GROUPS"), ",") {
 config := &tls.Config{CurvePreferences: groups} // nil selects the defaults of Go
 ```
 
-When the OpenSSL configuration of your image has another path, name it in the annotation `valence.io/openssl-conf-include` of the pod template.
+When the OpenSSL configuration of your image has another path, name it in the annotation `valence.yukiku.me/openssl-conf-include` of the pod template.
 
 The webhook never changes a value that the container sets. It skips init containers, and containers with `envFrom`, because it cannot see what they already set. Configure those yourself.
 When a setting removes the hybrid groups, for example `GODEBUG=tlsmlkem=0`, the policy stops in `PreFlight` with the reason `RuntimeGroupsDisabled`.
@@ -73,13 +73,13 @@ With `deliveryMode: ValenceCsiEphemeral`, the credential agent creates the key o
        classicalFallbackIssuerRef: {name: classical-ca, kind: ClusterIssuer, group: cert-manager.io}
    ```
 
-2. Replace the certificate volume of the Deployment with a `csi.valence.io` volume that names the policy. Keep the name of the volume and the mount path.
+2. Replace the certificate volume of the Deployment with a `csi.valence.yukiku.me` volume that names the policy. Keep the name of the volume and the mount path.
 
    ```yaml
          volumes:
          - name: credentials
            csi:
-             driver: csi.valence.io
+             driver: csi.valence.yukiku.me
              volumeAttributes: {mode: files, policy: shop/shop}      # <namespace>/<policy>
    ```
 
@@ -103,8 +103,8 @@ Do this when all clients can verify an ML-DSA certificate. It needs Kubernetes 1
              sources:
              - configMap: {name: classical-ca, items: [{key: ca.crt, path: classical.crt}]}
              - clusterTrustBundle:
-                 signerName: valence.io/workload
-                 labelSelector: {matchLabels: {valence.io/trust: shop}}
+                 signerName: valence.yukiku.me/workload
+                 labelSelector: {matchLabels: {valence.yukiku.me/trust: shop}}
                  path: pqc.crt
                  optional: true
    ```
@@ -120,7 +120,7 @@ Do this when all clients can verify an ML-DSA certificate. It needs Kubernetes 1
    kubectl -n shop wait cryptomigrationpolicy/shop --for=condition=TargetResolved --timeout=2m
    kubectl -n shop patch deployment shop --type=json -p '[{
      "op": "replace", "path": "/spec/template/spec/volumes/0",
-     "value": {"name": "credentials", "csi": {"driver": "csi.valence.io",
+     "value": {"name": "credentials", "csi": {"driver": "csi.valence.yukiku.me",
        "volumeAttributes": {"mode": "files", "policy": "shop/shop"}}}}]'
    kubectl -n shop get cryptomigrationpolicy shop -w
    ```
@@ -130,7 +130,7 @@ Do this when all clients can verify an ML-DSA certificate. It needs Kubernetes 1
    The stages after `HybridEnforced` are `TrustSync`, `PurePQCCanary` and `PurePQCEnforced`. In `TrustSync`, the policy waits for the callers and for the kubelets. This takes two to three minutes, because the kubelet reads a new bundle only from time to time. At the end of the stage, these commands show the bundle and this message:
 
    ```sh
-   kubectl get clustertrustbundle valence.io:workload:shop.shop.pqc
+   kubectl get clustertrustbundle valence.yukiku.me:workload:shop.shop.pqc
    kubectl -n shop get cryptomigrationpolicy shop \
      -o jsonpath='{.status.conditions[?(@.type=="TrustSynced")].message}{"\n"}{.status.unsyncedTrustCallers}{"\n"}'
    ```
@@ -212,7 +212,7 @@ This section shows what a client without ML-DSA causes. Do it in the quickstart 
    ```sh
    kubectl -n shop delete pod/old-client serviceaccount/old-client
    G=$(kubectl -n shop get cryptomigrationpolicy shop -o jsonpath='{.status.breaker.trippedGeneration}')
-   kubectl -n shop annotate cryptomigrationpolicy/shop valence.io/acknowledge-trip="$G" --overwrite
+   kubectl -n shop annotate cryptomigrationpolicy/shop valence.yukiku.me/acknowledge-trip="$G" --overwrite
    ```
 
 The runbook [A breaker tripped](../operations/runbooks.md#a-breaker-tripped) tells you how to find the cause in a real case.
@@ -270,7 +270,7 @@ With `downgradeProtection.mode: SocketReset`, the sensor drops a connection to t
 These failures do not trip the breaker, because they are intended.
 To restore classical clients, set the mode to `AuditAndAlert`. New connections work after some seconds.
 
-To guard a pod without a policy, set the label `valence.io/ratchet-strict: "true"` on it. The label has no gate, so check the callers first.
+To guard a pod without a policy, set the label `valence.yukiku.me/ratchet-strict: "true"` on it. The label has no gate, so check the callers first.
 
 `SocketReset` does not guard QUIC and does not guard Envoy pods. [Sensor](../concepts/sensor.md#the-kernel-guard) explains how the guard works.
 
@@ -294,7 +294,7 @@ It needs Kubernetes 1.37 and `ReplicaCanary`. ML-DSA keys need Kubernetes 1.38 a
    kubectl -n <namespace> get podcertificaterequests
    ```
 
-   Each pod has one request with the signer `valence.io/workload` and the state `Issued`.
+   Each pod has one request with the signer `valence.yukiku.me/workload` and the state `Issued`.
 
 The certificate chain has an intermediate CA of Valence below your `ClusterIssuer`. Clients need only the CA of the issuer.
 
@@ -305,4 +305,4 @@ kubectl -n shop delete cryptomigrationpolicy shop
 ```
 
 The operator restores the replicas and removes the canary Deployment. Running pods keep their groups and their present certificate.
-Nobody renews a certificate of Valence without a policy. When the Deployment has a `csi.valence.io` volume, change it back to your Secret within 24 hours.
+Nobody renews a certificate of Valence without a policy. When the Deployment has a `csi.valence.yukiku.me` volume, change it back to your Secret within 24 hours.

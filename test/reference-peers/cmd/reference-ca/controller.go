@@ -34,7 +34,7 @@ import (
 )
 
 const (
-	group = "reference-ca.valence.io"
+	group = "reference-ca.valence.yukiku.me"
 	kind  = "ReferenceClusterIssuer"
 	// annIndex records the issuance log index of a Merkle Tree certificate request.
 	annIndex = group + "/log-index"

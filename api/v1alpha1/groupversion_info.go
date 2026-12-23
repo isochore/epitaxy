@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package v1alpha1 holds the valence.io/v1alpha1 API types.
+// Package v1alpha1 holds the valence.yukiku.me/v1alpha1 API types.
 // +kubebuilder:object:generate=true
-// +groupName=valence.io
+// +groupName=valence.yukiku.me
 package v1alpha1
 
 import (
@@ -12,7 +12,7 @@ import (
 )
 
 var (
-	SchemeGroupVersion = schema.GroupVersion{Group: "valence.io", Version: "v1alpha1"}
+	SchemeGroupVersion = schema.GroupVersion{Group: "valence.yukiku.me", Version: "v1alpha1"}
 	SchemeBuilder      = runtime.NewSchemeBuilder(addKnownTypes)
 	AddToScheme        = SchemeBuilder.AddToScheme
 )

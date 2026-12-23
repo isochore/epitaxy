@@ -118,7 +118,7 @@ func publicKeyPEM(keyPEM []byte) ([]byte, error) {
 
 // checkUninstall refuses an uninstall that would break workloads: only the
 // operator can restore the data plane of a policy and remove its finalizer, and
-// only the agent can unmount a csi.valence.io volume, so the pods of a removed
+// only the agent can unmount a csi.valence.yukiku.me volume, so the pods of a removed
 // agent never terminate.
 func checkUninstall(ctx context.Context, c client.Client) error {
 	var blockers []string

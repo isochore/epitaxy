@@ -14,7 +14,7 @@ valence-probe probe hostPath /sys/fs/bpf rw
 valence-probe probe hostPath /var/run/valence ro
 valence-probe probe secret valence-credential-agent-tls[ca.crt] ro
 valence-probe rbac cluster get,list,watch pods
-valence-probe rbac cluster get,list,watch cryptomigrationpolicies.valence.io
+valence-probe rbac cluster get,list,watch cryptomigrationpolicies.valence.yukiku.me
 
 # The agent is a CSI node plugin: Bidirectional mount propagation needs a privileged container.
 valence-credential-agent agent not-restricted
@@ -24,7 +24,7 @@ valence-credential-agent agent hostPath /var/lib/valence/agent rw
 valence-credential-agent agent hostPath /var/run/valence rw
 valence-credential-agent agent secret valence-credential-agent-tls ro
 valence-credential-agent registrar not-restricted
-valence-credential-agent registrar hostPath /var/lib/kubelet/plugins/csi.valence.io rw
+valence-credential-agent registrar hostPath /var/lib/kubelet/plugins/csi.valence.yukiku.me rw
 valence-credential-agent registrar hostPath /var/lib/kubelet/plugins_registry rw
 valence-credential-agent rbac cluster create tokenreviews.authentication.k8s.io
 valence-credential-agent rbac cluster get,list,watch pods
@@ -43,10 +43,10 @@ valence-cbom-engine rbac cluster get,list,watch ciliumnodes.cilium.io
 valence-cbom-engine rbac cluster get,list,watch validatingwebhookconfigurations.admissionregistration.k8s.io
 valence-cbom-engine rbac cluster get,list,watch mutatingwebhookconfigurations.admissionregistration.k8s.io
 valence-cbom-engine rbac cluster get,list,watch apiservices.apiregistration.k8s.io
-valence-cbom-engine rbac cluster get,list,watch cryptomigrationpolicies.valence.io
-valence-cbom-engine rbac cluster get,list,watch cryptosunsetrules.valence.io
-valence-cbom-engine rbac cluster create,get,list,patch workloadcryptosummaries.valence.io
-valence-cbom-engine rbac cluster patch workloadcryptosummaries/status.valence.io
+valence-cbom-engine rbac cluster get,list,watch cryptomigrationpolicies.valence.yukiku.me
+valence-cbom-engine rbac cluster get,list,watch cryptosunsetrules.valence.yukiku.me
+valence-cbom-engine rbac cluster create,get,list,patch workloadcryptosummaries.valence.yukiku.me
+valence-cbom-engine rbac cluster patch workloadcryptosummaries/status.valence.yukiku.me
 valence-cbom-engine rbac cluster create tokenreviews.authentication.k8s.io
 valence-cbom-engine rbac cluster role system:service-account-issuer-discovery
 valence-cbom-engine rbac valence-system create leases.coordination.k8s.io
@@ -58,7 +58,7 @@ valence-cbom-engine rbac valence-system get secrets/valence-cbom-registry
 valence-apiserver apiserver secret valence-apiserver-tls ro
 valence-apiserver apiserver secret valence-cbom-registry-pull ro
 valence-apiserver apiserver configMap valence-cbom-signing-pub ro
-valence-apiserver rbac cluster get,list workloadcryptosummaries.valence.io
+valence-apiserver rbac cluster get,list workloadcryptosummaries.valence.yukiku.me
 valence-apiserver rbac cluster role system:auth-delegator
 valence-apiserver rbac kube-system role extension-apiserver-authentication-reader
 
@@ -68,7 +68,7 @@ valence-operator rbac cluster create tokenreviews.authentication.k8s.io
 valence-operator rbac cluster create,delete,get,list,watch certificaterequests.cert-manager.io
 valence-operator rbac cluster get,list,watch podcertificaterequests.certificates.k8s.io
 valence-operator rbac cluster update podcertificaterequests/status.certificates.k8s.io
-valence-operator rbac cluster attest,sign signers.certificates.k8s.io/valence.io/workload
+valence-operator rbac cluster attest,sign signers.certificates.k8s.io/valence.yukiku.me/workload
 valence-operator rbac cluster create,delete,get,list,patch,watch clustertrustbundles.certificates.k8s.io
 valence-operator rbac cluster get,list,watch namespaces
 valence-operator rbac cluster get,list,patch,watch pods
@@ -80,21 +80,21 @@ valence-operator rbac cluster get,list,watch gateways.gateway.networking.k8s.io
 valence-operator rbac cluster get,list,patch,watch httproutes.gateway.networking.k8s.io
 valence-operator rbac cluster get,list,watch clienttrafficpolicies.gateway.envoyproxy.io
 valence-operator rbac cluster create,get,list,patch,watch envoypatchpolicies.gateway.envoyproxy.io
-valence-operator rbac cluster get,list,update,watch cryptomigrationpolicies.valence.io
-valence-operator rbac cluster update cryptomigrationpolicies/status.valence.io
-valence-operator rbac cluster update cryptomigrationpolicies/finalizers.valence.io
-valence-operator rbac cluster get,list,watch cryptosunsetrules.valence.io
-valence-operator rbac cluster update cryptosunsetrules/status.valence.io
-valence-operator rbac cluster get,list,watch workloadcryptosummaries.valence.io
-valence-operator rbac cluster get livecboms.agility.valence.io
+valence-operator rbac cluster get,list,update,watch cryptomigrationpolicies.valence.yukiku.me
+valence-operator rbac cluster update cryptomigrationpolicies/status.valence.yukiku.me
+valence-operator rbac cluster update cryptomigrationpolicies/finalizers.valence.yukiku.me
+valence-operator rbac cluster get,list,watch cryptosunsetrules.valence.yukiku.me
+valence-operator rbac cluster update cryptosunsetrules/status.valence.yukiku.me
+valence-operator rbac cluster get,list,watch workloadcryptosummaries.valence.yukiku.me
+valence-operator rbac cluster get livecboms.agility.valence.yukiku.me
 valence-operator rbac cluster create,get,list,watch mutatingwebhookconfigurations.admissionregistration.k8s.io
 valence-operator rbac cluster update mutatingwebhookconfigurations.admissionregistration.k8s.io/valence-pods
 valence-operator rbac cluster create,get,list,watch validatingwebhookconfigurations.admissionregistration.k8s.io
 valence-operator rbac cluster update validatingwebhookconfigurations.admissionregistration.k8s.io/valence-sunset
 valence-operator rbac cluster create,get,list,watch apiservices.apiregistration.k8s.io
-valence-operator rbac cluster update apiservices.apiregistration.k8s.io/v1alpha1.agility.valence.io
-valence-operator rbac cluster update apiservices/status.apiregistration.k8s.io/v1alpha1.agility.valence.io
-valence-operator rbac cluster delete apiservices.apiregistration.k8s.io/v1alpha1.canary.agility.valence.io
+valence-operator rbac cluster update apiservices.apiregistration.k8s.io/v1alpha1.agility.valence.yukiku.me
+valence-operator rbac cluster update apiservices/status.apiregistration.k8s.io/v1alpha1.agility.valence.yukiku.me
+valence-operator rbac cluster delete apiservices.apiregistration.k8s.io/v1alpha1.canary.agility.valence.yukiku.me
 valence-operator rbac cluster get clusterroles.rbac.authorization.k8s.io/valence-operator
 valence-operator rbac valence-system create,delete,get,list,patch,watch secrets
 valence-operator rbac valence-system create,get certificates.cert-manager.io
@@ -109,4 +109,4 @@ valence-create-signing-key rbac valence-system get secrets/valence-cbom-signing
 
 # Runs once before an uninstall.
 valence-check-uninstall rbac cluster get,list,watch pods
-valence-check-uninstall rbac cluster get,list,watch cryptomigrationpolicies.valence.io
+valence-check-uninstall rbac cluster get,list,watch cryptomigrationpolicies.valence.yukiku.me

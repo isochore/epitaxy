@@ -128,7 +128,7 @@ type ExternalIssuerReference struct {
 // CredentialBindingsSpec selects the delivery of certificates and keys to the workload.
 // +kubebuilder:validation:XValidation:rule="self.deliveryMode != 'ExistingCertificate' || !(has(self.pqcIssuerRef) || has(self.classicalFallbackIssuerRef) || has(self.trustBundleSelector))",message="ExistingCertificate uses no issuer and no trustBundleSelector"
 type CredentialBindingsSpec struct {
-	// EnvoySds (default) serves Envoy Gateway proxies over SDS. ValenceCsiEphemeral mounts a csi.valence.io
+	// EnvoySds (default) serves Envoy Gateway proxies over SDS. ValenceCsiEphemeral mounts a csi.valence.yukiku.me
 	// volume. ControlPlanePodCertificateRequest uses Kubernetes pod certificates and needs ReplicaCanary.
 	// ExistingCertificate changes only the key exchange: the workload keeps its certificate, and you renew it.
 	// It needs certificateStrategy ClassicalCertWithHybridKEM and no issuer.
@@ -142,9 +142,9 @@ type CredentialBindingsSpec struct {
 	// Issuer of the classical certificate (ECDSA P-256).
 	// +optional
 	ClassicalFallbackIssuerRef *ExternalIssuerReference `json:"classicalFallbackIssuerRef,omitempty"`
-	// Signer of pod certificates. The Valence signer only issues for the default, valence.io/workload.
+	// Signer of pod certificates. The Valence signer only issues for the default, valence.yukiku.me/workload.
 	// +optional
-	// +kubebuilder:default="valence.io/workload"
+	// +kubebuilder:default="valence.yukiku.me/workload"
 	PodCertificateSignerName string `json:"podCertificateSignerName,omitempty"`
 	// Labels that the operator puts on the ClusterTrustBundle of the policy. Callers select the bundle by these
 	// labels. TrustSync uses them to find the callers that already trust the post-quantum CA.
@@ -346,7 +346,7 @@ type BreakerStatus struct {
 	// Closed, Tripped (the rollback is not programmed yet) or HoldForReview (waits for an acknowledgement).
 	// +kubebuilder:validation:Enum=Closed;Tripped;HoldForReview
 	State string `json:"state,omitempty"`
-	// Rollout generation that tripped. Acknowledge this value with the annotation valence.io/acknowledge-trip.
+	// Rollout generation that tripped. Acknowledge this value with the annotation valence.yukiku.me/acknowledge-trip.
 	TrippedGeneration int64 `json:"trippedGeneration,omitempty"`
 	// Bound that tripped: ClusterBound, EwmaBound, AbsoluteCeiling or LocalFuse.
 	// +kubebuilder:validation:Enum=ClusterBound;EwmaBound;AbsoluteCeiling;LocalFuse

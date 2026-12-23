@@ -250,13 +250,13 @@ func TestGroupClassMatchesProto(t *testing.T) {
 
 // Every CRD enum value that names an algorithm must resolve in the registry.
 func TestCRDEnumsResolve(t *testing.T) {
-	groups := crdEnum(t, "valence.io_cryptomigrationpolicies.yaml", "spec", "targetProfile", "preferredTlsGroups")
+	groups := crdEnum(t, "valence.yukiku.me_cryptomigrationpolicies.yaml", "spec", "targetProfile", "preferredTlsGroups")
 	for _, g := range groups {
 		if _, ok := GroupByName(g); !ok {
 			t.Errorf("preferredTlsGroups value %q is not a registry group", g)
 		}
 	}
-	classes := crdEnum(t, "valence.io_cryptosunsetrules.yaml", "spec", "match", "algorithmClasses")
+	classes := crdEnum(t, "valence.yukiku.me_cryptosunsetrules.yaml", "spec", "match", "algorithmClasses")
 	for _, a := range reg.Algorithms {
 		if a.SunsetClass != "" && !slices.Contains(classes, a.SunsetClass) {
 			t.Errorf("algorithm %s: sunsetClass %q is not a CRD algorithmClasses value", a.ID, a.SunsetClass)

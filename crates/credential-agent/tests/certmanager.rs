@@ -162,7 +162,7 @@ kind: CertificateRequest
 metadata:
   name: agent-mldsa
   namespace: cm-mldsa
-  annotations: {{valence.io/pod-uid: 00000001-0000-4000-8000-000000000000, valence.io/slot: pqc, valence.io/policy: web-pqc}}
+  annotations: {{valence.yukiku.me/pod-uid: 00000001-0000-4000-8000-000000000000, valence.yukiku.me/slot: pqc, valence.yukiku.me/policy: web-pqc}}
 spec:
   request: {}
   duration: 24h

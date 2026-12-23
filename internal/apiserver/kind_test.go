@@ -238,11 +238,11 @@ func setupKind(t *testing.T) *kindEnv {
 	mustKubectl(t, "", "-n", "valence-system", "create", "secret", "generic", "valence-cbom-registry-pull",
 		"--type=kubernetes.io/dockerconfigjson", "--from-file=.dockerconfigjson="+dockerConfig)
 	mustKubectl(t, "", "apply", "-f", filepath.Join("..", "..", "config", "crd"), "-f", filepath.Join("..", "..", "config", "apiserver"))
-	mustKubectl(t, "", "patch", "apiservice", "v1alpha1.agility.valence.io", "--type=merge",
+	mustKubectl(t, "", "patch", "apiservice", "v1alpha1.agility.valence.yukiku.me", "--type=merge",
 		"-p", fmt.Sprintf(`{"spec":{"caBundle":%q}}`, base64.StdEncoding.EncodeToString(ca.pem)))
 	mustKubectl(t, "", "-n", "valence-e2e", "rollout", "status", "deployment/registry", "--timeout=180s")
 	mustKubectl(t, "", "-n", "valence-system", "rollout", "status", "deployment/valence-apiserver", "--timeout=180s")
-	mustKubectl(t, "", "wait", "--for=condition=Available", "apiservice/v1alpha1.agility.valence.io", "--timeout=120s")
+	mustKubectl(t, "", "wait", "--for=condition=Available", "apiservice/v1alpha1.agility.valence.yukiku.me", "--timeout=120s")
 
 	// The publisher reaches the registry through the node port, under the in-cluster name.
 	nodeIP := strings.TrimSpace(mustKubectl(t, "", "get", "nodes", "-o", `jsonpath={.items[0].status.addresses[?(@.type=="InternalIP")].address}`))
@@ -278,7 +278,7 @@ func (e *kindEnv) summary(t *testing.T, ns, workload string, publish func(testin
 	if _, err := kubectl("", "get", "namespace", ns); err != nil {
 		mustKubectl(t, "", "create", "namespace", ns)
 	}
-	mustKubectl(t, fmt.Sprintf(`apiVersion: valence.io/v1alpha1
+	mustKubectl(t, fmt.Sprintf(`apiVersion: valence.yukiku.me/v1alpha1
 kind: WorkloadCryptoSummary
 metadata: {name: deployment-%s, namespace: %s, labels: {app: %s}}
 spec: {workloadRef: {group: apps, kind: Deployment, name: %s}}
@@ -352,7 +352,7 @@ func portForward(t *testing.T, pod string) string {
 }
 
 func rawPath(ns, name string) string {
-	return "/apis/agility.valence.io/v1alpha1/namespaces/" + ns + "/livecboms/" + name
+	return "/apis/agility.valence.yukiku.me/v1alpha1/namespaces/" + ns + "/livecboms/" + name
 }
 
 func TestKind(t *testing.T) {
@@ -363,8 +363,8 @@ func TestKind(t *testing.T) {
 	e.summary(t, "team-b", "api", e.pub.publish)
 
 	t.Run("discovery lists only get and list", func(t *testing.T) {
-		out := mustKubectl(t, "", "api-resources", "--api-group=agility.valence.io", "-o", "wide")
-		if !regexp.MustCompile(`livecboms\s+agility\.valence\.io/v1alpha1\s+true\s+LiveCBOM\s+get,list`).MatchString(out) &&
+		out := mustKubectl(t, "", "api-resources", "--api-group=agility.valence.yukiku.me", "-o", "wide")
+		if !regexp.MustCompile(`livecboms\s+agility\.valence\.yukiku\.me/v1alpha1\s+true\s+LiveCBOM\s+get,list`).MatchString(out) &&
 			!regexp.MustCompile(`livecboms\s.*\[get list\]`).MatchString(out) {
 			t.Errorf("api-resources:\n%s", out)
 		}
@@ -490,7 +490,7 @@ func TestKind(t *testing.T) {
 		if len(pods) != 2 {
 			t.Fatalf("pods %v, want 2", pods)
 		}
-		list := "/apis/agility.valence.io/v1alpha1/namespaces/team-a/livecboms"
+		list := "/apis/agility.valence.yukiku.me/v1alpha1/namespaces/team-a/livecboms"
 		var meta struct {
 			Metadata struct{ ResourceVersion string } `json:"metadata"`
 		}

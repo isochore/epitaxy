@@ -47,24 +47,24 @@ const (
 	ExistingCertificate = "ExistingCertificate"
 
 	// CSIDriver is the driver of the credential agent.
-	CSIDriver = "csi.valence.io"
+	CSIDriver = "csi.valence.yukiku.me"
 
 	classicalStrategy = "ClassicalCertWithHybridKEM"
 )
 
 const (
-	AnnotationAcknowledgeTrip = "valence.io/acknowledge-trip"
-	AnnotationRestartedAt     = "valence.io/restartedAt"
-	AnnotationTrustSynced     = "valence.io/trust-synced"
+	AnnotationAcknowledgeTrip = "valence.yukiku.me/acknowledge-trip"
+	AnnotationRestartedAt     = "valence.yukiku.me/restartedAt"
+	AnnotationTrustSynced     = "valence.yukiku.me/trust-synced"
 	// AnnotationAcceptClassical accepts callers without a hybrid group. The value is status.stageGeneration.
-	AnnotationAcceptClassical = "valence.io/accept-classical-callers"
+	AnnotationAcceptClassical = "valence.yukiku.me/accept-classical-callers"
 	// AnnotationInjected carries the rollout generation at which the pod webhook changed the pod.
-	AnnotationInjected = "valence.io/injected"
+	AnnotationInjected = "valence.yukiku.me/injected"
 	// AnnotationReplicaMove is "<from>/<total>" on a canary Deployment: the replicas of the target before the
 	// last move of replicas, and the sum of both Deployments.
-	AnnotationReplicaMove = "valence.io/replica-move"
-	LabelCohort           = "valence.io/cohort"
-	LabelCanaryOf         = "valence.io/canary-of"
+	AnnotationReplicaMove = "valence.yukiku.me/replica-move"
+	LabelCohort           = "valence.yukiku.me/cohort"
+	LabelCanaryOf         = "valence.yukiku.me/canary-of"
 )
 
 // Condition types other than the PreFlight<Name> checks.
@@ -172,7 +172,7 @@ type Plan struct {
 	ReplicaPercent int32
 	// LabelRollback removes the Service selector labels from canary pods before they scale to 0.
 	LabelRollback bool
-	// RestartKey is the valence.io/restartedAt value of the target pod template. Empty keeps the current value.
+	// RestartKey is the valence.yukiku.me/restartedAt value of the target pod template. Empty keeps the current value.
 	RestartKey string
 	AckTrip    uint64
 	// Fuse arms the local fuse of the agents.

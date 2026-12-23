@@ -7,7 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 /// The mount source of every volume. Startup uses it to find the volumes of this driver.
-pub const SOURCE: &str = "csi.valence.io";
+pub const SOURCE: &str = "csi.valence.yukiku.me";
 /// Size of a volume.
 pub const SIZE: &str = "1m";
 

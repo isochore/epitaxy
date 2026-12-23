@@ -45,7 +45,7 @@ spec:
   volumes:
   - name: certs
     csi:
-      driver: csi.valence.io
+      driver: csi.valence.yukiku.me
       readOnly: true
       volumeAttributes:
         mode: files
@@ -69,7 +69,7 @@ spec:
   volumes:
   - name: sds
     csi:
-      driver: csi.valence.io
+      driver: csi.valence.yukiku.me
       volumeAttributes:
         mode: sds
         policy: shop/web-pqc

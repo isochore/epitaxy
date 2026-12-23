@@ -28,7 +28,7 @@ Leave the `ClientTrafficPolicy` as it is. Valence changes the groups in the cana
 
 ```yaml
 # policy.yaml
-apiVersion: valence.io/v1alpha1
+apiVersion: valence.yukiku.me/v1alpha1
 kind: CryptoMigrationPolicy
 metadata: {name: edge, namespace: edge}
 spec:
@@ -88,7 +88,7 @@ spec:
           volumes:
           - name: valence-sds
             csi:
-              driver: csi.valence.io
+              driver: csi.valence.yukiku.me
               volumeAttributes: {mode: telemetry, policy: edge/edge}      # <namespace>/<policy>
         container:
           volumeMounts:
@@ -162,7 +162,7 @@ When you set the mode before the rollout, the policy waits before enforcement un
 
 ```sh
 G=$(kubectl -n edge get cryptomigrationpolicy edge -o jsonpath='{.status.stageGeneration}')
-kubectl -n edge annotate cryptomigrationpolicy/edge valence.io/accept-classical-callers="$G" --overwrite
+kubectl -n edge annotate cryptomigrationpolicy/edge valence.yukiku.me/accept-classical-callers="$G" --overwrite
 ```
 
 When you set it in the stage `HybridEnforced`, it is active at once. Read [Callers that cannot use a hybrid group](../concepts/rollout.md#callers-that-cannot-use-a-hybrid-group) first.

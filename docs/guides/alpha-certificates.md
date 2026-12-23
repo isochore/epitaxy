@@ -42,7 +42,7 @@ featureGates:
   MerkleTreeCertificates: true
 operator:
   externalIssuers:
-  - {group: reference-ca.valence.io, resources: [referenceclusterissuers]}
+  - {group: reference-ca.valence.yukiku.me, resources: [referenceclusterissuers]}
 ```
 
 ```sh

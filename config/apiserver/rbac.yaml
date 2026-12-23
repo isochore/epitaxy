@@ -13,7 +13,7 @@ kind: ClusterRole
 metadata:
   name: valence-apiserver
 rules:
-- apiGroups: ["valence.io"]
+- apiGroups: ["valence.yukiku.me"]
   resources: ["workloadcryptosummaries"]
   verbs: ["get", "list"]
 ---
@@ -65,6 +65,6 @@ kind: ClusterRole
 metadata:
   name: valence-livecbom-reader
 rules:
-- apiGroups: ["agility.valence.io"]
+- apiGroups: ["agility.valence.yukiku.me"]
   resources: ["livecboms"]
   verbs: ["get", "list"]
