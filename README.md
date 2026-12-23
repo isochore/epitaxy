@@ -86,12 +86,12 @@ For your own cluster, you need Kubernetes 1.36 or later, cert-manager 1.22 and a
 ```mermaid
 flowchart LR
   workloads[Pods and Envoy]
-  probe["valence-probe<br/>eBPF sensor"]
-  engine["valence-cbom-engine<br/>inventory"]
+  probe["Probe<br/>eBPF sensor"]
+  engine["CBOM engine<br/>inventory"]
   registry[(OCI registry)]
-  apiserver["valence-apiserver<br/>LiveCBOM API"]
-  operator["valence-operator<br/>rollout and breaker"]
-  agent["valence-credential-agent<br/>certificates"]
+  apiserver["API server<br/>LiveCBOM API"]
+  operator["Operator<br/>rollout and breaker"]
+  agent["Credential agent<br/>certificates"]
 
   workloads -. handshakes .-> probe
   probe -- telemetry --> engine

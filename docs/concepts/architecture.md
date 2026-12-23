@@ -24,13 +24,13 @@ flowchart LR
   subgraph node[Each node]
     pods[Application pods]
     envoy[Envoy pods]
-    probe[valence-probe]
-    agent[valence-credential-agent]
+    probe[Probe]
+    agent[Credential agent]
   end
   subgraph system[valence-system]
-    engine[valence-cbom-engine]
-    operator[valence-operator]
-    apiserver[valence-apiserver]
+    engine[CBOM engine]
+    operator[Operator]
+    apiserver[API server]
   end
   kube[kube-apiserver]
   registry[(OCI registry)]

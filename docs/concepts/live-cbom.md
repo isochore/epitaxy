@@ -22,7 +22,7 @@ flowchart LR
   posture -- "no" --> counters[Update counters in the summary]
   posture -- "yes, stable for 60 s" --> doc[Write and sign the document]
   doc --> reg[(OCI registry)]
-  reg --> api[valence-apiserver verifies]
+  reg --> api[API server of Valence verifies]
   api --> user[kubectl get livecboms]
 ```
 
