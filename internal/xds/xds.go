@@ -150,7 +150,7 @@ func listenerPatches(c Config, l Listener) ([]any, error) {
 	}
 	var out []any
 	add := func(o map[string]any) { out = append(out, entry(listenerType, l.Name, o)) }
-	ptr := func(i int, suffix string) *string { s := "/filter_chains/" + strconv.Itoa(i) + suffix; return &s }
+	ptr := func(i int, suffix string) string { return "/filter_chains/" + strconv.Itoa(i) + suffix }
 
 	certificate := tlsBase + "/common_tls_context/tls_certificate_sds_secret_configs/0"
 	// agentChain selects a chain only while its certificate comes from the agent. Envoy Gateway applies
@@ -186,10 +186,10 @@ func listenerPatches(c Config, l Listener) ([]any, error) {
 				continue
 			}
 			// The two fields are a oneof: set the generated one, remove it, then add the SDS reference.
-			add(map[string]any{"op": "add", "path": *ptr(i, tlsBase+"/disable_stateless_session_resumption"), "value": false})
-			add(map[string]any{"op": "remove", "path": *ptr(i, tlsBase+"/disable_stateless_session_resumption")})
-			add(map[string]any{"op": "copy", "from": *ptr(i, certificate), "jsonPath": agentChain(ch.Name), "path": tlsBase + "/session_ticket_keys_sds_secret_config"})
-			add(map[string]any{"op": "replace", "path": *ptr(i, tlsBase+"/session_ticket_keys_sds_secret_config/name"), "value": SecretName(c.Namespace, c.Policy, "stek")})
+			add(map[string]any{"op": "add", "path": ptr(i, tlsBase+"/disable_stateless_session_resumption"), "value": false})
+			add(map[string]any{"op": "remove", "path": ptr(i, tlsBase+"/disable_stateless_session_resumption")})
+			add(map[string]any{"op": "copy", "from": ptr(i, certificate), "jsonPath": agentChain(ch.Name), "path": tlsBase + "/session_ticket_keys_sds_secret_config"})
+			add(map[string]any{"op": "replace", "path": ptr(i, tlsBase+"/session_ticket_keys_sds_secret_config/name"), "value": SecretName(c.Namespace, c.Policy, "stek")})
 		}
 	}
 
@@ -219,29 +219,29 @@ func listenerPatches(c Config, l Listener) ([]any, error) {
 	for q, cc := range all {
 		src := cc.src
 		from := origIdx[src.Name] + q
-		add(map[string]any{"op": "test", "path": *ptr(from, "/name"), "value": src.Name})
-		add(map[string]any{"op": "copy", "from": *ptr(from, ""), "path": *ptr(q, "")})
-		add(map[string]any{"op": "replace", "path": *ptr(q, "/name"), "value": cc.name})
+		add(map[string]any{"op": "test", "path": ptr(from, "/name"), "value": src.Name})
+		add(map[string]any{"op": "copy", "from": ptr(from, ""), "path": ptr(q, "")})
+		add(map[string]any{"op": "replace", "path": ptr(q, "/name"), "value": cc.name})
 		if src.Hostname != "" {
-			add(map[string]any{"op": "remove", "path": *ptr(q, "/filter_chain_match")})
+			add(map[string]any{"op": "remove", "path": ptr(q, "/filter_chain_match")})
 		}
 		if cc.curves != nil {
-			add(map[string]any{"op": "add", "path": *ptr(q, tlsBase+"/common_tls_context/tls_params/ecdh_curves"), "value": cc.curves})
+			add(map[string]any{"op": "add", "path": ptr(q, tlsBase+"/common_tls_context/tls_params/ecdh_curves"), "value": cc.curves})
 		}
 		if !cc.canary {
 			continue
 		}
 		add(map[string]any{"op": "replace", "jsonPath": agentChain(cc.name), "path": certificate + "/name", "value": SecretName(c.Namespace, c.Policy, "canary")})
 		if c.MinTLS13 {
-			add(map[string]any{"op": "add", "path": *ptr(q, tlsBase+"/common_tls_context/tls_params/tls_minimum_protocol_version"), "value": "TLSv1_3"})
+			add(map[string]any{"op": "add", "path": ptr(q, tlsBase+"/common_tls_context/tls_params/tls_minimum_protocol_version"), "value": "TLSv1_3"})
 		}
 		if c.STEK && !l.QUIC {
-			add(map[string]any{"op": "replace", "path": *ptr(q, tlsBase+"/session_ticket_keys_sds_secret_config/name"), "value": SecretName(c.Namespace, c.Policy, "stek-canary")})
+			add(map[string]any{"op": "replace", "path": ptr(q, tlsBase+"/session_ticket_keys_sds_secret_config/name"), "value": SecretName(c.Namespace, c.Policy, "stek-canary")})
 		}
 	}
 	if c.BaselineCurves != nil {
 		for _, ch := range targetChains(l) {
-			add(map[string]any{"op": "add", "path": *ptr(origIdx[ch.Name]+len(all), tlsBase+"/common_tls_context/tls_params/ecdh_curves"), "value": c.BaselineCurves})
+			add(map[string]any{"op": "add", "path": ptr(origIdx[ch.Name]+len(all), tlsBase+"/common_tls_context/tls_params/ecdh_curves"), "value": c.BaselineCurves})
 		}
 	}
 	if len(all) > 0 {
