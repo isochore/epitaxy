@@ -1,5 +1,6 @@
 # Valence
 
+[![CI](https://github.com/isoyuki/valence/actions/workflows/ci.yaml/badge.svg?branch=main)](https://github.com/isoyuki/valence/actions/workflows/ci.yaml)
 [![e2e](https://github.com/isoyuki/valence/actions/workflows/e2e.yaml/badge.svg?branch=main)](https://github.com/isoyuki/valence/actions/workflows/e2e.yaml)
 
 **Post-quantum migration for the TLS of Kubernetes workloads.**

@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# GitHub hosts these runners, but actionlint v1.7.12 does not know them.
+self-hosted-runner:
+  labels: [ubuntu-26.04, ubuntu-26.04-arm]

@@ -3,12 +3,15 @@ name: CI
 
 on:
   pull_request:
+  push:
+    branches: [main]
 
 permissions:
   contents: read
 
+# A new push to a pull request stops the old run. Each commit on main keeps its own run.
 concurrency:
-  group: ci-${{ github.event.pull_request.number }}
+  group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 jobs:
@@ -39,7 +42,7 @@ jobs:
           bin/cargo-audit-*
         key: cargo-${{ matrix.target }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
     # crates/probe compiles its BPF object and links libelf, zlib and zstd statically.
-    - run: sudo apt-get install -y --no-install-recommends clang libelf-dev zlib1g-dev libzstd-dev
+    - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang libelf-dev zlib1g-dev libzstd-dev
     - run: make ${{ matrix.target }}
 
   bpf:
@@ -60,12 +63,18 @@ jobs:
 
   # The short container suites. e2e.yaml has the slow ones.
   suites:
-    name: make ${{ matrix.target }}
-    runs-on: ubuntu-24.04
+    name: make ${{ matrix.target }} (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
         target: [test-agent-root, test-agent-envoy, test-agent-kind, test-probe-kind, test-apiserver-kind, test-cbom-kind, test-cbom-registry]
+        runner: [ubuntu-24.04]
+        # Deep discovery needs OpenSSL 3.5. It also shares PIDs, ports and files with its containers,
+        # so it cannot run in the container of hack/ci-linux.sh.
+        include:
+        - {target: test-probe-deep, runner: ubuntu-26.04}
+        - {target: test-probe-deep, runner: ubuntu-26.04-arm}
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
@@ -79,9 +88,9 @@ jobs:
           ~/.cargo/registry
           ~/.cargo/git
           target
-        key: cargo-suite-${{ matrix.target }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+        key: cargo-suite-${{ matrix.target }}-${{ matrix.runner }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
     - name: Install the libraries that valence-probe links
-      if: matrix.target == 'test-probe-kind'
-      run: sudo apt-get install -y --no-install-recommends clang libelf-dev zlib1g-dev libzstd-dev
+      if: startsWith(matrix.target, 'test-probe-')
+      run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang libelf-dev zlib1g-dev libzstd-dev
     - run: hack/ci-tools.sh
     - run: make ${{ matrix.target }}
