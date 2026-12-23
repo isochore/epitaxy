@@ -309,8 +309,9 @@ func failingCanary(t *testing.T, c *cluster) {
 	held := func(p *v1alpha1.CryptoMigrationPolicy) bool { return p.Status.Breaker.State == rollout.HoldForReview }
 	trip := func(reasons ...string) {
 		t.Helper()
+		// The fuse can open before the first look at the stage. The acknowledgement waits for the closed breaker.
 		p := c.reaches(t, "shop", "the ML-DSA canary", 12*time.Minute, func(p *v1alpha1.CryptoMigrationPolicy) bool {
-			return p.Status.CurrentStage == rollout.PurePQCCanary && p.Status.Breaker.State == rollout.Closed
+			return p.Status.CurrentStage == rollout.PurePQCCanary
 		})
 		start := p.Status.StageEnteredAt.Time
 		p = c.reaches(t, "shop", "the hold for review", 3*time.Minute, held)
