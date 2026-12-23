@@ -21,10 +21,11 @@ fn kubectl(args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
-fn apply(yaml: &str) {
+fn try_apply(yaml: &str, extra: &[&str]) -> bool {
     use std::io::Write;
     let mut child = Command::new("kubectl")
         .args(["apply", "-f", "-"])
+        .args(extra)
         .stdin(std::process::Stdio::piped())
         .spawn()
         .unwrap();
@@ -34,7 +35,11 @@ fn apply(yaml: &str) {
         .unwrap()
         .write_all(yaml.as_bytes())
         .unwrap();
-    assert!(child.wait().unwrap().success());
+    child.wait().unwrap().success()
+}
+
+fn apply(yaml: &str) {
+    assert!(try_apply(yaml, &[]));
 }
 
 fn b64(b: &[u8]) -> String {
@@ -112,6 +117,18 @@ fn cert_manager_signs_an_agent_ml_dsa_65_csr() {
         "validatingwebhookconfiguration/cert-manager-webhook",
         "--timeout=180s",
     ]);
+    // The Service can still send a call to the webhook pod that the patch replaced.
+    let probe = "apiVersion: cert-manager.io/v1\nkind: Issuer\nmetadata: {name: probe, namespace: default}\nspec: {selfSigned: {}}\n";
+    assert!(
+        (0..30).any(|_| {
+            let ok = try_apply(probe, &["--dry-run=server"]);
+            if !ok {
+                std::thread::sleep(std::time::Duration::from_secs(2));
+            }
+            ok
+        }),
+        "the cert-manager webhook does not answer"
+    );
     apply(
         r#"
 apiVersion: v1

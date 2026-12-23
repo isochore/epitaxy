@@ -27,6 +27,18 @@ done
 # The API server rejects the webhook certificate until cainjector writes the CA.
 kubectl wait --for=jsonpath='{.webhooks[0].clientConfig.caBundle}' --timeout=180s \
 	mutatingwebhookconfiguration/cert-manager-webhook validatingwebhookconfiguration/cert-manager-webhook
+# The Service can still send a call to the webhook pod that the patch replaced.
+n=0
+until kubectl create --dry-run=server -f - >/dev/null <<'EOF'; do
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata: {name: probe, namespace: default}
+spec: {selfSigned: {}}
+EOF
+	n=$((n + 1))
+	[ "$n" -lt 30 ] || { echo "the cert-manager webhook does not answer" >&2; exit 1; }
+	sleep 2
+done
 kubectl apply -f test/reference-peers/deploy/reference-ca.yaml
 kubectl -n reference-ca rollout status deployment/reference-ca --timeout=120s
 cd test/reference-peers && go test -tags kind -count=1 -timeout 20m -v ./e2e
