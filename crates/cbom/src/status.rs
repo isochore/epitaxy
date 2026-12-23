@@ -9,9 +9,10 @@
 //! ten intervals. A new publication (`latestCbomDigest`), a raised ratchet mark
 //! (`pendingRatchetMarks`) and a new caller in `callerEvidence` are written at once: a crash must
 //! not lose them. All writes share one
-//! rate limit (`--summary-qps`), so a new leader with many workloads spreads its first writes.
+//! rate limit (`--summary-qps`), so a new leader with many workloads spreads its first writes. The
+//! urgent writes go first.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use proto::agility::v1::{KernelGuardSelfTest, Role, Transport, Tunnel};
@@ -453,8 +454,24 @@ impl WritePolicy {
         self.written.insert(key.clone(), Written::of(st, now));
     }
 
-    pub fn forget(&mut self, keep: &BTreeSet<WorkloadKey>) {
-        self.written.retain(|k, _| keep.contains(k));
+    /// A write failed. It stays due, and it goes behind the summaries that wait longer.
+    pub fn failed(&mut self, key: &WorkloadKey, now: Secs) {
+        let none = Written {
+            at: now,
+            urgent: 0,
+            content: 0,
+            all: 0,
+        };
+        self.written.insert(key.clone(), none);
+    }
+
+    /// The time of the last write or attempt, or 0.
+    pub fn written_at(&self, key: &WorkloadKey) -> Secs {
+        self.written.get(key).map_or(0, |w| w.at)
+    }
+
+    pub fn forget(&mut self, keep: impl Fn(&WorkloadKey) -> bool) {
+        self.written.retain(|k, _| keep(k));
     }
 }
 

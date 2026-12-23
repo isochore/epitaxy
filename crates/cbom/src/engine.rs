@@ -3,7 +3,7 @@
 //! The shared engine state and its loops: slice closing, debounced publication, the summary
 //! writer, hydration of a new leader and the sunset and quantum level gauges.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
@@ -186,7 +186,7 @@ impl Engine {
             .get_mut(k)
             .is_some_and(|w| std::mem::take(&mut w.unsaved));
         if unsaved {
-            // A full queue means a writer pass is behind; the next pass writes every workload.
+            // A full queue loses nothing: the list of the writer has every workload.
             let _ = self.writes.try_send(k.clone());
         }
     }
@@ -442,8 +442,9 @@ impl Engine {
         }
     }
 
-    /// Writes summaries: a full pass every `summary_interval / 6`, and at once after a
-    /// publication or a raised ratchet mark. All writes share the `summary_qps` limit.
+    /// Writes summaries. All writes share the `summary_qps` limit, so the order matters: first the
+    /// queue, which has the publications and what a crash must not lose, and then the list of
+    /// `order`, which is new every `summary_interval / 6`.
     pub async fn run_writer(
         self: Arc<Self>,
         kube: kube::Client,
@@ -456,8 +457,11 @@ impl Engine {
         let mut t =
             tokio::time::interval(Duration::from_secs((self.cfg.summary_interval / 6).max(1)));
         let mut gauges_at = 0;
+        let mut pass = VecDeque::new();
         loop {
-            let keys: Option<Vec<WorkloadKey>> = tokio::select! {
+            let k = tokio::select! {
+                biased;
+                _ = shutdown.wait_for(|s| *s) => break,
                 _ = t.tick() => {
                     let n = now();
                     lock(&self.model).expire(n);
@@ -465,24 +469,43 @@ impl Engine {
                         self.gauges(&mut w.totals, n);
                         gauges_at = n + self.cfg.summary_interval;
                     }
-                    Some(lock(&self.model).workloads.keys().cloned().collect())
+                    pass = self.order(&mut w.policy);
+                    continue;
                 }
-                Some(k) = rx.recv() => Some(vec![k]),
-                _ = shutdown.wait_for(|s| *s) => None,
-            };
-            let Some(keys) = keys else {
-                // Shutdown publishes the pending documents first; their statuses follow.
-                while let Ok(k) = rx.try_recv() {
-                    self.write(&mut w, &k).await;
+                Some(k) = rx.recv() => k,
+                () = tokio::task::yield_now(), if !pass.is_empty() => {
+                    let Some(k) = pass.pop_front() else { continue };
+                    k
                 }
-                return;
             };
-            for k in keys {
-                self.write(&mut w, &k).await;
-            }
-            let live: BTreeSet<WorkloadKey> = lock(&self.model).workloads.keys().cloned().collect();
-            w.policy.forget(&live);
+            self.write(&mut w, &k).await;
         }
+        // Shutdown publishes the pending documents first; their statuses follow.
+        while let Ok(k) = rx.try_recv() {
+            self.write(&mut w, &k).await;
+        }
+    }
+
+    /// All workloads, the oldest summary first. The workloads of a policy take every second place,
+    /// so a rollout has recent data and the other workloads still make progress.
+    fn order(&self, policy: &mut WritePolicy) -> VecDeque<WorkloadKey> {
+        let m = lock(&self.model);
+        policy.forget(|k| m.workloads.contains_key(k));
+        let (mut first, mut second): (Vec<_>, Vec<_>) = m
+            .workloads
+            .keys()
+            .map(|k| (policy.written_at(k), k))
+            .partition(|(_, k)| m.cluster.workload_policy(k).is_some());
+        first.sort_unstable();
+        second.sort_unstable();
+        let places = |offset: usize| {
+            move |(i, (_, k)): (usize, (Secs, &WorkloadKey))| (2 * i + offset, k.clone())
+        };
+        let first = first.into_iter().enumerate().map(places(0));
+        let second = second.into_iter().enumerate().map(places(1));
+        let mut all: Vec<_> = first.chain(second).collect();
+        all.sort_unstable();
+        all.into_iter().map(|(_, k)| k).collect()
     }
 
     async fn write(&self, w: &mut Writer, k: &WorkloadKey) {
@@ -514,6 +537,7 @@ impl Engine {
             }
             Err(e) => {
                 metrics::summary_write("error");
+                w.policy.failed(k, n);
                 tracing::warn!(workload = ?k, error = %e, "write WorkloadCryptoSummary status");
             }
         }
@@ -1181,6 +1205,77 @@ mod tests {
         lock(&e.model).expire(start + 24 * HOUR + 1);
         assert_eq!(level(&e), 3, "only the old posture ended");
         assert!(status::last_seen(&first, &[]).is_empty(), "other postures");
+    }
+
+    /// An API server that accepts each patch and sends the name of each status that it got.
+    async fn api_server() -> (kube::Client, mpsc::UnboundedReceiver<String>) {
+        use http_body_util::Full;
+        use hyper::{Request, Response, body, service::service_fn};
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        let (tx, rx) = mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = l.accept().await {
+                let tx = tx.clone();
+                let service = service_fn(move |r: Request<body::Incoming>| {
+                    if let Some(p) = r.uri().path().strip_suffix("/status") {
+                        let _ = tx.send(p.rsplit('/').next().unwrap_or_default().to_owned());
+                    }
+                    let object = Full::new(body::Bytes::from(r#"{"metadata":{"name":"x"}}"#));
+                    std::future::ready(Ok::<_, std::convert::Infallible>(Response::new(object)))
+                });
+                let stream = hyper_util::rt::TokioIo::new(stream);
+                let server = hyper::server::conn::http1::Builder::new();
+                tokio::spawn(server.serve_connection(stream, service));
+            }
+        });
+        let config = kube::Config::new(url.parse().unwrap());
+        (kube::Client::try_from(config).unwrap(), rx)
+    }
+
+    /// 500 statuses are due, which takes 50 seconds at 10 writes per second.
+    #[tokio::test]
+    async fn urgent_writes_and_policies_do_not_wait_for_a_full_pass() {
+        let e = engine();
+        for i in 0..500 {
+            let mut p = envoy();
+            let name = format!("w{i:03}");
+            (p.uid, p.name) = (name.clone(), format!("{name}-0"));
+            p.workload = WorkloadKey::new("edge", "StatefulSet", &name);
+            if i % 200 != 100 {
+                p.labels.clear();
+            }
+            let mut m = lock(&e.model);
+            m.workloads.insert(p.workload.clone(), Default::default());
+            m.cluster.upsert_pod(p);
+        }
+        let (kube, mut written) = api_server().await;
+        let (stop, shutdown) = watch::channel(false);
+        let writer = tokio::spawn(e.clone().run_writer(kube, shutdown));
+        let mut first = Vec::new();
+        for _ in 0..4 {
+            first.push(written.recv().await.unwrap());
+        }
+        for name in ["statefulset-w100", "statefulset-w300"] {
+            assert!(
+                first.iter().any(|n| n == name),
+                "{name} has a policy: {first:?}"
+            );
+        }
+        let urgent = WorkloadKey::new("edge", "StatefulSet", "w499");
+        e.writes.try_send(urgent.clone()).unwrap();
+        let next = [written.recv().await.unwrap(), written.recv().await.unwrap()];
+        assert!(next.contains(&urgent.summary_name()), "{next:?}");
+        stop.send_replace(true);
+        writer.await.unwrap();
+
+        // A write that failed is due again, behind the workloads that did not have a turn.
+        let mut policy = WritePolicy::default();
+        let failed = WorkloadKey::new("edge", "StatefulSet", "w000");
+        policy.failed(&failed, 1);
+        assert_eq!(e.order(&mut policy).back(), Some(&failed));
+        assert!(policy.due(&failed, &json!({}), 1, 60));
     }
 
     #[test]

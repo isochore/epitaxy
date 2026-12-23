@@ -72,6 +72,15 @@ A mark must survive a crash. It has two durable copies:
 
 The status has a small limit for pending marks. When more marks rise between two publications, the engine publishes without the debounce. A mark expires with its caller after 24 hours.
 
+## Order of the summary writes
+
+All summary writes share a limit of 10 in one second. A new leader with 10,000 workloads thus needs 17 minutes for the first round, and the order decides who waits:
+
+1. A publication, a raised mark or a new caller without a hybrid offer goes into a queue. The writer reads the queue before each write.
+2. The workloads of a policy and all others take turns, each group with its oldest summary first. A write that failed counts as a turn. A policy does not wait for the inventory, and many policies do not stop the inventory.
+
+A status that did not change needs no write.
+
 ## Caller evidence
 
 The gate before an enforced stage asks whether a caller would lose its connection. The absence of a caller proves something only when the engine watched for long enough. The status therefore holds three facts:
