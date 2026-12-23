@@ -60,6 +60,17 @@ const (
 var tripCounter, _ = otel.Meter("valence-operator").Int64Counter("valence.rollout.circuit_breaker_trips",
 	metric.WithDescription("Circuit breaker trips. tier is cluster or local; trigger_reason is a breaker.reason value."))
 
+var rollbackHeld, _ = otel.Meter("valence-operator").Int64Gauge("valence.rollout.rollback_held",
+	metric.WithDescription("1 while a finished policy has failures that would roll back an unfinished one."))
+
+func recordHeld(ctx context.Context, p *v1alpha1.CryptoMigrationPolicy) {
+	var held int64
+	if meta.IsStatusConditionTrue(p.Status.Conditions, CondRollbackHeld) {
+		held = 1
+	}
+	rollbackHeld.Record(ctx, held, metric.WithAttributes(attribute.String("namespace", p.Namespace), attribute.String("policy", p.Name)))
+}
+
 // +kubebuilder:rbac:groups=valence.io,resources=cryptomigrationpolicies,verbs=get;list;watch;update
 // +kubebuilder:rbac:groups=valence.io,resources=cryptomigrationpolicies/status;cryptomigrationpolicies/finalizers,verbs=update
 // +kubebuilder:rbac:groups=valence.io,resources=workloadcryptosummaries,verbs=get;list;watch
@@ -218,7 +229,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 	st.TargetPodSelector = t.selector
 
 	rt := r.runtimeFor(&p)
-	rt.sync(&p)
+	rt.sync(&p, now)
 	wcs := r.summary(ctx, t, st)
 	ring, err := r.stekRing(ctx, &p, now)
 	if err != nil {
@@ -335,6 +346,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 	if st.RolloutGeneration != gen {
 		pendingGeneration(&p, now)
 	}
+	recordHeld(ctx, &p)
 	st.CohortHash.WeightBps = PlanFor(&p, now, r.Gates).WeightBps
 	res, err := r.writeStatus(ctx, &p, orig, reconcile.Result{RequeueAfter: r.requeueAfter(&p, now)})
 	if err == nil && tr.TripStage != "" {
@@ -624,6 +636,8 @@ func (r *Reconciler) finalize(ctx context.Context, p *v1alpha1.CryptoMigrationPo
 	}
 	r.Agents.Forget(key)
 	r.forget(p.UID)
+	meta.RemoveStatusCondition(&p.Status.Conditions, CondRollbackHeld)
+	recordHeld(ctx, p)
 	controllerutil.RemoveFinalizer(p, finalizer)
 	if err := r.Client.Update(ctx, p); err != nil && !apierrors.IsNotFound(err) {
 		return false, fmt.Errorf("remove finalizer: %w", err)

@@ -34,7 +34,9 @@ The soak starts at the transition time of the condition `Progressing`, so it als
 - In the Downstream mode, handshakes on the canary filter chain are also necessary. Envoy Gateway reports a patch as programmed when it translated it, and it does not report a rejection by Envoy.
 - A workload that ignores the injected groups has no failures. The gate therefore needs at least one negotiated hybrid group among the callers that offered one.
 - The acceptance of classical callers names the stage generation. It has no effect in a later stage or in a second attempt.
-- The breaker acts in the canary stages, in the enforced stages and in `TrustSync`.
+- The breaker acts in the canary stages, in the enforced stages and in `TrustSync`, except where `holdsRollback` is true: in `HybridEnforced` with the reason `Complete`, and in `HybridEnforced` and `TrustSync` after `classicalSunsetDeadline`. A rollback from there can restore classical groups, and any client can cause one.
+- Where a rollback is held, the directive has no fuse and acknowledges all trips up to its own generation. Otherwise a node whose fuse tripped just before would refuse each later directive, also new session ticket keys.
+- `RollbackHeld` follows the last verdict of the breaker and needs no acknowledgement. The stage does not advance while it is `True`.
 - A trip in a canary stage keeps the stage and sets the weight to 0. The operator also puts the classical certificate under the canary name. Canary pods keep connections until their endpoints are gone.
 - A trip in a later stage enters `RolledBack`. After `PurePQCEnforced`, the configuration is that of `HybridEnforced`. After the other stages, it is that of `Observe`.
 - The PreFlight checks always run, and the status shows each result. `requirePreFlightChecks: false` ignores a failure except for a policy that cannot work: `ClientAddress`, `FeatureGates`, `CredentialDelivery`, and `KernelGuard` when the mode is `SocketReset` on Envoy.

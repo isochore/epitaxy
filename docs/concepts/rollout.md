@@ -20,7 +20,7 @@ stateDiagram-v2
   PurePQCCanary --> PurePQCCanary: next step
   PurePQCCanary --> PurePQCEnforced: last step passed
   PurePQCEnforced --> [*]
-  HybridEnforced --> RolledBack: trip
+  HybridEnforced --> RolledBack: trip before Complete
   TrustSync --> RolledBack: trip
   PurePQCEnforced --> RolledBack: trip
   RolledBack --> HybridCanary: acknowledged
@@ -42,6 +42,7 @@ Key exchange comes first and certificates second, for two reasons. The key excha
 And one step then changes one thing, so a failure has one possible cause.
 
 With `certificateStrategy: ClassicalCertWithHybridKEM`, the policy ends at `HybridEnforced`. The condition `Progressing` then has the status `False` with the reason `Complete`.
+From this time, failures do not roll back the policy. [Circuit breaker](circuit-breaker.md#why-a-finished-migration-does-not-roll-back) gives the reason.
 
 ## Execution modes
 

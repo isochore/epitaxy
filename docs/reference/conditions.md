@@ -71,6 +71,17 @@ A trip in a canary stage does not set this condition.
 | `TripInPurePQCEnforced` | True | The breaker tripped in `PurePQCEnforced`, and the policy rolled back. | Find the cause. Then acknowledge the trip. |
 | `Resumed` | False | The trip was acknowledged. | Nothing. |
 
+## `RollbackHeld`
+
+The breaker sees failures, and it does not roll back, because the migration is complete or `classicalSunsetDeadline` has passed. The condition is absent when there are no such failures.
+The [runbook](../operations/runbooks.md#failures-after-a-finished-migration) has the steps.
+
+| Reason | Status | What happened | What you do |
+|---|---|---|---|
+| `EwmaBound` | True | The failure rate is higher than the last known baseline. | Find the clients that fail. |
+| `AbsoluteCeiling` | True | The failure rate is higher than `maxAbsoluteFailureBps`. | Find the clients that fail. |
+| `ClusterBound` | True | The new configuration fails more often than the baseline. | Find the clients that fail. |
+
 ## `TrustSynced`
 
 This condition can also have a reason of `TrustBundlePublished`, if publication fails.

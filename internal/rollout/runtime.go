@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"
 
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/event"
@@ -64,7 +65,7 @@ func (rt *policyState) generation() uint64 {
 }
 
 // sync aligns the runtime with the persisted status before a reconcile reads it.
-func (rt *policyState) sync(p *v1alpha1.CryptoMigrationPolicy) {
+func (rt *policyState) sync(p *v1alpha1.CryptoMigrationPolicy, now time.Time) {
 	rs := p.Spec.RolloutStrategy
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
@@ -79,7 +80,7 @@ func (rt *policyState) sync(p *v1alpha1.CryptoMigrationPolicy) {
 		MaxAbsolute: float64(rs.MaxAbsoluteFailureBps) / 10000,
 		EWMAMaxAge:  rs.BaselineEwmaMaxAge.Duration,
 	}
-	rt.armed = p.Status.Breaker.State == Closed && breakerArmed(p.Status.CurrentStage)
+	rt.armed = p.Status.Breaker.State == Closed && breakerArmed(p.Status.CurrentStage) && !holdsRollback(p, now)
 	if rt.trip != nil && rt.trip.Generation < p.Status.RolloutGeneration {
 		rt.trip = nil
 	}
@@ -124,7 +125,7 @@ func (r *Reconciler) deliver(ctx context.Context, key types.NamespacedName, rt *
 			v, reason := rt.br.Evaluate(r.Clock.Now(), base, canary)
 			hy := rt.window.Groups()
 			rt.evidence = Evidence{
-				Generation: int64(rt.window.Generation), Verdict: v, CanaryHandshakes: canary.Handshakes,
+				Generation: int64(rt.window.Generation), Verdict: v, Reason: reason, CanaryHandshakes: canary.Handshakes,
 				ProxyCanaryHandshakes: hy.ProxyCanary, HybridOffered: hy.Offered, HybridNegotiated: hy.Negotiated, ProxyHybrid: hy.ProxyHybrid,
 				At: rt.window.Latest,
 			}

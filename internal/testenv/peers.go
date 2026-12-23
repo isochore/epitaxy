@@ -334,17 +334,24 @@ func (a *Agent) Err() error {
 	return a.err
 }
 
-// Trip trips the fence of the policy at its current generation and reports it.
-func (a *Agent) Trip(key types.NamespacedName) (uint64, error) {
+// TripFence trips the fence of the policy at its current generation. The report stays on the node.
+func (a *Agent) TripFence(key types.NamespacedName) (uint64, error) {
 	a.mu.Lock()
+	defer a.mu.Unlock()
 	f := a.fences[key]
 	if f == nil || f.Generation == 0 {
-		a.mu.Unlock()
 		return 0, errors.New("no fence to trip")
 	}
 	f.Tripped = f.Generation
-	gen := f.Generation
-	a.mu.Unlock()
+	return f.Generation, nil
+}
+
+// Trip trips the fence of the policy at its current generation and reports it.
+func (a *Agent) Trip(key types.NamespacedName) (uint64, error) {
+	gen, err := a.TripFence(key)
+	if err != nil {
+		return 0, err
+	}
 	return gen, a.send(&agilityv1.AgentMessage{Msg: &agilityv1.AgentMessage_FuseTripped{FuseTripped: &agilityv1.FuseTripped{
 		PolicyUid: a.policyUID(key), PolicyNamespace: key.Namespace, PolicyName: key.Name, Generation: gen, DistinctFailedPrefixes: 8, Failures: 40, Attempts: 100,
 	}}})

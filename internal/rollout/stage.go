@@ -74,6 +74,8 @@ const (
 	CondSessionTickets      = "SessionTicketsNotManaged"
 	CondClassicalCallers    = "ClassicalCallers"
 	CondPodsGuarded         = "PodsGuarded"
+	// CondRollbackHeld is True while the breaker sees failures that do not roll back. See holdsRollback.
+	CondRollbackHeld = "RollbackHeld"
 )
 
 // Progressing reasons.
@@ -112,6 +114,18 @@ func isCanary(stage string) bool { return stage == HybridCanary || stage == Pure
 // PreFlight keep the breaker idle: no canary traffic exists yet.
 func breakerArmed(stage string) bool {
 	return isCanary(stage) || slices.Contains(enforcedStages, stage)
+}
+
+// holdsRollback reports whether a trip leaves the data plane as it is. A rollback from these stages
+// restores the groups before the migration, which can be classical. Any client can cause failures, so
+// an automatic rollback would be a remote downgrade of a finished migration.
+func holdsRollback(p *v1alpha1.CryptoMigrationPolicy, now time.Time) bool {
+	st := &p.Status
+	if st.CurrentStage != HybridEnforced && st.CurrentStage != TrustSync {
+		return false
+	}
+	c := meta.FindStatusCondition(st.Conditions, CondProgressing)
+	return PastSunset(p, now) || (c != nil && c.Reason == ReasonComplete)
 }
 
 func terminal(p *v1alpha1.CryptoMigrationPolicy) string {
@@ -156,7 +170,9 @@ type Plan struct {
 	// RestartKey is the valence.io/restartedAt value of the target pod template. Empty keeps the current value.
 	RestartKey string
 	AckTrip    uint64
-	Elide      bool
+	// Fuse arms the local fuse of the agents.
+	Fuse  bool
+	Elide bool
 }
 
 // PlanFor derives the plan from the policy status. It is a pure function of the
@@ -214,7 +230,13 @@ func PlanFor(p *v1alpha1.CryptoMigrationPolicy, now time.Time, gates map[string]
 			pl.RestartKey = st.StageEnteredAt.UTC().Format(time.RFC3339)
 		}
 	}
-	if st.Breaker.State == Closed {
+	pl.Fuse = !holdsRollback(p, now)
+	switch {
+	case !pl.Fuse:
+		// No person acknowledges a trip that does not roll back. A node whose fuse tripped before would
+		// refuse each later directive, also new session ticket keys.
+		pl.AckTrip = uint64(st.RolloutGeneration)
+	case st.Breaker.State == Closed:
 		pl.AckTrip = uint64(st.Breaker.AcknowledgedGeneration)
 	}
 	pl.Elide = gates["TrustAnchorIDs"] && elides(p) &&
@@ -277,8 +299,10 @@ type Observation struct {
 
 // Evidence is the breaker verdict on the window of one generation.
 type Evidence struct {
-	Generation            int64
-	Verdict               breaker.Verdict
+	Generation int64
+	Verdict    breaker.Verdict
+	// Reason names the bound that decided Verdict.
+	Reason                string
 	CanaryHandshakes      uint64
 	ProxyCanaryHandshakes uint64
 	// HybridOffered and HybridNegotiated count canary handshakes whose caller offered a hybrid group,
@@ -397,7 +421,14 @@ func Advance(p *v1alpha1.CryptoMigrationPolicy, st *v1alpha1.CryptoMigrationPoli
 		return tr
 	}
 
-	if o.Trip != nil && breakerArmed(st.CurrentStage) {
+	held := holdsRollback(p, o.Now)
+	if e := o.Evidence; held && e.Verdict == breaker.Trip && e.Generation == st.RolloutGeneration && o.Now.Sub(e.At) <= rs.BreakerWindow.Duration {
+		meta.SetStatusCondition(&st.Conditions, cond(p, o.Now, CondRollbackHeld, metav1.ConditionTrue, e.Reason,
+			"more handshakes fail than the policy permits; the data plane does not change, because a rollback would restore the groups before the migration"))
+		return tr
+	}
+	meta.RemoveStatusCondition(&st.Conditions, CondRollbackHeld)
+	if o.Trip != nil && !held && breakerArmed(st.CurrentStage) {
 		tr.TripStage = st.CurrentStage
 		st.Breaker = v1alpha1.BreakerStatus{State: Tripped, TrippedGeneration: o.Trip.Generation, Reason: o.Trip.Reason, TrippedAt: &metav1.Time{Time: o.Now}}
 		setProgressing(p, st, o.Now, metav1.ConditionFalse, ReasonBreakerOpen, "the breaker tripped; acknowledge with "+AnnotationAcknowledgeTrip)

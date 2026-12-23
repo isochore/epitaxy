@@ -68,6 +68,13 @@ groups:
     labels: {severity: warning}
     annotations: {runbook: docs/operations/runbooks.md#a-breaker-tripped}
 
+  # Clients fail after a finished migration. Valence does not roll back by itself.
+  - alert: ValenceRollbackHeld
+    expr: max by (namespace, policy) (valence_rollout_rollback_held) > 0
+    for: 2m
+    labels: {severity: critical}
+    annotations: {runbook: docs/operations/runbooks.md#failures-after-a-finished-migration}
+
   # A connection became weaker than it was: an attack, or a wrong configuration.
   - alert: ValenceDowngrade
     expr: sum by (namespace, caller, callee, layer) (increase(valence_security_downgrade_anomalies_total[10m])) > 0

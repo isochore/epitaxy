@@ -4,6 +4,7 @@ package rollout
 
 import (
 	"cmp"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -332,6 +333,52 @@ func TestAdvance(t *testing.T) {
 			t.Fatal("tripped in PreFlight")
 		}
 	})
+	for _, tt := range []struct {
+		name, stage, reason string
+		sunset, rollsBack   bool
+	}{
+		{name: "HybridEnforced before Complete", stage: HybridEnforced, reason: ReasonSoaking, rollsBack: true},
+		{name: "HybridEnforced after Complete", stage: HybridEnforced, reason: ReasonComplete},
+		{name: "HybridEnforced after the sunset", stage: HybridEnforced, reason: ReasonSoaking, sunset: true},
+		{name: "TrustSync", stage: TrustSync, reason: ReasonSoaking, rollsBack: true},
+		{name: "TrustSync after the sunset", stage: TrustSync, reason: ReasonSoaking, sunset: true},
+		{name: "HybridCanary after the sunset", stage: HybridCanary, reason: ReasonSoaking, sunset: true, rollsBack: true},
+		{name: "PurePQCEnforced after Complete and the sunset", stage: PurePQCEnforced, reason: ReasonComplete, sunset: true, rollsBack: true},
+	} {
+		t.Run("a trip in "+tt.name, func(t *testing.T) {
+			p := base(tt.stage, 0)
+			meta.SetStatusCondition(&p.Status.Conditions, metav1.Condition{Type: CondProgressing, Status: "False", Reason: tt.reason})
+			if tt.sunset {
+				p.Spec.DowngradeProtection.ClassicalSunsetDeadline = &metav1.Time{Time: t0}
+			}
+			before := PlanFor(p, t0, nil)
+			if before.Fuse != tt.rollsBack {
+				t.Errorf("fuse armed: %t", before.Fuse)
+			}
+			o := soaked
+			o.TrustSynced, o.PQCChecksPassed = true, true
+			o.Evidence.Verdict, o.Evidence.Reason = breaker.Trip, "AbsoluteCeiling"
+			o.Trip = &Trip{Generation: 5, Reason: "AbsoluteCeiling"}
+			Advance(p, &p.Status, o)
+			held := meta.FindStatusCondition(p.Status.Conditions, CondRollbackHeld)
+			if tt.rollsBack {
+				if p.Status.Breaker.State != Tripped || held != nil {
+					t.Fatalf("breaker %+v condition %+v", p.Status.Breaker, held)
+				}
+				return
+			}
+			if after := PlanFor(p, t0, nil); p.Status.CurrentStage != tt.stage || !reflect.DeepEqual(after, before) {
+				t.Fatalf("stage %s plan %+v, want no change of %+v", p.Status.CurrentStage, after, before)
+			}
+			if held == nil || held.Status != "True" || held.Reason != "AbsoluteCeiling" {
+				t.Fatalf("condition %+v", held)
+			}
+			o.Evidence.Verdict, o.Trip = breaker.Hold, nil
+			if Advance(p, &p.Status, o); meta.FindStatusCondition(p.Status.Conditions, CondRollbackHeld) != nil {
+				t.Fatal("the condition stays after the failures ended")
+			}
+		})
+	}
 	t.Run("hold resumes only with the exact generation", func(t *testing.T) {
 		p := base(PurePQCCanary, 3)
 		Advance(p, &p.Status, Observation{Now: t0, Trip: &Trip{Generation: 5, Reason: "LocalFuse"}})

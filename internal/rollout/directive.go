@@ -30,16 +30,18 @@ func directive(p *v1alpha1.CryptoMigrationPolicy, pl Plan, ring *agilityv1.Epoch
 	rs := p.Spec.RolloutStrategy
 	seed, _ := strconv.ParseUint(p.Status.CohortHash.Seed, 16, 64)
 	d := &agilityv1.StageDirective{
-		PolicyUid:  string(p.UID),
-		Stage:      pl.Stage,
-		CohortHash: &agilityv1.DownstreamCohortHashConfig{Seed: seed, CanaryWeightBps: uint32(pl.WeightBps)},
-		Fuse: &agilityv1.FuseParameters{
+		PolicyUid:                  string(p.UID),
+		Stage:                      pl.Stage,
+		CohortHash:                 &agilityv1.DownstreamCohortHashConfig{Seed: seed, CanaryWeightBps: uint32(pl.WeightBps)},
+		AcknowledgedTripGeneration: pl.AckTrip,
+		ElideIntermediateCa:        pl.Elide,
+	}
+	if pl.Fuse {
+		d.Fuse = &agilityv1.FuseParameters{
 			DistinctPrefixes:   uint32(rs.LocalEmergencyFuseDistinctPrefixes),
 			Window:             durationpb.New(rs.LocalEmergencyFuseWindow.Duration),
 			MinFailureRatioBps: uint32(rs.LocalEmergencyFuseMinFailureRatioBps),
-		},
-		AcknowledgedTripGeneration: pl.AckTrip,
-		ElideIntermediateCa:        pl.Elide,
+		}
 	}
 	if p.Spec.TargetProfile.CertificateStrategy != classicalStrategy {
 		d.PqcSignatureAlgorithm = p.Spec.TargetProfile.TargetSignatureAlgorithm

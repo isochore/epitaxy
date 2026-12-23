@@ -5,6 +5,7 @@ Each section starts from an alert or a symptom and ends with a check. The exampl
 | Symptom | Section |
 | :--- | :--- |
 | Alert `ValenceBreakerTripped`, breaker `Tripped` or `HoldForReview` | [A breaker tripped](#a-breaker-tripped) |
+| Alert `ValenceRollbackHeld`, `RollbackHeld` is `True` | [Failures after a finished migration](#failures-after-a-finished-migration) |
 | `Progressing` has the reason `ClassicalCallersBlockEnforcement` | [Classical callers block enforcement](#classical-callers-block-enforcement) |
 | Clients lose connections after enforcement | [Enforcement cuts off a client](#enforcement-cuts-off-a-client) |
 | A policy waits for a long time | [A policy does not progress](#a-policy-does-not-progress) |
@@ -66,6 +67,31 @@ The canary is off already. Clients use the previous configuration, so you've tim
    The state `Tripped` ignores the annotation until all agents applied the rollback. When it stays `Tripped`, the condition `DataPlaneProgrammed` names the nodes that didn't answer.
 
 To give up the migration, delete the policy instead. See [Stop a migration](#stop-a-migration).
+
+## Failures after a finished migration
+
+The policy is complete, or `classicalSunsetDeadline` has passed, and the breaker sees too many failed handshakes. It doesn't roll back, because that would give all clients classical groups again, and any client can cause it. You decide.
+
+1. Find out how the handshakes failed, with the query of [A breaker tripped](#a-breaker-tripped). Then find out who fails:
+
+   ```sh
+   kubectl -n shop get cryptomigrationpolicy shop \
+     -o jsonpath='{.status.conditions[?(@.type=="ClassicalCallers")].message}{"\n"}'
+   ```
+
+2. Choose by the cause:
+
+   - Unknown clients or scanners fail, and your own clients work. Do nothing, or block their addresses. When this is normal for the service, raise `maxAbsoluteFailureBps`.
+   - Your own clients offer no hybrid group. Follow [Enforcement cuts off a client](#enforcement-cuts-off-a-client). It gives them classical groups and keeps the hybrid groups for all others.
+   - The server itself fails. Fix or roll back the last change of the workload. The migration didn't change anything at this time.
+   - Hybrid key exchange is the cause, and you accept classical key exchange for all clients. Delete the policy, as in [Stop a migration](#stop-a-migration).
+
+3. Check that the condition is gone. The breaker looks at the last `breakerWindow`, so this takes 5 minutes by default.
+
+   ```sh
+   kubectl -n shop get cryptomigrationpolicy shop \
+     -o jsonpath='{.status.conditions[?(@.type=="RollbackHeld")]}{"\n"}'
+   ```
 
 ## Classical callers block enforcement
 

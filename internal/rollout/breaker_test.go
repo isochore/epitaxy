@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
@@ -196,5 +197,49 @@ func TestBreakerTripsInEveryStage(t *testing.T) {
 	want := map[string]int64{"HybridCanary/cluster": 1, "HybridEnforced/cluster": 1, "TrustSync/local": 1, "PurePQCCanary/local": 1, "PurePQCEnforced/cluster": 1}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("trip metric %v, want %v", got, want)
+	}
+}
+
+// TestFinishedMigrationKeepsItsGroups sends the failures that roll back an enforced stage to a policy that is
+// complete. The fuse of one node tripped just before, and its report did not arrive.
+func TestFinishedMigrationKeepsItsGroups(t *testing.T) {
+	ns := "trip-finished"
+	key := gatewayFixture(t, ns, func(p *v1alpha1.CryptoMigrationPolicy) {
+		p.Spec.TargetProfile.CertificateStrategy = "ClassicalCertWithHybridKEM"
+	})
+	nss := []string{ns, envoyNamespace}
+	p := startOperator(t, nil)
+	connectAgents(t, p)
+	soakStep := soakWhenProgrammed(soak)
+	drive(t, p, key, nss, func(pol *v1alpha1.CryptoMigrationPolicy) bool {
+		c := meta.FindStatusCondition(pol.Status.Conditions, rollout.CondProgressing)
+		d := agents["node-a"].Directive(key)
+		if pol.Status.CurrentStage == rollout.HybridEnforced && d.GetFuse() != nil && d.GetGeneration() == uint64(pol.Status.RolloutGeneration) {
+			if _, err := agents["node-a"].TripFence(key); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return c != nil && c.Reason == rollout.ReasonComplete
+	}, soakStep)
+	programmed := func(pol *v1alpha1.CryptoMigrationPolicy) bool {
+		for _, n := range nodes {
+			d := agents[n].Directive(key)
+			if d.GetGeneration() != uint64(pol.Status.RolloutGeneration) || d.GetFuse() != nil || agents[n].Tripped(key) != 0 {
+				return false
+			}
+		}
+		return meta.IsStatusConditionTrue(pol.Status.Conditions, rollout.CondDataPlaneProgrammed)
+	}
+	pol := drive(t, p, key, nss, programmed, nil)
+	gen, spec := pol.Status.RolloutGeneration, eppSpec(t, ns, key.Name)
+
+	engine.Send(key, uint64(gen), fakeClock.Now(), &agilityv1.CohortCounts{}, &agilityv1.CohortCounts{Handshakes: 1000, Failures: 900})
+	fakeClock.Step(time.Second) // drive sends a healthy slice, which would replace one of the same second
+	pol = drive(t, p, key, nss, func(pol *v1alpha1.CryptoMigrationPolicy) bool {
+		p.Rollout.Trigger(context.Background(), key)
+		return meta.IsStatusConditionTrue(pol.Status.Conditions, rollout.CondRollbackHeld)
+	}, nil)
+	if pol.Status.CurrentStage != rollout.HybridEnforced || pol.Status.Breaker.State != rollout.Closed || pol.Status.RolloutGeneration != gen || eppSpec(t, ns, key.Name) != spec {
+		t.Fatalf("a trip changed the data plane: %+v", pol.Status)
 	}
 }
