@@ -127,6 +127,9 @@ func setupKind(t *testing.T) *kind {
 	}
 	k.run("apply", "--server-side", "-f", cm)
 	k.run("-n", "cert-manager", "wait", "--for=condition=Available", "deployment", "--all", "--timeout=300s")
+	// The API server rejects the webhook certificate until cainjector writes the CA.
+	k.run("wait", "--for=jsonpath={.webhooks[0].clientConfig.caBundle}", "--timeout=180s",
+		"mutatingwebhookconfiguration/cert-manager-webhook", "validatingwebhookconfiguration/cert-manager-webhook")
 	k.run("apply", "-f", repoFile("config", "crd"))
 	k.apply("apiVersion: v1\nkind: Namespace\nmetadata: {name: valence-system}\n")
 	k.apply(readFile(t, "config", "rbac", "role.yaml"))

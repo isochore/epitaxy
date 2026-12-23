@@ -24,6 +24,9 @@ for d in cert-manager cert-manager-webhook; do
 		-p '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--feature-gates=MLDSAPrivateKeys=true"}]'
 	kubectl -n cert-manager rollout status deployment/"$d" --timeout=180s
 done
+# The API server rejects the webhook certificate until cainjector writes the CA.
+kubectl wait --for=jsonpath='{.webhooks[0].clientConfig.caBundle}' --timeout=180s \
+	mutatingwebhookconfiguration/cert-manager-webhook validatingwebhookconfiguration/cert-manager-webhook
 kubectl apply -f test/reference-peers/deploy/reference-ca.yaml
 kubectl -n reference-ca rollout status deployment/reference-ca --timeout=120s
 cd test/reference-peers && go test -tags kind -count=1 -timeout 20m -v ./e2e

@@ -21,11 +21,10 @@ fn kubectl(args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
-fn try_apply(yaml: &str, extra: &[&str]) -> bool {
+fn apply(yaml: &str) {
     use std::io::Write;
     let mut child = Command::new("kubectl")
         .args(["apply", "-f", "-"])
-        .args(extra)
         .stdin(std::process::Stdio::piped())
         .spawn()
         .unwrap();
@@ -35,11 +34,7 @@ fn try_apply(yaml: &str, extra: &[&str]) -> bool {
         .unwrap()
         .write_all(yaml.as_bytes())
         .unwrap();
-    child.wait().unwrap().success()
-}
-
-fn apply(yaml: &str) {
-    assert!(try_apply(yaml, &[]));
+    assert!(child.wait().unwrap().success());
 }
 
 fn b64(b: &[u8]) -> String {
@@ -109,16 +104,14 @@ fn cert_manager_signs_an_agent_ml_dsa_65_csr() {
             "--timeout=300s",
         ]);
     }
-    // The webhook serves only after the CA injector has patched it; nothing signals that.
-    let probe = "apiVersion: cert-manager.io/v1\nkind: Issuer\nmetadata: {name: probe, namespace: default}\nspec: {selfSigned: {}}\n";
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(180);
-    while !try_apply(probe, &["--dry-run=server"]) {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "cert-manager webhook not ready"
-        );
-        std::thread::sleep(std::time::Duration::from_secs(2));
-    }
+    // The API server rejects the webhook certificate until cainjector writes the CA.
+    kubectl(&[
+        "wait",
+        "--for=jsonpath={.webhooks[0].clientConfig.caBundle}",
+        "mutatingwebhookconfiguration/cert-manager-webhook",
+        "validatingwebhookconfiguration/cert-manager-webhook",
+        "--timeout=180s",
+    ]);
     apply(
         r#"
 apiVersion: v1
