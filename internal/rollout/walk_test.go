@@ -539,4 +539,12 @@ func TestWalkPodsWithExistingCertificate(t *testing.T) {
 	if *target.Spec.Replicas != 4 {
 		t.Errorf("%d replicas with a second policy, want 4", *target.Spec.Replicas)
 	}
+
+	// The engine can still close a window of the deleted policy, which had more generations.
+	waitUntil(t, 30*time.Second, func() bool { return engine.Watchers(key) == 1 })
+	late := uint64(old.Status.RolloutGeneration)
+	engine.Send(key, late, fakeClock.Now(), &agilityv1.CohortCounts{Handshakes: 1}, &agilityv1.CohortCounts{})
+	if again := walk(t, p, key, []string{ns}, nil); !slices.Equal(again, seen) {
+		t.Errorf("stages of the second policy %v\nwant %v", again, seen)
+	}
 }

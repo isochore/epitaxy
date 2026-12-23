@@ -118,6 +118,13 @@ func (r *Reconciler) deliver(ctx context.Context, key types.NamespacedName, rt *
 	log := r.Log.WithValues("policy", key)
 	return func(s *agilityv1.CohortSlice) {
 		rt.mu.Lock()
+		// Only sync advances the generation. The feed names a policy without its UID, so a late slice of a
+		// deleted policy with the same name can have a higher one. The window would then refuse all
+		// slices of this policy.
+		if s.GetRolloutGeneration() > rt.window.Generation {
+			rt.mu.Unlock()
+			return
+		}
 		err := rt.window.Add(s)
 		var tripped bool
 		if err == nil {
