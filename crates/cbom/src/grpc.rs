@@ -305,6 +305,7 @@ impl Otlp {
         let pod = m
             .cluster
             .pod_by_ip(ip)
+            .filter(|p| !m.cluster.has_ended(p))
             .ok_or_else(|| Status::permission_denied(format!("{ip} is not a pod")))?;
         let want = m.cluster.spiffe(pod);
         if uris != [want.clone()] {

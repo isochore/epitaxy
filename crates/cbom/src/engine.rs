@@ -521,8 +521,7 @@ impl Engine {
             let published = lock(&self.published).get(k).cloned();
             let owner = m
                 .cluster
-                .workload_pods(k)
-                .next()
+                .existing_pod(k)
                 .map(|p| (p.uid.clone(), p.name.clone(), p.owner.clone()));
             (status::status(&m, &s, &e, published.as_ref(), last), owner)
         };

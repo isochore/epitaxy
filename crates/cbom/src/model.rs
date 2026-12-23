@@ -594,6 +594,14 @@ pub struct TokenAlg {
     pub algorithm: Option<String>,
 }
 
+/// How long a finished pod stays. The probe reports the last flows of a pod after its end.
+pub const POD_GRACE: Secs = 60;
+
+struct Ended {
+    at: Secs,
+    deleted: bool,
+}
+
 #[derive(Default)]
 pub struct Cluster {
     pub synced: bool,
@@ -603,6 +611,8 @@ pub struct Cluster {
     by_ip: HashMap<IpAddr, String>,
     by_name: HashMap<(String, String), String>,
     by_workload: HashMap<WorkloadKey, BTreeSet<String>>,
+    /// The pods that finished, by their UID.
+    ended: HashMap<String, Ended>,
     pub policies: BTreeMap<(String, String), Policy>,
     /// By (namespace, name, kind), so the requests of one namespace are one range.
     pub issued: BTreeMap<(String, String, String), IssuedCert>,
@@ -663,16 +673,84 @@ impl Cluster {
         self.pods.insert(p.uid.clone(), p);
     }
 
+    /// Adds a pod that finished. A new pod can already have its addresses.
+    pub fn finish_pod(&mut self, mut p: PodInfo, now: Secs) {
+        let uid = p.uid.clone();
+        if !self.pods.contains_key(&uid) {
+            p.ips.retain(|ip| !self.by_ip.contains_key(ip));
+            self.upsert_pod(p);
+        }
+        self.end_pod(&uid, false, now);
+    }
+
+    /// Starts the grace period of a pod that finished or was deleted.
+    pub fn end_pod(&mut self, uid: &str, deleted: bool, now: Secs) {
+        if self.pods.contains_key(uid) {
+            let e = self.ended.entry(uid.to_owned());
+            e.or_insert(Ended { at: now, deleted }).deleted |= deleted;
+        }
+    }
+
+    pub fn has_ended(&self, p: &PodInfo) -> bool {
+        self.ended.contains_key(&p.uid)
+    }
+
+    /// A pod of the workload that the API server still has.
+    pub fn existing_pod(&self, w: &WorkloadKey) -> Option<&PodInfo> {
+        self.workload_pods(w)
+            .find(|p| self.ended.get(&p.uid).is_none_or(|e| !e.deleted))
+    }
+
+    /// Ends the grace periods and returns the workloads that lost a pod. A CronJob keeps its last
+    /// pod until the next run, because the document names the tokens and certificates of the pods.
+    /// Without it, each run would publish two documents.
+    fn expire_pods(&mut self, now: Secs, ttl: Secs) -> Vec<WorkloadKey> {
+        let mut over: Vec<(Secs, String)> = self
+            .ended
+            .iter()
+            .filter(|(_, e)| e.at + POD_GRACE <= now)
+            .map(|(uid, e)| (e.at, uid.clone()))
+            .collect();
+        over.sort_unstable();
+        let mut lost = Vec::new();
+        for (at, uid) in over {
+            let Some(w) = self.pods.get(&uid).map(|p| p.workload.clone()) else {
+                continue;
+            };
+            let last = self.workload_pods(&w).nth(1).is_none();
+            if w.kind == "CronJob" && last && at + ttl > now {
+                self.release(&uid);
+            } else {
+                self.remove_pod(&uid);
+                lost.push(w);
+            }
+        }
+        lost
+    }
+
+    /// Takes the node, the name and the addresses from a pod.
+    fn release(&mut self, uid: &str) {
+        let Some(p) = self.pods.get_mut(uid) else {
+            return;
+        };
+        p.node.clear();
+        for ip in std::mem::take(&mut p.ips) {
+            if self.by_ip.get(&ip).is_some_and(|u| u == uid) {
+                self.by_ip.remove(&ip);
+            }
+        }
+        let name = (p.namespace.clone(), p.name.clone());
+        if self.by_name.get(&name).is_some_and(|u| u == uid) {
+            self.by_name.remove(&name);
+        }
+    }
+
     pub fn remove_pod(&mut self, uid: &str) {
+        self.release(uid);
+        self.ended.remove(uid);
         let Some(p) = self.pods.remove(uid) else {
             return;
         };
-        for ip in &p.ips {
-            if self.by_ip.get(ip).is_some_and(|u| u == uid) {
-                self.by_ip.remove(ip);
-            }
-        }
-        self.by_name.remove(&(p.namespace, p.name));
         if let Some(set) = self.by_workload.get_mut(&p.workload) {
             set.remove(uid);
             if set.is_empty() {
@@ -687,6 +765,7 @@ impl Cluster {
         self.by_ip.clear();
         self.by_name.clear();
         self.by_workload.clear();
+        self.ended.clear();
     }
 
     pub fn pod_by_ip(&self, ip: IpAddr) -> Option<&PodInfo> {
@@ -754,7 +833,10 @@ impl Cluster {
         if w.kind == "Host" {
             return BTreeSet::from([w.name.clone()]);
         }
-        self.workload_pods(w).map(|p| p.node.clone()).collect()
+        self.workload_pods(w)
+            .map(|p| p.node.clone())
+            .filter(|n| !n.is_empty())
+            .collect()
     }
 
     /// The certificates that the workload's pods receive (tier 1) and the CA bundles of the
@@ -1282,6 +1364,11 @@ impl Model {
 
     /// Removes edges and postures older than the edge TTL, and workloads with nothing left.
     pub fn expire(&mut self, now: Secs) {
+        for w in self.cluster.expire_pods(now, self.limits.edge_ttl) {
+            if let Some(w) = self.workloads.get_mut(&w) {
+                w.changed = true;
+            }
+        }
         let cutoff = now.saturating_sub(self.limits.edge_ttl);
         let evidence_cutoff = now.saturating_sub(self.limits.evidence_period);
         let slot = self.limits.slot(now);
@@ -1688,6 +1775,69 @@ mod tests {
         let w = &m.workloads[&WorkloadKey::new("shop", "Deployment", "api")];
         let peers: Vec<_> = w.edges.keys().map(|k| k.peer.as_str()).collect();
         assert_eq!(peers, ["spiffe://cluster.local/ns/shop/sa/web"]);
+    }
+
+    #[test]
+    fn a_finished_pod_reports_its_last_flows() {
+        let mut m = model();
+        let f = flow("api", "shop/web-1");
+        let ip = "10.0.0.1".parse().unwrap();
+        m.cluster.end_pod("u1", false, 100);
+        m.cluster.end_pod("u2", true, 100);
+        m.expire(159);
+        assert_eq!(m.ingest_flow("n1", &f, 159), Ok(()));
+        let w = &m.workloads[&WorkloadKey::new("shop", "Deployment", "api")];
+        assert_eq!(w.edges.len(), 1, "the deleted peer still has its identity");
+
+        // A new pod takes the address and the name at once, and the old one takes nothing back.
+        m.cluster
+            .upsert_pod(pod("u3", "shop", "api-1", "n2", "10.0.0.1", "new"));
+        m.cluster
+            .finish_pod(pod("u4", "shop", "old-1", "n1", "10.0.0.1", "old"), 100);
+        assert_eq!(m.cluster.pod_by_ip(ip).unwrap().uid, "u3");
+        m.expire(160);
+        assert_eq!(m.ingest_flow("n1", &f, 160), Err("workload_not_on_node"));
+        assert_eq!(m.cluster.pod_by_ip(ip).unwrap().uid, "u3");
+        assert_eq!(m.cluster.pod_by_name("shop", "api-1").unwrap().uid, "u3");
+    }
+
+    #[test]
+    fn a_cron_job_keeps_its_document_between_two_runs() {
+        use crate::cbom::{Snapshot, document};
+        let mut m = model();
+        let key = WorkloadKey::new("shop", "CronJob", "backup");
+        let run = |uid: &str| {
+            let mut p = pod(uid, "shop", uid, "n1", "10.0.0.9", "backup");
+            p.workload = key.clone();
+            p
+        };
+        let mut f = flow("backup", "shop/web-1");
+        f.workload_kind = "CronJob".into();
+        m.cluster.cluster_tokens = vec![TokenAlg {
+            issuer: "https://issuer".into(),
+            alg: "RS256".into(),
+            algorithm: None,
+        }];
+        let digest = |m: &Model| document(&Snapshot::of(m, &key), 0).unwrap().digest;
+
+        m.cluster.upsert_pod(run("r1"));
+        m.ingest_flow("n1", &f, 100).unwrap();
+        let first = digest(&m);
+        m.cluster.end_pod("r1", true, 100);
+        m.expire(400);
+        assert_eq!(digest(&m), first);
+        assert_eq!(m.ingest_flow("n1", &f, 400), Err("workload_not_on_node"));
+        assert!(m.cluster.existing_pod(&key).is_none());
+        assert!(m.cluster.pod_by_ip("10.0.0.9".parse().unwrap()).is_none());
+
+        m.cluster.upsert_pod(run("r2"));
+        m.expire(401);
+        let uids: Vec<_> = m.cluster.workload_pods(&key).map(|p| &p.uid).collect();
+        assert_eq!(uids, ["r2"]);
+        assert_eq!(digest(&m), first);
+        m.cluster.end_pod("r2", true, 500);
+        m.expire(500 + m.limits.edge_ttl);
+        assert!(m.cluster.workload_pods(&key).next().is_none());
     }
 
     #[test]

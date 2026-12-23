@@ -104,16 +104,17 @@ fn selector_json(v: &Value) -> Option<Selector> {
         .map(|s| selector(&s))
 }
 
-/// The engine view of a pod. `None` for a finished pod.
+fn finished(p: &Pod) -> bool {
+    matches!(
+        p.status.as_ref().and_then(|s| s.phase.as_deref()),
+        Some("Succeeded" | "Failed")
+    )
+}
+
+/// The engine view of a pod.
 pub fn pod_info(p: &Pod) -> Option<PodInfo> {
     let m = &p.metadata;
     let spec = p.spec.as_ref()?;
-    if matches!(
-        p.status.as_ref().and_then(|s| s.phase.as_deref()),
-        Some("Succeeded" | "Failed")
-    ) {
-        return None;
-    }
     let (ns, name, uid) = (m.namespace.clone()?, m.name.clone()?, m.uid.clone()?);
     let labels = m.labels.clone().unwrap_or_default();
     let owner = m
@@ -181,26 +182,24 @@ pub async fn pods(e: Arc<Engine>, client: kube::Client, shutdown: watch::Receive
         let mut m = lock(&e.model);
         match c {
             Change::Restart => m.cluster.clear_pods(),
-            Change::Upsert(p) => match pod_info(&p) {
-                Some(info) => {
+            Change::Upsert(p) => {
+                if let Some(info) = pod_info(&p) {
                     let ips = p.status.iter().flat_map(|s| s.host_ips.iter().flatten());
                     m.cluster
                         .node_ips
                         .extend(ips.filter_map(|i| i.ip.parse::<IpAddr>().ok()));
                     let w = info.workload.clone();
-                    m.cluster.upsert_pod(info);
+                    if finished(&p) {
+                        m.cluster.finish_pod(info, crate::engine::now());
+                    } else {
+                        m.cluster.upsert_pod(info);
+                    }
                     mark_workload(&mut m, &w);
                 }
-                None => m
-                    .cluster
-                    .remove_pod(p.metadata.uid.as_deref().unwrap_or_default()),
-            },
+            }
             Change::Delete(p) => {
                 let uid = p.metadata.uid.unwrap_or_default();
-                if let Some(w) = m.cluster.pods.get(&uid).map(|i| i.workload.clone()) {
-                    mark_workload(&mut m, &w);
-                }
-                m.cluster.remove_pod(&uid);
+                m.cluster.end_pod(&uid, true, crate::engine::now());
             }
         }
         m.cluster.synced = true;

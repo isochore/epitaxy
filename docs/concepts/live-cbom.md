@@ -36,7 +36,7 @@ The digest is also the tag of the document in the registry. Two workload states 
 
 Internet scanners offer unusual groups to a public listener. An offer must not change your documents, so only these facts enter one:
 
-- What the workload itself accepted as a server.
+- What the workload itself accepted as a server, also from a scanner.
 - Connections between identities that Valence verified, in both directions.
 - The key exchange of connections that the workload opened to a destination outside the cluster, without the address of the destination.
 

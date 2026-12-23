@@ -9,7 +9,7 @@ A posture is a security statement, and each input can come from a compromised no
 
 | Input | Identity | What it can state |
 | :--- | :--- | :--- |
-| Probe batch | A ServiceAccount token for the audience `valence-cbom-engine`, bound to a pod and a node | Flows and certificates of that node, and only for workloads with a pod there |
+| Probe batch | A ServiceAccount token for the audience `valence-cbom-engine`, bound to a pod and a node | Flows and certificates of that node, and only for workloads with a pod there now or in the last 60 seconds |
 | Policy counters in a batch | The same token | Counts for a policy that selects a pod of the workload on that node |
 | Envoy access log | A client certificate whose SPIFFE ID belongs to the pod with the source address | Handshakes that this proxy terminated |
 | `CertificateRequest` | The namespace of the object | A certificate for a pod, only in the namespace of the pod or of its policy |
@@ -33,7 +33,8 @@ The probe sends addresses. The engine resolves them, because only the engine kno
 An address is outside when no pod, no `ServiceCIDR` and no node has it. Until the engine knows the Service ranges, it adds no outbound entry: each Service would count as an external destination.
 A client flow to a Service or a node adds nothing. The server reports the same connection with the client as its peer.
 
-The server accepts a posture, and a client only offers one. An offer of an unverified caller goes only to counters and metrics. A scanner on the internet therefore cannot change a document.
+The server accepts a posture, and a client only offers one. An offer of an unverified caller goes only to counters and metrics. The offers of a scanner on the internet therefore change no document.
+A scanner that completes a handshake with a classical group does change it: the server accepts such connections, and the document says so for 24 hours after the last one. The document of a server that refuses them does not change.
 An offer of a verified caller also stays out of the levels: a workload is as strong as the weakest connection that it accepted.
 
 A certificate can come from several sources. The most specific source names it, in the order issued, CA bundle, wire, uprobe, mount.
