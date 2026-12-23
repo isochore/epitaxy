@@ -10,6 +10,7 @@ package operator_test
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -594,6 +595,30 @@ func envoyPatch(t *testing.T, k kube, c client.Client) {
 	poll(t, time.Minute, "canary chains in the TCP and QUIC listeners", canaryChains(gen[0].Name, gen[1].Name))
 	save("listeners-http3-weight-3000.json")
 	quicSplit(t, c, strings.Split(target, ":")[0])
+
+	// The listener takes its certificate from another Secret than the agent delivers. The patch names no
+	// secret of the agent then: Envoy would wait for it for ever and keep the old listener.
+	cfg.BaselineSecret, cfg.STEK, cfg.WeightBps = xds.SecretName("smoke", "gw", "baseline"), true, 5000
+	if epp, err = xds.EnvoyPatchPolicy(cfg); err != nil {
+		t.Fatal(err)
+	}
+	apply(t, c, epp)
+	half := regexp.MustCompile(`"threshold":\s*5000`)
+	poll(t, time.Minute, "Envoy takes the listener without the agent", func() (bool, string) {
+		l := listeners(t, base)
+		return half.Match(l[gen[0].Name]) && half.Match(l[gen[1].Name]), string(l[gen[0].Name])
+	})
+	for name, l := range listeners(t, base) {
+		if bytes.Contains(l, []byte(`"valence/smoke/gw/`)) {
+			t.Errorf("listener %s waits for a secret of the agent: %s", name, l)
+		}
+	}
+	if err := c.Get(ctx, client.ObjectKeyFromObject(epp), epp); err != nil {
+		t.Fatal(err)
+	}
+	if status, _, _ := unstructured.NestedMap(epp.Object, "status"); !strings.Contains(fmt.Sprint(status), "no jsonPointers were found") {
+		t.Errorf("the patch does not report the certificate source: %v", status)
+	}
 }
 
 func broker(t *testing.T, cfg *rest.Config, c client.Client, scheme *runtime.Scheme) {

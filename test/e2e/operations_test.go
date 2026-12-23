@@ -9,11 +9,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -190,19 +188,28 @@ func operatorOutage(t *testing.T, c *cluster) {
 	c.apply(t, "gateway.yaml", nil)
 	c.clients(t, "modern", "get", 2, 5, "-addr="+c.ns+".envoy-gateway-system.svc:443", "-name=edge.example.com")
 	c.serving(t, "modern")
-	proxies := func() map[string]bool {
+	// The start time of the Envoy container and the readiness of each proxy.
+	type proxy struct {
+		started time.Time
+		ready   bool
+	}
+	proxies := func() map[string]proxy {
 		var pods corev1.PodList
 		if err := c.List(context.Background(), &pods, client.InNamespace("envoy-gateway-system"),
 			client.MatchingLabels{"gateway.envoyproxy.io/owning-gateway-namespace": c.ns}); err != nil {
 			t.Fatal(err)
 		}
-		ready := map[string]bool{}
+		out := map[string]proxy{}
 		for _, p := range pods.Items {
-			ready[p.Name] = slices.ContainsFunc(p.Status.Conditions, func(c corev1.PodCondition) bool {
-				return c.Type == corev1.PodReady && c.Status == corev1.ConditionTrue
-			})
+			var x proxy
+			for _, s := range p.Status.ContainerStatuses {
+				if s.Name == "envoy" && s.State.Running != nil {
+					x = proxy{s.State.Running.StartedAt.Time, s.Ready}
+				}
+			}
+			out[p.Name] = x
 		}
-		return ready
+		return out
 	}
 	old := proxies()
 
@@ -214,24 +221,31 @@ func operatorOutage(t *testing.T, c *cluster) {
 		break
 	}
 	since := time.Now()
-	// Envoy waits 15 s for a secret by default.
-	time.Sleep(40 * time.Second)
-	now := proxies()
-	waits := 0
-	for name, ready := range now {
-		if _, known := old[name]; !known && !ready {
-			waits++
+	// Envoy waits 15 s for a secret by default, and the startup probe runs each 10 s.
+	eventually(t, 3*time.Minute, "a new Envoy that runs for 40 s", func() error {
+		now := proxies()
+		for name, p := range now {
+			if _, known := old[name]; !known && !p.started.IsZero() && (p.ready || time.Since(p.started) > 40*time.Second) {
+				if p.ready {
+					t.Errorf("proxy %s is ready without a certificate", name)
+				}
+				return nil
+			}
 		}
-	}
-	if len(now) != 2 || waits != 1 {
-		t.Errorf("one new proxy must wait for its certificate: ready %v, before the outage %v", now, old)
-	}
+		return fmt.Errorf("proxies %v", now)
+	})
 
 	c.kubectl(t, "scale", "-n", system, "deployment/valence-operator", "--replicas=2")
 	c.rolledOut(t, system, "deployment/valence-operator")
 	eventually(t, 2*time.Minute, "two ready proxies", func() error {
-		if now := proxies(); len(now) != 2 || slices.Contains(slices.Collect(maps.Values(now)), false) {
-			return fmt.Errorf("ready %v", now)
+		now := proxies()
+		for _, p := range now {
+			if !p.ready {
+				return fmt.Errorf("proxies %v", now)
+			}
+		}
+		if len(now) != 2 {
+			return fmt.Errorf("proxies %v", now)
 		}
 		return nil
 	})

@@ -93,7 +93,8 @@ Read the condition `TargetResolved` first, then `Conflict`, then the conditions 
 | `PreFlightCredentialReload`, `CredentialNotReloaded` | The application reads its certificate only at its start | Add a reload to the application. A certificate lives 24 hours |
 | `PreFlightRuntimeGroups`, `RuntimeGroupsDisabled` | The container sets its own group list | Remove the variable that the message names |
 | `PreFlightReplicaScaling`, `ReplicaCanaryHPAConflict` | An autoscaler changes the replicas | Use `UpstreamBackendWeighted`, or remove the autoscaler during the rollout |
-| `PreFlightEnvoyPatchPolicyProgrammed`, `NotProgrammed` | `enableEnvoyPatchPolicy` is off | See [Installation](../getting-started/installation.md#2-install-envoy-gateway) |
+| `PreFlightEnvoyPatchPolicyProgrammed`, `NotProgrammed`, and the message has no `jsonPointers` | `enableEnvoyPatchPolicy` is off | See [Installation](../getting-started/installation.md#2-install-envoy-gateway) |
+| The same, and the message contains `no jsonPointers were found` | The listener does not take its certificate from the agent | See [Take the certificate from the agent](../guides/gateway-listener.md#3-take-the-certificate-from-the-agent). `secretName` must be `valence/<namespace>/<policy>/baseline` |
 | `PreFlightSdsSecretReference`, `RefsNotResolved` | `enableSDSSecretRef` is off, or the Secret does not exist | The same |
 | Traffic stays classical after `HybridEnforced` | The clients offer no hybrid group | `topBlockingLegacyCallers` names them |
 
@@ -104,6 +105,7 @@ The [conditions reference](../reference/conditions.md) has the complete list.
 | Symptom | Cause | Remedy |
 | :--- | :--- | :--- |
 | A pod waits with `FailedMount` and `csi.valence.io` | No policy selects the pod yet | Create the policy before the pods, or wait until `TargetResolved` is `True` |
+| A new Envoy pod is not ready, or its container `envoy` restarts every five minutes | It waits for its certificate. No listener of the pod accepts connections in this time | Look at the log of the agent on the node and at the operator. The pod becomes ready when the certificate arrives, or at the next start of the container |
 | A pod has no annotation `valence.io/injected` | It started before the policy, or while the operator was down | Restart it |
 | One container has no `VALENCE_TLS_GROUPS` | It has `envFrom`, or it is an init container | Set the variable yourself. The webhook does not change such a container, because it cannot see the variables from `envFrom` |
 | `permission denied` for `tls.key` | The pod sets `fsGroup`, and the process is not in this group | Run the process with this supplementary group, or remove `fsGroup` |

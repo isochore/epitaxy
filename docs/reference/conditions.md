@@ -199,7 +199,7 @@ The check cannot see a ClientHello that is lost completely. With the default rat
 
 | Reason | Status | What happened | What you do |
 |---|---|---|---|
-| `NotProgrammed` | False | Envoy Gateway did not program the test `EnvoyPatchPolicy`. | Enable `EnvoyPatchPolicy` in Envoy Gateway. |
+| `NotProgrammed` | False | Envoy Gateway did not program the test `EnvoyPatchPolicy`. | Enable `EnvoyPatchPolicy` in Envoy Gateway. If the message has `no jsonPointers were found`, point the listener to the certificate reference of the agent. |
 
 ## `PreFlightSdsSecretReference`
 

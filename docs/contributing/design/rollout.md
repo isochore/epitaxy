@@ -89,8 +89,10 @@ To stop it, the order is reversed: set the route weights, scale the canary to 0,
 
 ### Patch of the Envoy listener
 
-Envoy Gateway generates the listener, and the operator patches the result. Before each copy of a filter chain, JSON Patch `test` operations compare the name and the SDS secret of the source chain. The patch then fails as a whole when a new version generates another shape.
+Envoy Gateway generates the listener, and the operator patches the result. Envoy Gateway applies each operation of the patch alone. When one fails, the others stay, and the policy reports `Programmed=False`. The rollout then stops.
 
+- Before each copy of a filter chain, a `test` operation compares the name of the source chain. It fails when a new version of Envoy Gateway generates another shape.
+- An operation that names a secret of the agent selects its chain through a `jsonPath` filter on the baseline secret. A listener with an ordinary Secret thus never waits for a secret that only the agent has.
 - The filter chain matcher replaces the normal chain selection. It must repeat each condition of the original chains, for example the server names.
 - Envoy requires a threshold below the modulo. At weight 0, the operator removes the canary match instead.
 - The certificate reference needs `initial_fetch_timeout: 0s`. After its default of 15 s, Envoy opens the listener without a certificate, reports that it is ready, and resets each handshake.

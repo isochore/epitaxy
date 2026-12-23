@@ -98,8 +98,9 @@
       {
         "name": "payments/edge/https",
         "operation": {
+          "jsonPath": "$.filter_chains[?(@.name=='payments/edge/https' \u0026\u0026 @.transport_socket.typed_config.common_tls_context.tls_certificate_sds_secret_configs[0].name=='valence/payments/gw/baseline')]",
           "op": "add",
-          "path": "/filter_chains/0/transport_socket/typed_config/common_tls_context/tls_certificate_sds_secret_configs/0/sds_config/initial_fetch_timeout",
+          "path": "/transport_socket/typed_config/common_tls_context/tls_certificate_sds_secret_configs/0/sds_config/initial_fetch_timeout",
           "value": "0s"
         },
         "type": "type.googleapis.com/envoy.config.listener.v3.Listener"
@@ -110,15 +111,6 @@
           "op": "test",
           "path": "/filter_chains/0/name",
           "value": "payments/edge/https"
-        },
-        "type": "type.googleapis.com/envoy.config.listener.v3.Listener"
-      },
-      {
-        "name": "payments/edge/https",
-        "operation": {
-          "op": "test",
-          "path": "/filter_chains/0/transport_socket/typed_config/common_tls_context/tls_certificate_sds_secret_configs/0/name",
-          "value": "valence/payments/gw/baseline"
         },
         "type": "type.googleapis.com/envoy.config.listener.v3.Listener"
       },
@@ -164,8 +156,9 @@
       {
         "name": "payments/edge/https",
         "operation": {
+          "jsonPath": "$.filter_chains[?(@.name=='valence-canary-gw-0' \u0026\u0026 @.transport_socket.typed_config.common_tls_context.tls_certificate_sds_secret_configs[0].name=='valence/payments/gw/baseline')]",
           "op": "replace",
-          "path": "/filter_chains/0/transport_socket/typed_config/common_tls_context/tls_certificate_sds_secret_configs/0/name",
+          "path": "/transport_socket/typed_config/common_tls_context/tls_certificate_sds_secret_configs/0/name",
           "value": "valence/payments/gw/canary"
         },
         "type": "type.googleapis.com/envoy.config.listener.v3.Listener"
@@ -353,7 +346,12 @@
               "envoy.extensions.upstreams.http.v3.HttpProtocolOptions": {
                 "@type": "type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions",
                 "explicit_http_config": {
-                  "http2_protocol_options": {}
+                  "http2_protocol_options": {
+                    "connection_keepalive": {
+                      "interval": "20s",
+                      "timeout": "10s"
+                    }
+                  }
                 }
               }
             }

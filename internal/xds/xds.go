@@ -2,10 +2,10 @@
 
 // Package xds builds the EnvoyPatchPolicy of the DownstreamListenerWeighted
 // execution mode. The patch targets the
-// Listener that Envoy Gateway generates for a Gateway listener. Every copy is
-// guarded by a JSON Patch test of the source chain name and SDS name, so a
-// generated listener with another shape fails the patch instead of
-// programming a wrong split.
+// Listener that Envoy Gateway generates for a Gateway listener. A JSON Patch
+// test of the source chain name comes before every copy, so the policy reports
+// Programmed=False for a generated listener with another shape, and the
+// rollout stops.
 package xds
 
 import (
@@ -152,8 +152,17 @@ func listenerPatches(c Config, l Listener) ([]any, error) {
 	add := func(o map[string]any) { out = append(out, entry(listenerType, l.Name, o)) }
 	ptr := func(i int, suffix string) *string { s := "/filter_chains/" + strconv.Itoa(i) + suffix; return &s }
 
+	certificate := tlsBase + "/common_tls_context/tls_certificate_sds_secret_configs/0"
+	// agentChain selects a chain only while its certificate comes from the agent. Envoy Gateway applies
+	// each operation alone, also after one that failed. The secret of the agent in a chain with another
+	// source would never arrive, and Envoy would not start.
+	agentChain := func(name string) string {
+		return fmt.Sprintf("$.filter_chains[?(@.name=='%s' && @%s.common_tls_context.tls_certificate_sds_secret_configs[0].name=='%s')]",
+			name, strings.ReplaceAll(tlsBase, "/", "."), c.BaselineSecret)
+	}
+
 	targets := 0
-	for i, ch := range l.Chains {
+	for _, ch := range l.Chains {
 		if !ch.Target {
 			continue
 		}
@@ -163,7 +172,7 @@ func listenerPatches(c Config, l Listener) ([]any, error) {
 		// Without a limit, a new proxy is not ready before it has its certificate. After the default of
 		// 15 s, Envoy opens the listener without one and resets each handshake. The copies and the
 		// session ticket keys inherit the value.
-		add(map[string]any{"op": "add", "path": *ptr(i, tlsBase+"/common_tls_context/tls_certificate_sds_secret_configs/0/sds_config/initial_fetch_timeout"), "value": "0s"})
+		add(map[string]any{"op": "add", "jsonPath": agentChain(ch.Name), "path": certificate + "/sds_config/initial_fetch_timeout", "value": "0s"})
 	}
 	if targets == 0 {
 		return nil, fmt.Errorf("listener %s has no chain of the target listener", l.Name)
@@ -179,7 +188,7 @@ func listenerPatches(c Config, l Listener) ([]any, error) {
 			// The two fields are a oneof: set the generated one, remove it, then add the SDS reference.
 			add(map[string]any{"op": "add", "path": *ptr(i, tlsBase+"/disable_stateless_session_resumption"), "value": false})
 			add(map[string]any{"op": "remove", "path": *ptr(i, tlsBase+"/disable_stateless_session_resumption")})
-			add(map[string]any{"op": "copy", "from": *ptr(i, tlsBase+"/common_tls_context/tls_certificate_sds_secret_configs/0"), "path": *ptr(i, tlsBase+"/session_ticket_keys_sds_secret_config")})
+			add(map[string]any{"op": "copy", "from": *ptr(i, certificate), "jsonPath": agentChain(ch.Name), "path": tlsBase + "/session_ticket_keys_sds_secret_config"})
 			add(map[string]any{"op": "replace", "path": *ptr(i, tlsBase+"/session_ticket_keys_sds_secret_config/name"), "value": SecretName(c.Namespace, c.Policy, "stek")})
 		}
 	}
@@ -211,7 +220,6 @@ func listenerPatches(c Config, l Listener) ([]any, error) {
 		src := cc.src
 		from := origIdx[src.Name] + q
 		add(map[string]any{"op": "test", "path": *ptr(from, "/name"), "value": src.Name})
-		add(map[string]any{"op": "test", "path": *ptr(from, tlsBase+"/common_tls_context/tls_certificate_sds_secret_configs/0/name"), "value": c.BaselineSecret})
 		add(map[string]any{"op": "copy", "from": *ptr(from, ""), "path": *ptr(q, "")})
 		add(map[string]any{"op": "replace", "path": *ptr(q, "/name"), "value": cc.name})
 		if src.Hostname != "" {
@@ -223,7 +231,7 @@ func listenerPatches(c Config, l Listener) ([]any, error) {
 		if !cc.canary {
 			continue
 		}
-		add(map[string]any{"op": "replace", "path": *ptr(q, tlsBase+"/common_tls_context/tls_certificate_sds_secret_configs/0/name"), "value": SecretName(c.Namespace, c.Policy, "canary")})
+		add(map[string]any{"op": "replace", "jsonPath": agentChain(cc.name), "path": certificate + "/name", "value": SecretName(c.Namespace, c.Policy, "canary")})
 		if c.MinTLS13 {
 			add(map[string]any{"op": "add", "path": *ptr(q, tlsBase+"/common_tls_context/tls_params/tls_minimum_protocol_version"), "value": "TLSv1_3"})
 		}
@@ -436,8 +444,11 @@ func telemetryClusterJSON(c Config) map[string]any {
 		"connect_timeout": "10s",
 		"typed_extension_protocol_options": map[string]any{
 			"envoy.extensions.upstreams.http.v3.HttpProtocolOptions": map[string]any{
-				"@type":                "type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions",
-				"explicit_http_config": map[string]any{"http2_protocol_options": map[string]any{}},
+				"@type": "type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions",
+				"explicit_http_config": map[string]any{"http2_protocol_options": map[string]any{
+					// The log stream is long, and nothing else finds an engine node that disappeared.
+					"connection_keepalive": map[string]any{"interval": "20s", "timeout": "10s"},
+				}},
 			},
 		},
 		"load_assignment": map[string]any{
