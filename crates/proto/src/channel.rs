@@ -43,7 +43,12 @@ use tonic::{Request, Status};
 
 /// Upper bound for a bearer token. Projected tokens are about 1 KiB.
 const MAX_TOKEN_BYTES: usize = 16 * 1024;
+/// Upper bound for the TLS handshake, and on the client side also for the dial before it. The
+/// address of a deleted pod does not answer, and the kernel waits more than two minutes for it.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+/// The operator refuses a client that pings more often than each 10 s.
+const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(20);
+const KEEPALIVE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The rustls provider of every Valence channel: aws-lc-rs with `X25519MLKEM768` only.
 pub fn provider() -> Arc<CryptoProvider> {
@@ -121,7 +126,7 @@ pub fn server_config_mtls(
 }
 
 /// Dials `addr` (`host:port` or `unix:<path>`) and verifies the server certificate for
-/// `server_name`.
+/// `server_name`. HTTP/2 pings end the calls of a peer that disappeared without a TCP reset.
 pub async fn connect(
     addr: &str,
     server_name: &str,
@@ -132,9 +137,11 @@ pub async fn connect(
     let connector = TlsConnector::from(tls);
     // The connector dials and runs TLS, so tonic must not add its own TLS for an https URI.
     Endpoint::from_static("http://valence.invalid")
+        .http2_keep_alive_interval(KEEPALIVE_INTERVAL)
+        .keep_alive_timeout(KEEPALIVE_TIMEOUT)
         .connect_with_connector(tower::service_fn(move |_| {
             let (target, name, connector) = (target.clone(), name.clone(), connector.clone());
-            async move {
+            let dial = async move {
                 let tls = match target.strip_prefix("unix:") {
                     Some(path) => Box::new(
                         connector
@@ -148,7 +155,8 @@ pub async fn connect(
                     ),
                 };
                 Ok::<_, std::io::Error>(TokioIo::new(tls))
-            }
+            };
+            async { tokio::time::timeout(HANDSHAKE_TIMEOUT, dial).await? }
         }))
         .await
         .map_err(Into::into)

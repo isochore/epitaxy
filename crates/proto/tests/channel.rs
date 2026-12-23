@@ -198,6 +198,51 @@ async fn files_reload_without_restart() {
     assert!(call(&addr, &ca, &token).await.is_err());
 }
 
+/// A peer that does not answer, as the address of a deleted pod.
+#[tokio::test]
+async fn silent_peer_fails_the_dial_and_ends_open_calls() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ca, ca_pem) = Ca::new();
+    let (crt, key) = ca.leaf("agent.valence-system.svc");
+    write(dir.path(), "ca.crt", &ca_pem);
+    write(dir.path(), "tls.crt", &crt);
+    write(dir.path(), "tls.key", &key);
+    write(dir.path(), "token", "token-1");
+    let tls = Arc::new(channel::client_config(dir.path().join("ca.crt")).unwrap());
+
+    // The proxy forwards one connection until `silent` turns true, and accepts no other one.
+    let (server, _) = serve(dir.path()).await;
+    let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = proxy.local_addr().unwrap().to_string();
+    let (silent, mut stop) = tokio::sync::watch::channel(false);
+    tokio::spawn(async move {
+        let (mut a, _) = proxy.accept().await.unwrap();
+        let mut b = TcpStream::connect(server).await.unwrap();
+        tokio::select! {
+            _ = tokio::io::copy_bidirectional(&mut a, &mut b) => {}
+            _ = stop.wait_for(|s| *s) => {}
+        }
+        std::future::pending::<()>().await;
+        drop((proxy, a, b));
+    });
+    let ch = channel::connect(&addr, "agent.valence-system.svc", tls.clone())
+        .await
+        .unwrap();
+    let mut client = NodeLocalClient::new(ch);
+    let empty = || tokio_stream::iter(Vec::<CanaryOutcome>::new());
+    client.outcomes(empty()).await.unwrap();
+
+    silent.send(true).unwrap();
+    // The paused clock advances to the next timer when no task can run.
+    tokio::time::pause();
+    let limit = std::time::Duration::from_secs(60);
+    let call = tokio::time::timeout(limit, client.outcomes(empty())).await;
+    call.expect("the open call did not end").unwrap_err();
+    let dial = channel::connect(&addr, "agent.valence-system.svc", tls);
+    let dial = tokio::time::timeout(limit, dial).await;
+    dial.expect("the dial did not end").unwrap_err();
+}
+
 /// TokenReview against a real API server. `make test-agent-e2e` creates the kind cluster and sets
 /// KUBECONFIG.
 #[tokio::test]

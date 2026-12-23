@@ -21,6 +21,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"k8s.io/apimachinery/pkg/types"
@@ -143,7 +144,11 @@ func (s *Server) Start(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("listen %s: %w", s.Addr, err)
 	}
-	gs := grpc.NewServer(grpc.Creds(credentials.NewTLS(channel.ServerTLS(s.CertWatcher))), grpc.MaxRecvMsgSize(1<<20))
+	// A connected agent must acknowledge a step, so the stream of a lost node must end soon. The agent
+	// pings each 20 s to find a lost operator; the default policy permits one ping each 5 minutes.
+	gs := grpc.NewServer(grpc.Creds(credentials.NewTLS(channel.ServerTLS(s.CertWatcher))), grpc.MaxRecvMsgSize(1<<20),
+		grpc.KeepaliveParams(keepalive.ServerParameters{Time: 20 * time.Second, Timeout: 10 * time.Second}),
+		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: 10 * time.Second}))
 	agilityv1.RegisterAgentSyncServer(gs, s)
 	go func() {
 		<-ctx.Done()
