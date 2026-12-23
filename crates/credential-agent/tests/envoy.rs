@@ -336,9 +336,8 @@ impl Side {
         );
         std::fs::set_permissions(&boot, std::os::unix::fs::PermissionsExt::from_mode(0o644))
             .unwrap();
-        let name = format!("valence-agent-envoy-{}-{n}", std::process::id());
         let out = std::process::Command::new("docker")
-            .args(["run", "-d", "--name", &name, "--network", "host"])
+            .args(["run", "-d", "--network", "host"])
             .arg("-v")
             .arg(format!("{}:/var/run/valence/sds", spec.target.display()))
             .arg("-v")
@@ -365,7 +364,9 @@ impl Side {
             admin,
             baseline,
             canary,
-            container: Some(Container(name)),
+            container: Some(Container(
+                String::from_utf8(out.stdout).unwrap().trim().into(),
+            )),
             _stop: stop,
         }
     }
