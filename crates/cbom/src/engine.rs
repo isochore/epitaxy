@@ -9,8 +9,10 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
 use k8s_openapi::api::apps::v1::ReplicaSet;
+use k8s_openapi::api::batch::v1::Job;
 use k8s_openapi::api::core::v1::Secret;
 use kube::api::{Api, ApiResource, DynamicObject, ListParams, Patch, PatchParams};
+use kube::core::NamespaceResourceScope;
 use proto::agility::v1::CohortSlice;
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, mpsc, watch};
@@ -829,22 +831,28 @@ impl Writer {
         };
         match (k.kind.as_str(), owner) {
             ("Pod", _) => Ok(Some(("v1".into(), "Pod".into(), name, uid))),
-            ("Deployment", Some((_, kind, rs, _))) if kind == "ReplicaSet" => {
-                let rs = Api::<ReplicaSet>::namespaced(self.kube.clone(), &k.namespace)
-                    .get(&rs)
-                    .await
-                    .map_err(|e| format!("read ReplicaSet {rs}: {e}"))?;
-                Ok(rs
-                    .metadata
-                    .owner_references
-                    .unwrap_or_default()
-                    .into_iter()
-                    .find(|o| o.kind == "Deployment")
-                    .map(|o| (o.api_version, o.kind, o.name, o.uid)))
-            }
+            ("Deployment", Some((.., name, _))) => self.owner_of::<ReplicaSet>(k, &name).await,
+            ("CronJob", Some((.., name, _))) => self.owner_of::<Job>(k, &name).await,
             (_, Some(o)) if o.1 == k.kind => Ok(Some(o)),
             _ => Ok(None),
         }
+    }
+
+    /// The owner of the kind of `k` of the object `name`.
+    async fn owner_of<K>(&self, k: &WorkloadKey, name: &str) -> Result<Option<Owner>, String>
+    where
+        K: kube::Resource<DynamicType = (), Scope = NamespaceResourceScope>,
+        K: Clone + std::fmt::Debug + serde::de::DeserializeOwned,
+    {
+        let o = Api::<K>::namespaced(self.kube.clone(), &k.namespace)
+            .get(name)
+            .await
+            .map_err(|e| format!("read the owner {name} of a pod: {e}"))?;
+        let owners = o.meta().owner_references.clone().unwrap_or_default();
+        Ok(owners
+            .into_iter()
+            .find(|o| o.kind == k.kind)
+            .map(|o| (o.api_version, o.kind, o.name, o.uid)))
     }
 
     async fn apply(

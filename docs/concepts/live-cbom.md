@@ -12,6 +12,10 @@ This page explains the inventory of Valence: what a cryptography bill of materia
 Both have the same name, `<kind>-<name>` in lowercase, for example `deployment-shop`.
 Valence creates them for each workload that has traffic or a known certificate. A policy is not necessary.
 
+A workload is a Deployment, StatefulSet, DaemonSet, CronJob or Job, a pod without one of these controllers, or a node (`Host`).
+All runs of a CronJob are one workload, for example `cronjob-backup`. A Job that a person creates from a CronJob with another name is a workload of its own.
+Other controllers that create pods for each task, for example a workflow engine, get one workload for each pod. The engine keeps it for 24 hours after its last connection.
+
 ```mermaid
 flowchart LR
   obs[Handshakes and certificates] --> posture{Posture digest changed?}

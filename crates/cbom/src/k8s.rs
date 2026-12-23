@@ -102,8 +102,7 @@ fn selector_json(v: &Value) -> Option<Selector> {
         .map(|s| selector(&s))
 }
 
-/// The workload of a pod: the Deployment of its ReplicaSet (by the `pod-template-hash` label),
-/// its StatefulSet, DaemonSet or Job, or the pod itself.
+/// The engine view of a pod. `None` for a finished pod.
 pub fn pod_info(p: &Pod) -> Option<PodInfo> {
     let m = &p.metadata;
     let spec = p.spec.as_ref()?;
@@ -128,19 +127,8 @@ pub fn pod_info(p: &Pod) -> Option<PodInfo> {
                 o.uid.clone(),
             )
         });
-    let workload = match &owner {
-        Some((_, kind, rs, _)) if kind == "ReplicaSet" => match labels
-            .get("pod-template-hash")
-            .and_then(|h| rs.strip_suffix(&format!("-{h}")))
-        {
-            Some(d) => WorkloadKey::new(&ns, "Deployment", d),
-            None => WorkloadKey::new(&ns, "Pod", &name),
-        },
-        Some((_, kind, n, _)) if matches!(kind.as_str(), "StatefulSet" | "DaemonSet" | "Job") => {
-            WorkloadKey::new(&ns, kind, n)
-        }
-        _ => WorkloadKey::new(&ns, "Pod", &name),
-    };
+    let (kind, workload) = proto::workload::of_pod(p);
+    let workload = WorkloadKey::new(&ns, kind, &workload);
     let mut secrets = Vec::new();
     let mut projected_token = false;
     for v in spec.volumes.iter().flatten() {

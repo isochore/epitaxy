@@ -74,3 +74,19 @@ spec:
         image: {{.Peer}}
         command: [sh, -c, "while sleep 0.5; do ssh -p 8443 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@ssh.{{.NS}}.svc true; done"]
         resources: {requests: {cpu: 5m, memory: 16Mi}}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: backup, namespace: {{.NS}}}
+spec:
+  schedule: "* * * * *"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+          - name: openssl
+            image: {{.Peer}}
+            command: [sh, -c, "for i in $(seq 20); do openssl s_client -connect hybrid.{{.NS}}.svc:8443 </dev/null >/dev/null 2>&1; sleep 1; done"]
+            resources: {requests: {cpu: 5m, memory: 16Mi}}

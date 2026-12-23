@@ -46,11 +46,12 @@ impl WorkloadKey {
     }
 }
 
-pub const WORKLOAD_KINDS: [&str; 6] = [
+pub const WORKLOAD_KINDS: [&str; 7] = [
     "Deployment",
     "StatefulSet",
     "DaemonSet",
     "Job",
+    "CronJob",
     "Pod",
     "Host",
 ];

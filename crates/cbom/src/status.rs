@@ -251,7 +251,7 @@ pub fn object(
 ) -> Value {
     let group = match key.kind.as_str() {
         "Deployment" | "StatefulSet" | "DaemonSet" => "apps",
-        "Job" => "batch",
+        "Job" | "CronJob" => "batch",
         _ => "",
     };
     let mut o = json!({

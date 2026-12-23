@@ -34,6 +34,7 @@ valence-cbom-engine rbac cluster get,list,watch pods
 valence-cbom-engine rbac cluster get,list,watch namespaces
 valence-cbom-engine rbac cluster get services
 valence-cbom-engine rbac cluster get replicasets.apps
+valence-cbom-engine rbac cluster get jobs.batch
 valence-cbom-engine rbac cluster get,list,watch certificaterequests.cert-manager.io
 valence-cbom-engine rbac cluster get,list,watch certificates.cert-manager.io
 valence-cbom-engine rbac cluster get,list,watch podcertificaterequests.certificates.k8s.io

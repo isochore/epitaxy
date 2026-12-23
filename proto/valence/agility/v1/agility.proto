@@ -87,7 +87,7 @@ message FlowCryptoSummary {
   Role role = 22;
   GroupClass group_class = 23;
   Tunnel tunnel = 24;
-  string workload_kind = 25;                 // Deployment, StatefulSet, DaemonSet, Job, Pod or Host
+  string workload_kind = 25;                 // Deployment, StatefulSet, DaemonSet, Job, CronJob, Pod or Host
   string policy_name = 26;                   // empty when no policy selects the workload
   uint64 rollout_generation = 27;            // policy generation at outcome time
   uint64 abort_client_alert_count = 28;

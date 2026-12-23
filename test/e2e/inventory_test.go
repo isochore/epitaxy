@@ -88,6 +88,21 @@ func inventory(t *testing.T, c *cluster) {
 			return nil
 		})
 	}
+	// All runs of a CronJob are one workload.
+	eventually(t, 3*time.Minute, "summary cronjob-backup", func() error {
+		var s v1alpha1.WorkloadCryptoSummary
+		if err := c.json(&s, "workloadcryptosummaries", "-n", c.ns, "cronjob-backup"); err != nil {
+			return err
+		}
+		if len(s.OwnerReferences) != 1 || s.OwnerReferences[0].Kind != "CronJob" || s.OwnerReferences[0].Name != "backup" {
+			return fmt.Errorf("owners %+v", s.OwnerReferences)
+		}
+		return nil
+	})
+	if out := c.kubectl(t, "get", "workloadcryptosummaries", "-n", c.ns, "-o", "name"); strings.Contains(out, "/job-backup-") {
+		t.Errorf("a run of the CronJob has a summary of its own:\n%s", out)
+	}
+
 	// The lists that a user reads first.
 	for _, kind := range []string{"workloadcryptosummaries", "livecboms"} {
 		out := c.kubectl(t, "get", kind, "-n", c.ns)

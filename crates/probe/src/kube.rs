@@ -2,8 +2,7 @@
 
 //! The watches of the probe: pods with `spec.nodeName=<node>`, and
 //! `cryptomigrationpolicies`. Both feed the shared [`Cluster`]. The probe has no RBAC
-//! for other objects, so the workload of a pod comes from its owner reference: a ReplicaSet
-//! name minus the `pod-template-hash` label is the Deployment.
+//! for other objects, so the workload of a pod comes from its owner reference.
 
 use std::sync::{Arc, RwLock};
 use std::time::Instant;
@@ -150,25 +149,6 @@ pub fn pod(p: &KPod) -> Option<Pod> {
     }
     let name = m.name.clone()?;
     let labels = m.labels.clone().unwrap_or_default();
-    let owner = m
-        .owner_references
-        .as_deref()
-        .unwrap_or_default()
-        .iter()
-        .find(|o| o.controller == Some(true));
-    let (kind, workload): (&'static str, String) = match owner {
-        Some(o) if o.kind == "ReplicaSet" => match labels.get("pod-template-hash") {
-            Some(h) if o.name.ends_with(&format!("-{h}")) => (
-                "Deployment",
-                o.name[..o.name.len() - h.len() - 1].to_owned(),
-            ),
-            _ => ("Pod", name.clone()),
-        },
-        Some(o) if o.kind == "StatefulSet" => ("StatefulSet", o.name.clone()),
-        Some(o) if o.kind == "DaemonSet" => ("DaemonSet", o.name.clone()),
-        Some(o) if o.kind == "Job" => ("Job", o.name.clone()),
-        _ => ("Pod", name.clone()),
-    };
     let ips = if spec.host_network == Some(true) {
         Vec::new()
     } else {
@@ -179,6 +159,7 @@ pub fn pod(p: &KPod) -> Option<Pod> {
             .filter_map(|ip| ip.ip.parse().ok())
             .collect()
     };
+    let (workload_kind, workload_name) = proto::workload::of_pod(p);
     Some(Pod {
         uid: cgroup_uid(p)?,
         namespace: m.namespace.clone()?,
@@ -187,8 +168,8 @@ pub fn pod(p: &KPod) -> Option<Pod> {
         annotations: m.annotations.clone().unwrap_or_default(),
         ips,
         cert_mounts: cert_mounts(p),
-        workload_kind: kind,
-        workload_name: workload,
+        workload_kind,
+        workload_name,
     })
 }
 

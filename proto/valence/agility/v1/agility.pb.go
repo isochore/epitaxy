@@ -810,7 +810,7 @@ type FlowCryptoSummary struct {
 	Role                       Role                   `protobuf:"varint,22,opt,name=role,proto3,enum=valence.agility.v1.Role" json:"role,omitempty"`
 	GroupClass                 GroupClass             `protobuf:"varint,23,opt,name=group_class,json=groupClass,proto3,enum=valence.agility.v1.GroupClass" json:"group_class,omitempty"`
 	Tunnel                     Tunnel                 `protobuf:"varint,24,opt,name=tunnel,proto3,enum=valence.agility.v1.Tunnel" json:"tunnel,omitempty"`
-	WorkloadKind               string                 `protobuf:"bytes,25,opt,name=workload_kind,json=workloadKind,proto3" json:"workload_kind,omitempty"`                 // Deployment, StatefulSet, DaemonSet, Job, Pod or Host
+	WorkloadKind               string                 `protobuf:"bytes,25,opt,name=workload_kind,json=workloadKind,proto3" json:"workload_kind,omitempty"`                 // Deployment, StatefulSet, DaemonSet, Job, CronJob, Pod or Host
 	PolicyName                 string                 `protobuf:"bytes,26,opt,name=policy_name,json=policyName,proto3" json:"policy_name,omitempty"`                       // empty when no policy selects the workload
 	RolloutGeneration          uint64                 `protobuf:"varint,27,opt,name=rollout_generation,json=rolloutGeneration,proto3" json:"rollout_generation,omitempty"` // policy generation at outcome time
 	AbortClientAlertCount      uint64                 `protobuf:"varint,28,opt,name=abort_client_alert_count,json=abortClientAlertCount,proto3" json:"abort_client_alert_count,omitempty"`

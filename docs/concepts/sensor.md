@@ -60,6 +60,7 @@ The kernel gives each socket the identifier of its cgroup. The probe maps the cg
 - A socket outside a pod belongs to the kind `Host` with the name of the node. Examples are the kubelet and an SSH daemon.
 - A socket whose owner the probe cannot find is counted in `valence_probe_dropped_total{reason="owner_unknown"}` and not reported.
 - Pods with host networking keep their own cgroup, so the probe finds them.
+- A pod names only its Job. Kubernetes puts the scheduled time in minutes at the end of the name of each Job of a CronJob. When this number fits the creation time of the pod, the CronJob is the workload.
 - A peer pod appears with its identity. The probe knows the pods of its own node. For each other peer it sends the address to the engine, which knows all pods.
 - A peer that is no pod appears as a prefix, `/24` for IPv4 and `/48` for IPv6. Pods with host networking and clients behind source address translation have the address of a node, so they appear as a prefix too.
 - The engine uses an address only to find the pod. It does not store single client addresses.
