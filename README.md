@@ -13,7 +13,7 @@ Valence shows which cryptography your workloads use now, moves them to post-quan
 
 ## Why Valence
 
-An attacker can record TLS traffic today and decrypt it when a large quantum computer exists. TLS 1.3 has an answer, hybrid key exchange such as `X25519MLKEM768`, but the migration of a running cluster is difficult:
+While TLS 1.3 has support for quantum-safe key exchange, such as the hybrid group `X25519MLKEM768`, the migration of a running cluster is still difficult:
 
 - You don't know which algorithms your workloads negotiate, because libraries, proxies and clients decide it at run time.
 - A larger handshake can fail in a middlebox, with an old client or on a path with a small MTU.
