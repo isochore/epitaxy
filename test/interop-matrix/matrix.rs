@@ -34,7 +34,7 @@ use proto::agility::v1::{FlowCryptoSummary, Role};
 use rig::{Rig, T, brief, handshakes, pod, sh, sum, until};
 use serde::{Deserialize, Serialize};
 
-const NAME: &str = "wt-suites-interop";
+const NAME: &str = "valence-interop";
 const PORT: u16 = 8443;
 const SERVER_UID: &str = "11111111-2222-4333-8444-000000000001";
 const CLIENT_UID: &str = "11111111-2222-4333-8444-000000000002";

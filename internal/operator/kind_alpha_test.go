@@ -81,7 +81,7 @@ var alphaFeatures = []alphaFeature{
 // of the operator that come from the engine: the cohort slices, which count the handshakes in the logs
 // of the server pods, and the LiveCBOM with the caller.
 func TestKindAlpha(t *testing.T) {
-	clusterName = "wt-operator-alpha-kind"
+	clusterName = "valence-alpha-e2e"
 	k, c := alphaCluster(t)
 	engine := alphaPlatform(t, k, c)
 	for _, f := range alphaFeatures {
@@ -169,7 +169,7 @@ func alphaPlatform(t *testing.T, k kube, c client.Client) *testenv.Engine {
 	k.apply(read("config", "rbac", "role.yaml"))
 	manifest := read("internal", "admission", "testdata", "kind", "operator.yaml")
 	manifest = strings.NewReplacer(
-		"image: valence-operator:wt-operator-admission", "image: "+operatorImage,
+		"image: valence-operator:admission-e2e", "image: "+operatorImage,
 		"        - --cbom-engine-address=\n", "",
 		"PodCertificateMLDSA=true", "CompositeMLDSA=true,TrustAnchorIDs=true,MerkleTreeCertificates=true",
 		"          readOnly: true\n      volumes:\n", "          readOnly: true\n        - {name: engine-token, mountPath: /var/run/secrets/valence/cbom-engine, readOnly: true}\n      volumes:\n"+

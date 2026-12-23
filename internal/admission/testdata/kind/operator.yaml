@@ -161,7 +161,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: operator
-        image: valence-operator:wt-operator-admission
+        image: valence-operator:admission-e2e
         imagePullPolicy: Never
         args:
         - --cbom-engine-address=

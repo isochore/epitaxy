@@ -218,10 +218,10 @@ operator-image:
 	$(IN_VM) 'git ls-files -z --cached --others --exclude-standard go.mod go.sum api cmd internal proto | tar --null -T - -c \
 		| docker build -t $(OPERATOR_IMAGE) -f cmd/operator/Dockerfile -'
 
-# Creates kind cluster wt-operator-core-smoke with Envoy Gateway v1.10.1, cert-manager v1.22.0
+# Creates kind cluster valence-operator-smoke with Envoy Gateway v1.10.1, cert-manager v1.22.0
 # and the credential agent, and deletes it at the end unless VALENCE_KEEP_KIND is set.
 .PHONY: kind-smoke
-kind-smoke: AGENT_IMAGE = valence-credential-agent:wt-operator-core
+kind-smoke: AGENT_IMAGE = valence-credential-agent:operator-smoke
 kind-smoke: agent-image
 	$(IN_VM) 'AGENT_IMAGE=$(AGENT_IMAGE) go test -tags kind -run TestKindSmoke -count=1 -v -timeout 40m ./internal/operator/'
 
@@ -249,13 +249,13 @@ cbom-image:
 	$(IN_VM) 'git ls-files -z --cached --others --exclude-standard $(AGENT_SOURCES) | tar --null -T - -c \
 		| docker build -t $(CBOM_IMAGE) -f crates/cbom/Dockerfile -'
 
-# kind cluster wt-cbom-engine-e2e with the engine, valence-apiserver, cert-manager and a registry.
+# kind cluster valence-cbom-e2e with the engine, valence-apiserver, cert-manager and a registry.
 .PHONY: test-cbom-kind
 test-cbom-kind: cbom-image
 	$(IN_VM) 'set -e; $(COSIGN_FETCH); CBOM_IMAGE=$(CBOM_IMAGE) CERT_MANAGER_VERSION=$(CERT_MANAGER_VERSION) crates/cbom/test/kind.sh'
 
-ADMISSION_KIND_CLUSTER ?= wt-operator-admission-kind
-ADMISSION_TAG ?= wt-operator-admission
+ADMISSION_KIND_CLUSTER ?= valence-admission-e2e
+ADMISSION_TAG ?= admission-e2e
 # The kind node pulls it: kind load fails for a multi-platform image pulled by digest.
 JDK_IMAGE := docker.io/library/eclipse-temurin@sha256:aa7488aba88894cbf34bd8f278353741e7382aaa8e53599a21b74dde45bf5351
 
@@ -278,7 +278,7 @@ test-admission-kind: operator-image image-apiserver
 # Reference CA and peers for the alpha certificate features (test/reference-peers/README.md).
 REFERENCE_CA_IMAGE ?= reference-ca:dev
 REFERENCE_PEER_IMAGE ?= reference-peer:dev
-REFERENCE_KIND_CLUSTER ?= wt-reference-peers-e2e
+REFERENCE_KIND_CLUSTER ?= valence-reference-peers-e2e
 KIND_NODE_IMAGE := kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
 REFERENCE_PEER_SOURCES := Cargo.toml rust-toolchain.toml rustfmt.toml api/registry/registry.json crates/registry \
 	crates/credential-agent/src/composite.rs test/reference-peers/peer test/reference-peers/Dockerfile.peer
@@ -306,7 +306,7 @@ test-reference-peers: reference-peers-images
 # kind with Kubernetes 1.37: one policy per alpha certificate feature, from Observe to the terminal
 # stage, with the operator, the credential agent, cert-manager, the reference CA and the reference peers.
 # Deletes the cluster at the end unless VALENCE_KEEP_KIND is set.
-ALPHA_TAG ?= wt-operator-alpha
+ALPHA_TAG ?= alpha-e2e
 .PHONY: test-alpha-kind
 test-alpha-kind: OPERATOR_IMAGE = valence-operator:$(ALPHA_TAG)
 test-alpha-kind: AGENT_IMAGE = valence-credential-agent:$(ALPHA_TAG)
@@ -317,9 +317,9 @@ test-alpha-kind: operator-image agent-image reference-peers-images
 		REFERENCE_PEER_IMAGE=$(REFERENCE_PEER_IMAGE) go test -tags kind -run TestKindAlpha -count=1 -v -timeout 60m ./internal/operator/'
 
 # valence-probe: image, the end-to-end test in network namespaces, and the kind test.
-PROBE_IMAGE := valence-probe:wt-probe-userspace
-PROBE_PEER_IMAGE := valence-probe-peer:wt-probe-userspace
-PROBE_KIND_CLUSTER := wt-probe-userspace-kind
+PROBE_IMAGE := valence-probe:probe-e2e
+PROBE_PEER_IMAGE := valence-probe-peer:probe-e2e
+PROBE_KIND_CLUSTER := valence-probe-e2e
 PROBE_SOURCES := Cargo.toml Cargo.lock rust-toolchain.toml api/registry/registry.json proto crates bpf test/bench test/bpf test/probe
 
 .PHONY: probe-image
@@ -334,7 +334,7 @@ test-probe:
 
 # The probe DaemonSet with the agent in kind; the cluster is deleted at the end.
 .PHONY: test-probe-kind
-test-probe-kind: AGENT_IMAGE = valence-credential-agent:wt-probe-userspace
+test-probe-kind: AGENT_IMAGE = valence-credential-agent:probe-e2e
 test-probe-kind: probe-image agent-image
 	$(IN_VM) 'PROBE_KIND_CLUSTER=$(PROBE_KIND_CLUSTER) PROBE_IMAGE=$(PROBE_IMAGE) PROBE_PEER_IMAGE=$(PROBE_PEER_IMAGE) \
 		AGENT_IMAGE=$(AGENT_IMAGE) crates/probe/test/kind.sh'
@@ -345,7 +345,7 @@ test-probe-kind: probe-image agent-image
 test-probe-deep:
 	$(IN_VM) 'crates/probe/test/deep.sh'
 
-PROBE_DEEP_KIND_CLUSTER ?= wt-discovery-deep
+PROBE_DEEP_KIND_CLUSTER ?= valence-probe-deep-e2e
 
 # Both probe DaemonSets with the engine and valence-apiserver in kind; the cluster is deleted at the end.
 .PHONY: test-probe-deep-kind

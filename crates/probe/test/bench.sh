@@ -6,7 +6,7 @@
 #   bench.sh [handshakes per second] [seconds] [held connections]
 set -euo pipefail
 rate=${1:-500} secs=${2:-60} held=${3:-5000}
-: "${PROBE_KIND_CLUSTER:=wt-probe-userspace-kind}" "${PROBE_PEER_IMAGE:=valence-probe-peer:wt-probe-userspace}"
+: "${PROBE_KIND_CLUSTER:=valence-probe-e2e}" "${PROBE_PEER_IMAGE:=valence-probe-peer:probe-e2e}"
 export KUBECONFIG="$HOME/.kube/$PROBE_KIND_CLUSTER"
 node=$PROBE_KIND_CLUSTER-control-plane ns=probe-bench
 

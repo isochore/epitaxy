@@ -148,9 +148,9 @@ bundle again before each attempt and exits non-zero when the last attempt failed
 
 It builds the images in the VM (the peer image runs the peer unit tests), runs the Go
 tests with the peer binary and the agent `composite-csr` example, and runs `kind.sh`. The
-kind suite creates the cluster `wt-reference-peers-e2e`, installs cert-manager and the
+kind suite creates the cluster `valence-reference-peers-e2e`, installs cert-manager and the
 reference CA, and deletes the cluster at the end.
 
 `make test-alpha-kind` runs the operator, the credential agent, cert-manager and the reference CA
-in the cluster `wt-operator-alpha-kind`, with these peers as the servers and callers of one policy
+in the cluster `valence-alpha-e2e`, with these peers as the servers and callers of one policy
 per feature.

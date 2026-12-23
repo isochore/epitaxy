@@ -60,7 +60,7 @@ for part in "$@"; do
 	memory) # The DaemonSet in kind, with 10,000 TLS handshakes that wait for the client.
 		VALENCE_KEEP_KIND=1 make test-probe-kind >"$work/kind" 2>&1 || { tail -50 "$work/kind"; exit 1; }
 		crates/probe/test/bench.sh 500 30 10000 | tee "$work/memory"
-		kind delete cluster --name wt-probe-userspace-kind
+		kind delete cluster --name valence-probe-e2e
 		sed -nE 's/^(idle|rate|[0-9]+ connections held)[^C]*CPU +([0-9.]+)% of one core +([0-9]+) handshakes.*Vm(HWM|RSS):? +([0-9.]+) MiB.*Vm(HWM|RSS):? +([0-9.]+) MiB.*$/\1|\2|\3|\5|\7/p' "$work/memory" |
 			awk -F'|' '{gsub(/ /, "_", $1); m = $4 > $5 ? $4 : $5; printf "RESULT %s {\"cpu_percent_of_one_core\":%s,\"handshakes_per_second\":%s,\"peak_rss_mib\":%s}\n", $1, $2, $3, m}' |
 			record memory "$host" ;;

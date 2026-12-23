@@ -33,7 +33,7 @@ use rig::{Rig, T, pod, until};
 use serde_json::{Value, json};
 use wire::{QuicDir, quic::QuicFlow};
 
-const NAME: &str = "wt-suites-bench";
+const NAME: &str = "valence-bench";
 const SERVER: &str = "11111111-2222-4333-8444-000000000001";
 const CLIENT: &str = "11111111-2222-4333-8444-000000000002";
 const ADDR: &str = "10.235.0.1";

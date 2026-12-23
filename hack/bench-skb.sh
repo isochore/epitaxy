@@ -15,7 +15,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 secs=${1:-10}
-name=wt-probe-kernel-bench
+name=valence-skb-bench
 cg=/sys/fs/cgroup/valence-$name
 pins=/sys/fs/bpf/valence-$name
 sudo=sudo

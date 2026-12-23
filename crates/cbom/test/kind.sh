@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# End-to-end test of valence-cbom-engine in kind cluster wt-cbom-engine-e2e with cert-manager,
+# End-to-end test of valence-cbom-engine in kind cluster valence-cbom-e2e with cert-manager,
 # a registry with authentication, the real valence-apiserver and test peers that speak the real
 # protobuf: a probe with a bound token, an Envoy access logger with a client certificate and the
 # operator's CohortFeed client. Runs in the VM. VALENCE_KEEP_KIND=1 keeps the cluster.
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 here=crates/cbom/test
-cluster=wt-cbom-engine-e2e
+cluster=valence-cbom-e2e
 export KUBECONFIG=$HOME/.kube/$cluster
-CBOM_IMAGE=${CBOM_IMAGE:-valence-cbom-engine:wt-cbom-engine}
-APISERVER_IMAGE=valence-apiserver:wt-cbom-engine
-PEERS_IMAGE=valence-cbom-peers:wt-cbom-engine
+CBOM_IMAGE=${CBOM_IMAGE:-valence-cbom-engine:cbom-e2e}
+APISERVER_IMAGE=valence-apiserver:cbom-e2e
+PEERS_IMAGE=valence-cbom-peers:cbom-e2e
 CERT_MANAGER_VERSION=${CERT_MANAGER_VERSION:-v1.22.0}
 dir=$(mktemp -d)
 

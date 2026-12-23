@@ -52,7 +52,7 @@ Keep protoc-gen-go at the version of `google.golang.org/protobuf` in the root `g
 | `make image-apiserver` | Build the image `valence-apiserver:dev` in the VM. `APISERVER_IMAGE` sets another tag. |
 | `make test-apiserver-kind` | Build the image, create the kind cluster `APISERVER_KIND_CLUSTER` (default `valence-apiserver-e2e`), run the aggregation tests of `valence-apiserver` and delete the cluster. It also checks the CBOM publication contract against cosign `COSIGN_VERSION`, which it downloads into `bin/` and checks against a pinned SHA-256. |
 | `make reference-peers-images` | Build `reference-ca:dev` and `reference-peer:dev` in the VM. The peer image runs the peer unit tests. |
-| `make test-reference-peers` | Build the images, run the `test/reference-peers` Go tests with real handshakes, run the kind suite in the cluster `wt-reference-peers-e2e` and delete it. See `test/reference-peers/README.md`. |
+| `make test-reference-peers` | Build the images, run the `test/reference-peers` Go tests with real handshakes, run the kind suite in the cluster `valence-reference-peers-e2e` and delete it. See `test/reference-peers/README.md`. |
 | `make fuzz FUZZ_SECONDS=600` | Run each `crates/wire` fuzz target for that time (default 60 s), seeded from the fixtures. Add `-j4` to run the four targets in parallel. Findings go to `crates/wire/fuzz/artifacts/`. |
 | `make test-chart` | Lint the Helm chart, validate the rendered objects with kubeconform, and compare the rendered privileges with `charts/valence/testdata/privileges.txt`. It needs `helm`. |
 | `make e2e` | Build all images, create the kind cluster `E2E_CLUSTER` (default `valence-e2e`) with a registry, install the prerequisites and the chart, and run the scenarios of `test/e2e`. The cluster stays for the next run. See "End-to-end tests". |
@@ -63,25 +63,25 @@ Keep protoc-gen-go at the version of `google.golang.org/protobuf` in the root `g
 | `make lima-down` | Stop the VM. |
 | `make vm-run CMD='...'` | Run a command in the VM on macOS, or directly on Linux. |
 | `make operator-image` | Build the `valence-operator` image in the VM (`OPERATOR_IMAGE`, default `valence-operator:dev`). |
-| `make kind-smoke` | Run the operator kind smoke test in the VM: Envoy Gateway v1.10.1 and cert-manager v1.22.0 in cluster `wt-operator-core-smoke`. Set `VALENCE_KEEP_KIND=1` to keep the cluster. |
+| `make kind-smoke` | Run the operator kind smoke test in the VM: Envoy Gateway v1.10.1 and cert-manager v1.22.0 in cluster `valence-operator-smoke`. Set `VALENCE_KEEP_KIND=1` to keep the cluster. |
 | `make agent-protos` | Download the pinned CSI proto of `valence-credential-agent` again. |
 | `make agent-image` | Build the `valence-credential-agent` image in the VM. |
 | `make cbom-schema` | Check the golden CycloneDX documents of `valence-cbom-engine` and validate them against the CycloneDX 1.7.2 JSON schema in `crates/cbom/schema/`, which the test pins by SHA-256. `UPDATE_GOLDEN=1 cargo test -p cbom golden` rewrites the documents. |
 | `make test-cbom-registry` | In the VM: publish a signed CBOM to zot (referrers API) and to distribution (referrers tag schema) and verify both with cosign. |
 | `make test-cbom-memory` | In the VM: fill the engine model to its default caps in a release build and print the resident memory. |
 | `make cbom-image` | Build the `valence-cbom-engine` image `CBOM_IMAGE` in the VM. |
-| `make test-cbom-kind` | In the VM: create kind cluster `wt-cbom-engine-e2e` with cert-manager, a registry, `valence-apiserver` and two engine replicas, run the probe, Envoy access log and CohortFeed peers, check the summaries, `kubectl get livecboms`, a graceful failover, a crash of the leader, a late CRD, a signing key rotation from ECDSA to ML-DSA and the hostile senders, and delete the cluster. `VALENCE_KEEP_KIND=1` keeps the cluster. |
+| `make test-cbom-kind` | In the VM: create kind cluster `valence-cbom-e2e` with cert-manager, a registry, `valence-apiserver` and two engine replicas, run the probe, Envoy access log and CohortFeed peers, check the summaries, `kubectl get livecboms`, a graceful failover, a crash of the leader, a late CRD, a signing key rotation from ECDSA to ML-DSA and the hostile senders, and delete the cluster. `VALENCE_KEEP_KIND=1` keeps the cluster. |
 | `make test-agent-root` | Run the agent tests that mount tmpfs volumes and use fanotify, as root in the VM. |
 | `make test-agent-envoy` | Run a real Envoy against the SDS socket of an agent volume, as root in the VM. |
 | `make probe-image` | Build the `valence-probe` image in the VM. |
 | `make test-probe` | Run the whole probe against rustls, OpenSSL, quic-go and OpenSSH peers in network namespaces, as root in the VM. |
-| `make test-probe-kind` | Create the kind cluster `wt-probe-userspace-kind`, run the probe DaemonSet with the credential agent and delete the cluster. Set `VALENCE_KEEP_KIND=1` to keep it. |
+| `make test-probe-kind` | Create the kind cluster `valence-probe-e2e`, run the probe DaemonSet with the credential agent and delete the cluster. Set `VALENCE_KEEP_KIND=1` to keep it. |
 | `make test-probe-deep` | Run deep discovery against OpenSSL, Go, rustls and Envoy binaries, as shipped and stripped, and against hostile volumes of a container, as root in the VM. |
-| `make test-probe-deep-kind` | Create the kind cluster `PROBE_DEEP_KIND_CLUSTER` (default `wt-discovery-deep`) with both probe DaemonSets, `valence-cbom-engine` and `valence-apiserver`, check the certificates in the `LiveCBOM` objects, and delete the cluster. `VALENCE_KEEP_KIND=1` keeps it. |
+| `make test-probe-deep-kind` | Create the kind cluster `PROBE_DEEP_KIND_CLUSTER` (default `valence-probe-deep-e2e`) with both probe DaemonSets, `valence-cbom-engine` and `valence-apiserver`, check the certificates in the `LiveCBOM` objects, and delete the cluster. `VALENCE_KEEP_KIND=1` keeps it. |
 | `make test-agent-kind` | Create the kind cluster `credential-agent` if it does not exist, and run the TokenReview, kubelet volume and cert-manager ML-DSA tests. |
 | `make agent-kind-down` | Delete the kind cluster `credential-agent`. |
-| `make test-alpha-kind` | Build the operator, agent, reference CA and reference peer images, create the Kubernetes 1.37 kind cluster `wt-operator-alpha-kind`, and move one policy per alpha certificate feature to its terminal stage with real handshakes. `ALPHA_TAG` names the images. |
-| `make test-admission-kind` | Build the operator, `valence-apiserver` and test peer images, create the Kubernetes 1.37 kind cluster `ADMISSION_KIND_CLUSTER` (default `wt-operator-admission-kind`) with cert-manager v1.22.0, and run the pod certificate, serving rotation, scale-to-zero and runtime injection tests. It takes about 50 minutes, because the kubelet refreshes a 1-hour pod certificate after 40 minutes. Set `VALENCE_KEEP_KIND=1` to keep the cluster. |
+| `make test-alpha-kind` | Build the operator, agent, reference CA and reference peer images, create the Kubernetes 1.37 kind cluster `valence-alpha-e2e`, and move one policy per alpha certificate feature to its terminal stage with real handshakes. `ALPHA_TAG` names the images. |
+| `make test-admission-kind` | Build the operator, `valence-apiserver` and test peer images, create the Kubernetes 1.37 kind cluster `ADMISSION_KIND_CLUSTER` (default `valence-admission-e2e`) with cert-manager v1.22.0, and run the pod certificate, serving rotation, scale-to-zero and runtime injection tests. It takes about 50 minutes, because the kubelet refreshes a 1-hour pod certificate after 40 minutes. Set `VALENCE_KEEP_KIND=1` to keep the cluster. |
 | `make interop` | Run every cell of the TLS interop matrix with real peers in the VM, and compare the results with `test/interop-matrix/support.json` and with the probe. `CELL='nginx'` selects cells by name, `V=1` prints the output of the peers. `UPDATE=1` accepts the measured results and writes `docs/reference/interoperability.md`. |
 | `make faults` | Run the network faults, the attacks on the prefix quota and the breaker, and the session ticket drain over six Envoy proxies. `FAULT=net:pmtu` selects a part or a case. |
 | `make bench` | Measure the performance targets and write `test/bench/results.json`. It needs an idle machine. `BENCH="parse datapath"` selects parts. |
@@ -228,7 +228,7 @@ On Linux, the build compiles `bpf/sensor.bpf.c` with clang and links libbpf, lib
 `make test-bpf` runs `hack/test-bpf.sh`. The script runs three suites, all as root:
 
 - `test/bpf/unit.rs` feeds crafted segments to the production code through `BPF_PROG_TEST_RUN` and the state wrapper `test/bpf/test.bpf.c`.
-- `test/bpf/net.rs` runs rustls and OpenSSL peers in two network namespaces joined by veth. The probe attaches to the cgroup `valence-test-wt-probe-kernel`.
+- `test/bpf/net.rs` runs rustls and OpenSSL peers in two network namespaces joined by veth. The probe attaches to the cgroup `valence-test-bpf`.
 - `test/bpf/fuzz_tls.c` replays the flights that the net tests record. It cuts every segment at every byte position.
 
 The unit suite loads the production object with `CAP_BPF` and `CAP_NET_ADMIN` only, as the DaemonSet does.

@@ -1588,8 +1588,8 @@ fn drop_to_caps(caps: u64) -> T {
 /// kernel matrix runs this on every kernel. The
 /// load runs with the capabilities of the DaemonSet.
 fn production_load(_: &mut Rig) -> T {
-    const CG: &str = "/sys/fs/cgroup/valence-test-wt-probe-kernel-unit";
-    const PINS: &str = "/sys/fs/bpf/valence-test-wt-probe-kernel-unit";
+    const CG: &str = "/sys/fs/cgroup/valence-test-bpf-unit";
+    const PINS: &str = "/sys/fs/bpf/valence-test-bpf-unit";
     let orig = std::fs::read_to_string("/proc/self/cgroup")
         .map_err(|e| e.to_string())?
         .lines()

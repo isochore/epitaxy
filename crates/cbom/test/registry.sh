@@ -8,7 +8,7 @@ set -euo pipefail
 cosign=$1
 here=$(cd "$(dirname "$0")" && pwd)
 dir=$(mktemp -d)
-net=wt-cbom-engine-reg-$$
+net=valence-cbom-registry-$$
 ctrs=()
 cleanup() {
 	for c in "${ctrs[@]}"; do docker rm -f "$c" >/dev/null 2>&1 || true; done

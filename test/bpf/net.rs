@@ -27,14 +27,14 @@ use std::sync::atomic::{AtomicU16, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-const NS_S: &str = "wt-probe-kernel-a";
-const NS_C: &str = "wt-probe-kernel-b";
+const NS_S: &str = "valence-bpf-a";
+const NS_C: &str = "valence-bpf-b";
 const IF_S: &str = "vpk0";
 const IF_C: &str = "vpk1";
 const ADDR_S: &str = "10.231.0.1";
 const ADDR6_S: &str = "fd00:231::1";
-const CGROUP: &str = "/sys/fs/cgroup/valence-test-wt-probe-kernel";
-const PINS: &str = "/sys/fs/bpf/valence-test-wt-probe-kernel";
+const CGROUP: &str = "/sys/fs/cgroup/valence-test-bpf";
+const PINS: &str = "/sys/fs/bpf/valence-test-bpf";
 
 type T = Result<(), String>;
 
@@ -155,7 +155,7 @@ impl Env {
         fs::create_dir_all(CGROUP).map_err(|e| format!("{CGROUP}: {e}"))?;
         fs::write(format!("{CGROUP}/cgroup.procs"), "0")
             .map_err(|e| format!("join cgroup: {e}"))?;
-        let certs = std::env::temp_dir().join("valence-test-wt-probe-kernel");
+        let certs = std::env::temp_dir().join("valence-test-bpf");
         make_certs(&certs)?;
         let probe = Probe::load(&Options {
             cgroup: CGROUP.into(),

@@ -28,9 +28,9 @@ use probe::cluster::{Policy, RATCHET_STRICT};
 use proto::agility::v1::{FlowCryptoSummary, KernelGuardSelfTest, Role, TrafficCohort, Transport};
 use rig::{Rig, T, WAIT, check, handshakes, pod, sh, sum};
 
-const NAME: &str = "wt-probe-userspace";
-const NS_S: &str = "wt-probe-userspace-s";
-const NS_C: &str = "wt-probe-userspace-c";
+const NAME: &str = "valence-probe-net";
+const NS_S: &str = "valence-probe-net-s";
+const NS_C: &str = "valence-probe-net-c";
 const IF_S: &str = "vpu0";
 const IF_C: &str = "vpu1";
 const ADDR_S: &str = "10.232.0.1";

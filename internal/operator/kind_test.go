@@ -58,7 +58,7 @@ import (
 )
 
 // clusterName is the kind cluster of the running suite. Each suite runs in its own test process.
-var clusterName = "wt-operator-core-smoke"
+var clusterName = "valence-operator-smoke"
 
 const (
 	seed      = uint64(0x5eed5eed5eed5eed)

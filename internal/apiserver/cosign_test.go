@@ -54,7 +54,7 @@ func TestCosign(t *testing.T) {
 
 	writeFile(t, filepath.Join(dir, "zot.json"), []byte(`{"distSpecVersion":"1.1.1","storage":{"rootDirectory":"/tmp/zot"},`+
 		`"http":{"address":"0.0.0.0","port":"5000","tls":{"cert":"/tls/`+filepath.Base(certFile)+`","key":"/tls/`+filepath.Base(keyFile)+`"}},"log":{"level":"warn"}}`))
-	network := "wt-apiserver-cosign-" + strings.ToLower(rand.Text()[:8])
+	network := "valence-cosign-" + strings.ToLower(rand.Text()[:8])
 	docker(t, "network", "create", network)
 	t.Cleanup(func() { _ = exec.Command("docker", "network", "rm", network).Run() })
 	roots := x509.NewCertPool()

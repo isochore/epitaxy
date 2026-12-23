@@ -22,7 +22,7 @@ use probe::cluster::Pod;
 use proto::agility::v1::{FlowCryptoSummary, Role};
 use rig::{Rig, T, brief, check, handshakes, pod, sh, sum, until};
 
-const NAME: &str = "wt-suites-faults";
+const NAME: &str = "valence-faults";
 const ADDR_S: &str = "10.234.2.2";
 const CLIENT: &str = "11111111-2222-4333-8444-0000000000ff";
 /// Limits of check PathMss: the defaults of `--preflight-min-mss` and
