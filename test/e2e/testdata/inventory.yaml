@@ -38,6 +38,8 @@ spec:
         command: [openssl, s_server, -accept, "8443", -cert, /certs/tls.crt, -key, /certs/tls.key, -tls1_2, -www]
         {{- else if eq . "ssh"}}
         command: [sh, -c, "ssh-keygen -A && passwd -d root && exec /usr/sbin/sshd -De -p 8443 -o PermitRootLogin=yes -o PermitEmptyPasswords=yes -o UsePAM=no"]
+        # CRI-O does not grant it by default, and sshd needs it.
+        securityContext: {capabilities: {add: [SYS_CHROOT]}}
         {{- else}}
         args: [serve, -certs=/certs, "-groups=X25519MLKEM768,x25519"]
         {{- end}}
