@@ -453,6 +453,25 @@ _Appears in:_
 | `withoutHybridOffer` _integer_ | Part of the handshakes in which the caller offered no hybrid and no pure ML-KEM group. |  |  |
 
 
+#### PostureLastSeen
+
+
+
+PostureLastSeen has the time of the last handshake of each posture in a compact form for the engine.
+
+
+
+_Appears in:_
+- [WorkloadCryptoSummaryStatus](#workloadcryptosummarystatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `postures` _string_ | Identifies the sorted list of postures. |  |  |
+| `since` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | Start of step A. |  |  |
+| `stepSeconds` _integer_ | Length of a step. |  |  |
+| `steps` _string_ | One character for each posture: the step of its last handshake, from A. |  | MaxLength: 2048 <br /> |
+
+
 #### RatchetMark
 
 
@@ -599,6 +618,7 @@ _Appears in:_
 | `callerEvidence` _[CallerEvidence](#callerevidence)_ | Callers that enforcement would cut off. Unset before the first server handshake. |  | Optional: \{\} <br /> |
 | `topClassicalDestinations` _[ClassicalPeer](#classicalpeer) array_ | Destinations outside the cluster that got a classical key exchange, at most 10, the most used first. |  | MaxItems: 10 <br /> |
 | `pendingRatchetMarks` _[RatchetMark](#ratchetmark) array_ | Highest levels of authenticated edges that latestCbomOciUri does not hold yet. A new engine leader<br />restores them, so a crash between two publications does not lose a mark. |  | MaxItems: 16 <br /> |
+| `postureLastSeen` _[PostureLastSeen](#posturelastseen)_ | Age of the postures in the CBOM. A new engine leader restores it, so a posture ends 24 hours after<br />its last handshake. |  | Optional: \{\} <br /> |
 | `latestCbomDigest` _string_ | Posture digest of the last published CBOM. |  | Pattern: `^sha256:[0-9a-f]\{64\}$` <br /> |
 | `latestCbomOciUri` _string_ | OCI reference of the last published CBOM. |  |  |
 | `observedAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | Time of the observation. |  |  |

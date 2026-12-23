@@ -19,6 +19,8 @@ use proto::agility::v1::{
 };
 use wire::x509::{CertSummary, MAX_ALT_NAME_BYTES, MAX_ALT_NAMES};
 
+use crate::cbom::Entry;
+
 /// Unix seconds.
 pub type Secs = u64;
 
@@ -303,7 +305,7 @@ impl Workload {
     }
 
     /// Removes the pending marks that a published document with `entries` holds.
-    pub fn marks_published(&mut self, entries: &[(Option<String>, Posture, Option<Mark>)]) {
+    pub fn marks_published(&mut self, entries: &[Entry]) {
         for (peer, p, mark) in entries {
             let (Some(peer), Some(mark)) = (peer, mark) else {
                 continue;
@@ -1359,20 +1361,36 @@ impl Model {
         Ok(())
     }
 
+    /// The time of the last handshake of each entry of a snapshot, in its order.
+    pub fn last_seen(&self, key: &WorkloadKey, entries: &[Entry]) -> Vec<Secs> {
+        let Some(w) = self.workloads.get(key) else {
+            return Vec::new();
+        };
+        let last = |(peer, p, _): &Entry| match peer {
+            Some(peer) => w.edges.get(&EdgeKey::new(peer.clone(), p)).map(|e| e.last),
+            None if p.role == Role::Client => w.outbound.get(p).copied(),
+            None => w.accepted.get(p).copied(),
+        };
+        entries.iter().filter_map(last).collect()
+    }
+
     /// Restores the posture and ratchet marks of a workload from its latest published CBOM. An
-    /// edge that a handshake updated since the failover keeps its newer posture.
+    /// edge that a handshake updated since the failover keeps its newer posture. `last_seen` has
+    /// the time of each posture. A missing time is `now`.
     pub fn restore(
         &mut self,
         key: &WorkloadKey,
-        postures: Vec<(Option<String>, Posture, Option<Mark>)>,
+        postures: Vec<Entry>,
+        last_seen: &[Secs],
         now: Secs,
     ) -> Result<(), Reject> {
         let limits = self.limits;
         let w = workload_mut(&mut self.workloads, &limits, key)?;
         w.changed = true;
-        for (peer, posture, mark) in postures {
+        for (i, (peer, posture, mark)) in postures.into_iter().enumerate() {
+            let last = last_seen.get(i).map_or(now, |t| now.min(*t));
             let Some(peer) = peer else {
-                upsert_posture(w, &limits, posture, now)?;
+                upsert_posture(w, &limits, posture, last)?;
                 continue;
             };
             let k = EdgeKey::new(peer, &posture);
@@ -1389,7 +1407,7 @@ impl Model {
                 k,
                 Edge {
                     posture,
-                    last: now,
+                    last,
                     mark,
                 },
             );
@@ -1527,10 +1545,15 @@ fn upsert_posture(w: &mut Workload, limits: &Limits, p: Posture, now: Secs) -> R
         let max = limits.max_postures_per_workload;
         (&mut w.accepted, max, "posture_limit")
     };
-    if !postures.contains_key(&p) && postures.len() >= max {
+    if let Some(last) = postures.get_mut(&p) {
+        *last = now.max(*last);
+        return Ok(());
+    }
+    if postures.len() >= max {
         return Err(reject);
     }
-    w.changed |= postures.insert(p, now).is_none();
+    postures.insert(p, now);
+    w.changed = true;
     Ok(())
 }
 
@@ -1744,7 +1767,7 @@ mod tests {
 
         let mut restored = model();
         restored
-            .restore(&key, parse(&doc.json).unwrap().2, 200)
+            .restore(&key, parse(&doc.json).unwrap().2, &[], 200)
             .unwrap();
         assert_eq!(
             document(&Snapshot::of(&restored, &key), 200)
@@ -1806,7 +1829,7 @@ mod tests {
             .map(|(k, e)| (Some(k.peer.clone()), e.posture.clone(), e.mark))
             .collect();
         let mut next = model();
-        next.restore(&key, entries, 61).unwrap();
+        next.restore(&key, entries, &[], 61).unwrap();
         assert_eq!(next.workloads[&key].edges.len(), 2);
     }
 
@@ -2033,7 +2056,7 @@ mod tests {
             .collect();
         let mut fresh = model();
         fresh.cluster = std::mem::take(&mut m.cluster);
-        fresh.restore(&envoy.workload, saved, 20).unwrap();
+        fresh.restore(&envoy.workload, saved, &[], 20).unwrap();
         let (ev, _) = fresh
             .ingest_access_log(&envoy, &rec("X25519", "TLSv1.3"), Some(0), 21)
             .unwrap();

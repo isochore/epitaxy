@@ -112,6 +112,10 @@ type WorkloadCryptoSummaryStatus struct {
 	// restores them, so a crash between two publications does not lose a mark.
 	// +kubebuilder:validation:MaxItems=16
 	PendingRatchetMarks []RatchetMark `json:"pendingRatchetMarks,omitempty"`
+	// Age of the postures in the CBOM. A new engine leader restores it, so a posture ends 24 hours after
+	// its last handshake.
+	// +optional
+	PostureLastSeen *PostureLastSeen `json:"postureLastSeen,omitempty"`
 	// Posture digest of the last published CBOM.
 	// +kubebuilder:validation:Pattern=`^sha256:[0-9a-f]{64}$`
 	LatestCbomDigest string `json:"latestCbomDigest,omitempty"`
@@ -121,6 +125,19 @@ type WorkloadCryptoSummaryStatus struct {
 	ObservedAt *metav1.Time `json:"observedAt,omitempty"`
 	// Conditions of the summary.
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
+}
+
+// PostureLastSeen has the time of the last handshake of each posture in a compact form for the engine.
+type PostureLastSeen struct {
+	// Identifies the sorted list of postures.
+	Postures string `json:"postures"`
+	// Start of step A.
+	Since metav1.Time `json:"since"`
+	// Length of a step.
+	StepSeconds int64 `json:"stepSeconds"`
+	// One character for each posture: the step of its last handshake, from A.
+	// +kubebuilder:validation:MaxLength=2048
+	Steps string `json:"steps"`
 }
 
 // GroupClassCounts counts handshakes by class of the negotiated group.

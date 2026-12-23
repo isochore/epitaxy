@@ -21,6 +21,8 @@ use crate::cbom::{self, Snapshot};
 use crate::metrics::{self, Totals};
 use crate::model::{Model, Owner, Secs, SunsetRule, WorkloadKey};
 
+/// A published document: (digest, URI, `postureLastSeen` of the status).
+type Unrestored = (String, String, Value);
 /// The first pod of a workload: (uid, name, owner).
 type PodRef = (String, String, Option<Owner>);
 use crate::oci::{self, Registry, Repository, Signer};
@@ -124,9 +126,9 @@ pub struct Engine {
     /// The key hint of an attestation that each published document is known to have.
     attested: Mutex<HashMap<WorkloadKey, String>>,
     debounce: Mutex<HashMap<WorkloadKey, Debounce>>,
-    /// Published documents (digest, URI) that a new leader could not load yet. Their workloads
+    /// Published documents that a new leader could not load yet. Their workloads
     /// are not published, because a new document would lack the ratchet marks of the old one.
-    unrestored: Mutex<HashMap<WorkloadKey, (String, String)>>,
+    unrestored: Mutex<HashMap<WorkloadKey, Unrestored>>,
     writes: mpsc::Sender<WorkloadKey>,
     writes_rx: Mutex<Option<mpsc::Receiver<WorkloadKey>>>,
 }
@@ -677,7 +679,9 @@ impl Engine {
                 .entry(key.clone())
                 .or_default()
                 .published = Some(published.0.clone());
-            lock(&self.unrestored).insert(key, published);
+            let (digest, uri) = published;
+            let last_seen = st["postureLastSeen"].clone();
+            lock(&self.unrestored).insert(key, (digest, uri, last_seen));
         }
     }
 
@@ -691,19 +695,20 @@ impl Engine {
         let mut set = tokio::task::JoinSet::new();
         loop {
             while set.len() < 8 {
-                let Some((key, (digest, uri))) = iter.next() else {
+                let Some((key, (digest, uri, last_seen))) = iter.next() else {
                     break;
                 };
                 let r = registry.clone();
                 set.spawn(async move {
                     let doc = r.fetch_document(&uri).await;
-                    (key, digest, uri, doc)
+                    (key, digest, uri, last_seen, doc)
                 });
             }
             let Some(res) = set.join_next().await else {
                 return Ok(());
             };
-            let (key, digest, uri, doc) = res.map_err(|e| format!("fetch a CBOM: {e}"))?;
+            let (key, digest, uri, last_seen, doc) =
+                res.map_err(|e| format!("fetch a CBOM: {e}"))?;
             let entries = doc.and_then(|d| cbom::parse(&d)).and_then(|(w, d, e)| {
                 if (w.as_str(), &d) == (key.bom_ref().as_str(), &digest) {
                     Ok(e)
@@ -711,7 +716,10 @@ impl Engine {
                     Err(format!("document describes {w} with posture {d}"))
                 }
             });
-            let result = entries.and_then(|e| Ok(lock(&self.model).restore(&key, e, now())?));
+            let result = entries.and_then(|e| {
+                let last_seen = status::last_seen(&last_seen, &e);
+                Ok(lock(&self.model).restore(&key, e, &last_seen, now())?)
+            });
             match result {
                 Ok(()) => {
                     lock(&self.unrestored).remove(&key);
@@ -740,7 +748,7 @@ impl Engine {
                 tracing::warn!(error = %e, "restore the published CBOM documents");
             }
         }
-        for (k, (_, uri)) in lock(&self.unrestored).drain() {
+        for (k, (_, uri, _)) in lock(&self.unrestored).drain() {
             tracing::error!(workload = ?k, %uri, "the published CBOM is lost; its ratchet marks start again");
         }
     }
@@ -1017,6 +1025,23 @@ mod tests {
         n.unwrap().0.len()
     }
 
+    /// A classical handshake that the workload of `envoy` accepted.
+    fn flow(peer: &str) -> proto::agility::v1::FlowCryptoSummary {
+        proto::agility::v1::FlowCryptoSummary {
+            workload_namespace: "edge".into(),
+            workload_name: "envoy".into(),
+            workload_kind: "Deployment".into(),
+            peer_identity: peer.into(),
+            tls_version: 0x0304,
+            cipher_suite: 0x1301,
+            named_group: 0x001D,
+            transport: proto::agility::v1::Transport::TcpTls as i32,
+            role: proto::agility::v1::Role::Server as i32,
+            handshake_success_count: 1,
+            ..Default::default()
+        }
+    }
+
     fn summary(e: &Engine) -> DynamicObject {
         let k = envoy().workload;
         let m = lock(&e.model);
@@ -1075,20 +1100,8 @@ mod tests {
         let start = now() - 20 * HOUR;
         let k = envoy().workload;
         let ingest = |e: &Engine, peer: &str, offered: u32, at: Secs| {
-            let f = proto::agility::v1::FlowCryptoSummary {
-                workload_namespace: "edge".into(),
-                workload_name: "envoy".into(),
-                workload_kind: "Deployment".into(),
-                peer_identity: peer.into(),
-                tls_version: 0x0304,
-                cipher_suite: 0x1301,
-                named_group: 0x001D,
-                offered_groups: vec![offered],
-                transport: 1,
-                role: proto::agility::v1::Role::Server as i32,
-                handshake_success_count: 1,
-                ..Default::default()
-            };
+            let mut f = flow(peer);
+            f.offered_groups = vec![offered];
             let mut m = lock(&e.model);
             m.ingest_flow("n1", &f, at).unwrap();
             e.save(&mut m, &k);
@@ -1129,6 +1142,45 @@ mod tests {
             (restored.callers.len(), restored.omitted),
             (10, start + 27 * HOUR)
         );
+    }
+
+    /// A posture ends 24 hours after its last handshake, also when the leader changes often.
+    #[test]
+    fn a_change_of_the_leader_does_not_extend_a_posture() {
+        const HOUR: Secs = 3600;
+        let k = envoy().workload;
+        let start = 1_797_757_200;
+        let mut e = engine();
+        {
+            let mut f = flow("203.0.113.0/24");
+            let mut m = lock(&e.model);
+            m.ingest_flow("n1", &f, start).unwrap();
+            f.named_group = 0x11EC;
+            m.ingest_flow("n1", &f, start + 20 * HOUR).unwrap();
+        }
+        let first = summary(&e).data["status"]["postureLastSeen"].clone();
+        assert_eq!(first["steps"].as_str().unwrap().len(), 2);
+        for i in 1..=6 {
+            let m = lock(&e.model);
+            let doc = cbom::document(&Snapshot::of(&m, &k), start).unwrap();
+            drop(m);
+            let st = &summary(&e).data["status"]["postureLastSeen"];
+            assert_eq!(*st, first, "an idle workload has the same status");
+            let entries = cbom::parse(&doc.json).unwrap().2;
+            let last_seen = status::last_seen(st, &entries);
+            let next = engine();
+            let at = start + (20 + i / 2) * HOUR;
+            lock(&next.model)
+                .restore(&k, entries, &last_seen, at)
+                .unwrap();
+            lock(&next.model).expire(at);
+            e = next;
+        }
+        let level = |e: &Engine| Snapshot::of(&lock(&e.model), &k).min_kem_level();
+        assert_eq!(level(&e), 0);
+        lock(&e.model).expire(start + 24 * HOUR + 1);
+        assert_eq!(level(&e), 3, "only the old posture ended");
+        assert!(status::last_seen(&first, &[]).is_empty(), "other postures");
     }
 
     #[test]
@@ -1182,7 +1234,7 @@ mod tests {
             tls: 0x0304,
         };
         let entry = (Some("spiffe://c/ns/a/sa/b".to_owned()), p, Some(mark));
-        lock(&e.model).restore(&k, vec![entry], 200).unwrap();
+        lock(&e.model).restore(&k, vec![entry], &[], 200).unwrap();
         lock(&e.unrestored).clear();
         assert_eq!(log(&e, "spiffe://c/ns/a/sa/b", "X25519"), 1);
         assert_eq!(

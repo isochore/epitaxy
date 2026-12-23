@@ -110,6 +110,8 @@ One replica holds the Lease. Followers do not listen on the gRPC port, so a clie
 
 A new leader restores the model before it listens: first the pending marks and the caller evidence, then the published documents. It renews the Lease during the restore.
 If it cannot read the summaries, it exits, because its next status write would remove the pending marks. For the documents it waits at most 30 seconds. Then it serves, and a task loads the rest.
+The document has no times, so the summary holds the time of the last handshake of each posture in `postureLastSeen`. Without it, each change of the leader would extend an old posture by 24 hours.
+The times have steps of 45 minutes, so the status of an idle workload does not change, and a posture can end up to 45 minutes early after a change of the leader. When a posture changed after the last publication, the times do not fit the document, and its postures count from now.
 If a document does not load, the engine publishes nothing for its workload. A new document would lack the marks of the old one, and the loss would be permanent. After 20 attempts at intervals of 30 seconds, it logs the loss and publishes. A document that the registry lost must not stop the inventory.
 
 A leader that stops normally publishes its pending changes and releases the Lease. A leader that loses the Lease exits at once and publishes nothing, because another leader can already write.

@@ -40,6 +40,18 @@ fn is_outbound((peer, p, _): &Entry) -> bool {
     peer.is_none() && p.role == Role::Client
 }
 
+fn sort(entries: &mut [Entry]) {
+    entries.sort_by(|a, b| (&a.1, &a.0).cmp(&(&b.1, &b.0)));
+}
+
+/// Names a sorted list of entries without their marks.
+pub fn entries_id(entries: &[Entry]) -> String {
+    let postures: Vec<_> = entries.iter().map(|(peer, p, _)| (peer, p)).collect();
+    let mut id = sha256(&format!("{postures:?}"));
+    id.truncate(16);
+    id
+}
+
 /// What the CBOM of one workload describes.
 #[derive(Clone, Debug, Default)]
 pub struct Snapshot {
@@ -67,7 +79,7 @@ impl Snapshot {
             let postures = w.accepted.keys().chain(w.outbound.keys());
             entries.extend(postures.map(|p| (None, p.clone(), None)));
         }
-        entries.sort_by(|a, b| (&a.1, &a.0).cmp(&(&b.1, &b.0)));
+        sort(&mut entries);
         let c = &m.cluster;
         let mut tokens: BTreeSet<TokenAlg> = BTreeSet::new();
         if c.workload_pods(key).any(|p| p.sa_token) {
@@ -546,6 +558,11 @@ impl Graph {
     }
 }
 
+fn sha256(s: &str) -> String {
+    let sum = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, s.as_bytes());
+    hex(sum.as_ref())
+}
+
 fn hex(b: &[u8]) -> String {
     b.iter().fold(String::new(), |mut s, x| {
         let _ = write!(s, "{x:02x}");
@@ -958,8 +975,7 @@ pub fn posture_digest(doc: &Value) -> Result<String, String> {
     });
     let mut canonical = String::new();
     jcs(&obj, &mut canonical)?;
-    let sum = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, canonical.as_bytes());
-    Ok(format!("sha256:{}", hex(sum.as_ref())))
+    Ok(format!("sha256:{}", sha256(&canonical)))
 }
 
 /// RFC 8785 for documents without floating point numbers. Keys sort by UTF-16 code units.
@@ -1097,6 +1113,7 @@ pub fn parse(doc: &[u8]) -> Result<(String, String, Vec<Entry>), String> {
             });
         entries.push((pr.get("valence:edge:peer").cloned(), posture, mark));
     }
+    sort(&mut entries);
     Ok((workload, digest, entries))
 }
 

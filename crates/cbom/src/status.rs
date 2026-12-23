@@ -17,7 +17,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use proto::agility::v1::{KernelGuardSelfTest, Role, Transport, Tunnel};
 use serde_json::{Value, json};
 
-use crate::cbom::Snapshot;
+use crate::cbom::{Entry, Snapshot, entries_id};
 use crate::model::{
     CallerEvidence, CallerKey, EdgeKey, Evidence, Mark, Model, Peers, Secs, WorkloadKey,
 };
@@ -173,6 +173,9 @@ pub fn status(
             st.insert("pendingRatchetMarks".into(), marks.into());
         }
     }
+    if let Some(v) = last_seen_json(m, s) {
+        st.insert("postureLastSeen".into(), v);
+    }
     if let Some((digest, uri)) = published {
         st.insert("latestCbomDigest".into(), digest.clone().into());
         st.insert("latestCbomOciUri".into(), uri.clone().into());
@@ -205,6 +208,43 @@ pub fn peers(list: &Value) -> Vec<(CallerKey, (u64, Secs))> {
             Some((k, (v["handshakes"].as_u64()?, seconds(&v["lastSeen"])?)))
         })
         .collect()
+}
+
+/// `postureLastSeen` divides the lifetime of a posture into this number of steps.
+const STEPS: u64 = 32;
+const STEP_CHARS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+/// The time of the last handshake of each posture, rounded down to a step. The value of an idle
+/// workload does not change, and a second rounding gives the same time.
+fn last_seen_json(m: &Model, s: &Snapshot) -> Option<Value> {
+    let step = (m.limits.edge_ttl / STEPS).max(1);
+    let seen = m.last_seen(&s.key, &s.entries);
+    let first = seen.iter().min()? / step;
+    let steps = seen.iter().map(|t| {
+        let n = usize::try_from(t / step - first).unwrap_or(usize::MAX);
+        char::from(STEP_CHARS[n.min(STEP_CHARS.len() - 1)])
+    });
+    Some(json!({
+        "postures": entries_id(&s.entries),
+        "since": time(first * step),
+        "stepSeconds": step,
+        "steps": steps.collect::<String>(),
+    }))
+}
+
+/// Reads `postureLastSeen` back for the sorted entries of a document. Empty when the status
+/// describes other postures, because one changed after the publication.
+pub fn last_seen(v: &Value, entries: &[Entry]) -> Vec<Secs> {
+    let (since, step) = (seconds(&v["since"]), v["stepSeconds"].as_u64());
+    let (Some(since), Some(step), Some(steps)) = (since, step, v["steps"].as_str()) else {
+        return Vec::new();
+    };
+    if v["postures"] != entries_id(entries) {
+        return Vec::new();
+    }
+    let index = |c| STEP_CHARS.iter().position(|x| *x == c).unwrap_or(0) as u64;
+    let time = |c| since.saturating_add(step.saturating_mul(index(c)));
+    steps.bytes().map(time).collect()
 }
 
 fn seconds(v: &Value) -> Option<Secs> {
@@ -286,7 +326,8 @@ pub fn pending_marks(status: &Value) -> Vec<(EdgeKey, Mark)> {
         .collect()
 }
 
-/// Drops node names, then destinations and callers, until the status fits. Ratchet marks stay.
+/// Drops node names, then destinations, times and callers, until the status fits. Ratchet marks
+/// stay.
 /// `callerEvidence` records that a caller is missing. One node name stays in each list, so a failed or missing self-test still blocks the `KernelGuard` check.
 fn bound(st: &mut Value) {
     let size = |st: &Value| serde_json::to_vec(st).map_or(0, |b| b.len());
@@ -304,6 +345,11 @@ fn bound(st: &mut Value) {
                 _ => break,
             }
         }
+    }
+    if size(st) > MAX_STATUS_BYTES
+        && let Some(o) = st.as_object_mut()
+    {
+        o.remove("postureLastSeen");
     }
     while size(st) > MAX_STATUS_BYTES {
         let callers = st.pointer_mut("/callerEvidence/callers");

@@ -348,6 +348,33 @@ spec:
                   type: object
                 maxItems: 16
                 type: array
+              postureLastSeen:
+                description: |-
+                  Age of the postures in the CBOM. A new engine leader restores it, so a posture ends 24 hours after
+                  its last handshake.
+                properties:
+                  postures:
+                    description: Identifies the sorted list of postures.
+                    type: string
+                  since:
+                    description: Start of step A.
+                    format: date-time
+                    type: string
+                  stepSeconds:
+                    description: Length of a step.
+                    format: int64
+                    type: integer
+                  steps:
+                    description: 'One character for each posture: the step of its
+                      last handshake, from A.'
+                    maxLength: 2048
+                    type: string
+                required:
+                - postures
+                - since
+                - stepSeconds
+                - steps
+                type: object
               pskKeResumptionRatioBps:
                 description: Share of resumed handshakes without a new key exchange
                   (psk_ke), in basis points.
