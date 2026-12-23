@@ -75,6 +75,22 @@ spec:
         command: [sh, -c, "while sleep 0.5; do ssh -p 8443 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@ssh.{{.NS}}.svc true; done"]
         resources: {requests: {cpu: 5m, memory: 16Mi}}
 ---
+# A client without a hybrid group, and a server outside the cluster: the registry of the cert-manager chart.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: egress, namespace: {{.NS}}}
+spec:
+  selector: {matchLabels: {app: egress}}
+  template:
+    metadata: {labels: {app: egress}}
+    spec:
+      terminationGracePeriodSeconds: 2
+      containers:
+      - name: openssl
+        image: {{.Peer}}
+        command: [sh, -c, "while sleep 5; do openssl s_client -tls1_3 -groups X25519 -connect quay.io:443 -servername quay.io </dev/null >/dev/null 2>&1; done"]
+        resources: {requests: {cpu: 5m, memory: 16Mi}}
+---
 apiVersion: batch/v1
 kind: CronJob
 metadata: {name: backup, namespace: {{.NS}}}
