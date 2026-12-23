@@ -317,8 +317,11 @@ mod tests {
                         .unwrap();
                     assert_eq!(key, format!("key-{i}"), "mixed payload");
                     assert!(i >= last, "payload went back from {last} to {i}");
-                    // A runtime that opens the top-level name sees a complete file.
-                    let top = std::fs::read_to_string(dir.join("tls.crt")).unwrap();
+                    // A runtime that opens the top-level name sees a complete file. As with the
+                    // kubelet, the open fails if the old directory goes away during the lookup.
+                    let Ok(top) = std::fs::read_to_string(dir.join("tls.crt")) else {
+                        continue;
+                    };
                     assert!(top.strip_prefix("cert-").unwrap().parse::<u32>().unwrap() >= i);
                     last = i;
                     reads += 1;
