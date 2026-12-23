@@ -258,7 +258,7 @@ func certManager(ctx context.Context) {
 		if err := k.Settle(ctx, admission.Namespace, appNS); err != nil && ctx.Err() == nil {
 			ctrl.Log.Error(err, "cert-manager stand-in")
 		}
-		if err := intermediates(ctx, cas); err != nil && ctx.Err() == nil {
+		if err := intermediates(ctx); err != nil && ctx.Err() == nil {
 			ctrl.Log.Error(err, "intermediate stand-in")
 		}
 		if ca := cas[issuerCA]; ca != nil {

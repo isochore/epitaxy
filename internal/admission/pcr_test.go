@@ -36,7 +36,7 @@ import (
 )
 
 // intermediates plays cert-manager for the isCA Certificates of the signer in valence-system.
-func intermediates(ctx context.Context, cas map[string]*testenv.CA) error {
+func intermediates(ctx context.Context) error {
 	list := &unstructured.UnstructuredList{}
 	list.SetAPIVersion("cert-manager.io/v1")
 	list.SetKind("CertificateList")
@@ -48,8 +48,12 @@ func intermediates(ctx context.Context, cas map[string]*testenv.CA) error {
 		issuer, _, _ := unstructured.NestedString(crt.Object, "spec", "issuerRef", "name")
 		alg, _, _ := unstructured.NestedString(crt.Object, "spec", "privateKey", "algorithm")
 		size, _, _ := unstructured.NestedInt64(crt.Object, "spec", "privateKey", "size")
-		ca := cas[issuer]
-		if ca == nil || admin.Get(ctx, client.ObjectKey{Namespace: admission.Namespace, Name: secret}, &corev1.Secret{}) == nil {
+		if admin.Get(ctx, client.ObjectKey{Namespace: admission.Namespace, Name: secret}, &corev1.Secret{}) == nil {
+			continue
+		}
+		// Read after the Secret is gone: a test changes the CA first and then deletes the Secret.
+		ca := issuers.snapshot()[issuer]
+		if ca == nil {
 			continue
 		}
 		var key crypto.Signer
