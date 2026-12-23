@@ -36,13 +36,16 @@ type CryptoMigrationPolicyList struct {
 
 // +kubebuilder:validation:XValidation:rule="has(self.workloadSelector) || (has(self.targetRefs) && size(self.targetRefs) > 0)",message="set workloadSelector or at least one targetRef"
 // +kubebuilder:validation:XValidation:rule="self.credentialBindings.deliveryMode != 'ControlPlanePodCertificateRequest' || self.rolloutStrategy.executionMode == 'ReplicaCanary'",message="ControlPlanePodCertificateRequest requires ReplicaCanary"
+// +kubebuilder:validation:XValidation:rule="!has(self.targetRefs) || size(self.targetRefs) == 0 || self.rolloutStrategy.executionMode == 'DownstreamListenerWeighted'",message="only DownstreamListenerWeighted uses targetRefs"
 type CryptoMigrationPolicySpec struct {
 	// Selects the Deployment for ReplicaCanary and UpstreamBackendWeighted. It must match exactly one
 	// Deployment in the namespace of the policy.
 	// +optional
 	WorkloadSelector *metav1.LabelSelector `json:"workloadSelector,omitempty"`
-	// The Gateway and listener (sectionName) for DownstreamListenerWeighted.
+	// The listeners (sectionName) for DownstreamListenerWeighted, all of one Gateway in the namespace of
+	// the policy. A Gateway has at most one policy.
 	// +optional
+	// +kubebuilder:validation:MaxItems=64
 	TargetRefs []gwapiv1.LocalPolicyTargetReferenceWithSectionName `json:"targetRefs,omitempty"`
 	// The cryptography that the workload must reach.
 	// Required, because the default certificateStrategy needs targetSignatureAlgorithm.

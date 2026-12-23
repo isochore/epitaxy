@@ -177,4 +177,5 @@ During a rollout, the operator changes objects that you also manage. A GitOps co
 When you delete the policy, a finalizer restores routes, Services and replicas before the object disappears.
 
 One workload has one policy. When two policies select the same target, the older one keeps it, and the other one gets the condition `Conflict`.
+A Gateway is one workload, because the same Envoy pods serve all its listeners. One policy can name several listeners of it, and they move together: a trip that one listener causes rolls back all of them.
 A policy cannot select a workload in a [protected namespace](security-model.md#protected-namespaces).

@@ -69,6 +69,12 @@ func (r *Reconciler) applyEnvoy(ctx context.Context, p *v1alpha1.CryptoMigration
 	}
 	// Apply stored the live object in u. The cache can still hold the last generation, which is programmed.
 	ok, msg := envoyPatchProgrammed(u, t.gateway.Name)
+	for _, l := range t.targets {
+		// The patch leaves such a listener out, so the other listeners keep their rollback.
+		if !listenerCondition(t.gateway, l.Name, gwapiv1.ListenerConditionProgrammed) {
+			ok, msg = false, "listener "+string(l.Name)+" does not report Programmed=True"
+		}
+	}
 	return ok, msg, nil
 }
 

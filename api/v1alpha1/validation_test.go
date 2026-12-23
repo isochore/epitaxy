@@ -223,6 +223,10 @@ func TestCryptoMigrationPolicySpecRejects(t *testing.T) {
 			"no target", func(p *v1alpha1.CryptoMigrationPolicy) { p.Spec.TargetRefs = nil },
 			"set workloadSelector or at least one targetRef",
 		},
+		{
+			"targetRefs that no mode reads", ro(func(r *v1alpha1.CanaryRolloutSpec) { r.ExecutionMode = "ReplicaCanary" }),
+			"only DownstreamListenerWeighted uses targetRefs",
+		},
 		{"pod certificate request without replica canary", func(p *v1alpha1.CryptoMigrationPolicy) {
 			p.Spec.CredentialBindings.DeliveryMode = "ControlPlanePodCertificateRequest"
 		}, "ControlPlanePodCertificateRequest requires ReplicaCanary"},

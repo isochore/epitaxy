@@ -85,7 +85,7 @@ Read the condition `TargetResolved` first, then `Conflict`, then the conditions 
 | `WorkloadNotFound` | `workloadSelector` compares with the labels of the pod template, not of the Deployment | Correct the selector |
 | `MultipleWorkloads` | The selector matches two Deployments | Make it more exact. One policy has one target |
 | `UnsupportedListener` | The listener is not HTTPS with `mode: Terminate` | Valence cannot change a passthrough listener. Select the backend pods instead |
-| `Conflict` is `True` | An older policy has the same target | Delete one of the two |
+| `Conflict` is `True` | An older policy has the same Deployment or the same Gateway | Delete one of the two. For a second listener, add it to `targetRefs` of the older policy |
 | `PreFlightCertificateIssuance`, `IssuerMissing` | `classicalFallbackIssuerRef` or `pqcIssuerRef` is not set | Set it. Each strategy needs the classical issuer |
 | `PreFlightCertificateIssuance`, `IssuanceFailed` | The issuer rejects the request | The message has the answer of the issuer. For ML-DSA, check both cert-manager gates |
 | `TrustSynced` stays `CallersUnsynced`, although the client has the bundle volume | Another pod with the same service account has no such volume. This can be a pod of the target | Give the client its own service account, or mount the bundle in each pod of the account. The old identity stays in the CBOM for 24 hours after its last connection, and counts while other pods use it |

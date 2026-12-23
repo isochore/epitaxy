@@ -244,7 +244,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `workloadSelector` _[LabelSelector](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#labelselector-v1-meta)_ | Selects the Deployment for ReplicaCanary and UpstreamBackendWeighted. It must match exactly one<br />Deployment in the namespace of the policy. |  | Optional: \{\} <br /> |
-| `targetRefs` _LocalPolicyTargetReferenceWithSectionName array_ | The Gateway and listener (sectionName) for DownstreamListenerWeighted. |  | Optional: \{\} <br /> |
+| `targetRefs` _LocalPolicyTargetReferenceWithSectionName array_ | The listeners (sectionName) for DownstreamListenerWeighted, all of one Gateway in the namespace of<br />the policy. A Gateway has at most one policy. |  | MaxItems: 64 <br />Optional: \{\} <br /> |
 | `targetProfile` _[TargetCryptoProfileSpec](#targetcryptoprofilespec)_ | The cryptography that the workload must reach.<br />Required, because the default certificateStrategy needs targetSignatureAlgorithm. |  |  |
 | `credentialBindings` _[CredentialBindingsSpec](#credentialbindingsspec)_ | How the workload gets certificates and session ticket keys, and which issuers sign them. | \{  \} | Optional: \{\} <br /> |
 | `rolloutStrategy` _[CanaryRolloutSpec](#canaryrolloutspec)_ | The execution mode, the canary steps and the circuit breaker settings. | \{  \} | Optional: \{\} <br /> |

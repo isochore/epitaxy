@@ -418,7 +418,7 @@ func envoyPatch(t *testing.T, k kube, c client.Client) {
 		return len(gw.Status.Listeners) == 2, fmt.Sprint(gw.Status)
 	})
 	k.run("patch", "clienttrafficpolicy", "edge", "-n", "smoke", "--type=merge", "-p", `{"spec":{"http3":null,"proxyProtocol":{}}}`)
-	gen := rollout.GeneratedListeners(&gw, &gw.Spec.Listeners[0], false)
+	gen := rollout.GeneratedListeners(&gw, 443, []gwapiv1.SectionName{"https"}, false)
 	cfg := xds.Config{
 		Namespace: "smoke", Policy: "gw", Gateway: "edge", Listeners: gen,
 		// A kubernetes.io/tls Secret gets the xDS name <namespace>/<name>; the agent Secret of production is valence/<namespace>/<policy>/baseline.
@@ -580,7 +580,7 @@ func envoyPatch(t *testing.T, k kube, c client.Client) {
 
 	// With HTTP/3 the same matcher goes to the QUIC listener, and Envoy accepts both listeners.
 	k.run("patch", "clienttrafficpolicy", "edge", "-n", "smoke", "--type=merge", "-p", `{"spec":{"http3":{},"proxyProtocol":null}}`)
-	gen = rollout.GeneratedListeners(&gw, &gw.Spec.Listeners[0], true)
+	gen = rollout.GeneratedListeners(&gw, 443, []gwapiv1.SectionName{"https"}, true)
 	cfg.Listeners = gen
 	if epp, err = xds.EnvoyPatchPolicy(cfg); err != nil {
 		t.Fatal(err)

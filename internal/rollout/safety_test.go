@@ -16,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
 	"github.com/isoyuki/valence/internal/admission"
@@ -178,6 +179,43 @@ func TestProxyProtocolListener(t *testing.T) {
 	}))
 	if pol := holds(t, p, key, nss, rollout.HybridCanary, rollout.CondProgressing, rollout.ReasonProxyProtocol, ns+"/selected"); pol.Status.StepIndex != 1 {
 		t.Fatalf("step %d", pol.Status.StepIndex)
+	}
+}
+
+// One policy moves two listeners of a port. A second policy for the same Gateway gets a conflict, also
+// for another listener: the Envoy pods are the same, and the certificate broker refuses a pod with two policies.
+func TestTwoListenersOfOneGateway(t *testing.T) {
+	ns := "two-listeners"
+	nss := []string{ns, envoyNamespace}
+	admin2 := gwapiv1.LocalPolicyTargetReferenceWithSectionName{
+		LocalPolicyTargetReference: gwapiv1.LocalPolicyTargetReference{Group: gwapiv1.GroupName, Kind: "Gateway", Name: "edge"},
+		SectionName:                ptr.To(gwapiv1.SectionName("admin")),
+	}
+	key := gatewayFixture(t, ns, func(p *v1alpha1.CryptoMigrationPolicy) { p.Spec.TargetRefs = append(p.Spec.TargetRefs, admin2) })
+	// HTTP/3 of one listener gives every listener of the port a chain on the QUIC listener.
+	create(t, trafficPolicy(ns, "h3", map[string]any{
+		"targetRefs": []any{map[string]any{"group": "gateway.networking.k8s.io", "kind": "Gateway", "name": "edge", "sectionName": "admin"}}, "http3": map[string]any{},
+	}))
+	p := startOperator(t, featuregate.Gates{featuregate.EnvoyMLDSACertificates: true})
+	connectAgents(t, p)
+	first := reach(t, p, key, nss, rollout.HybridCanary, 1)
+	spec := eppSpec(t, ns, key.Name)
+	for _, s := range []string{"valence-canary-gw-0", "valence-canary-gw-1", ns + "/edge/admin", ns + "/edge/https-quic"} {
+		if !strings.Contains(spec, s) {
+			t.Errorf("the patch lacks %s: %s", s, spec)
+		}
+	}
+
+	second := first.DeepCopy()
+	second.ObjectMeta = metav1.ObjectMeta{Namespace: ns, Name: "second"}
+	second.Status = v1alpha1.CryptoMigrationPolicyStatus{}
+	second.Spec.TargetRefs = []gwapiv1.LocalPolicyTargetReferenceWithSectionName{admin2}
+	create(t, second)
+	pol := drive(t, p, client.ObjectKeyFromObject(second), nss, func(pol *v1alpha1.CryptoMigrationPolicy) bool {
+		return meta.IsStatusConditionTrue(pol.Status.Conditions, rollout.CondConflict)
+	}, nil)
+	if pol.Status.TargetPodSelector != nil {
+		t.Errorf("the policy in conflict still selects pods: %v", pol.Status.TargetPodSelector)
 	}
 }
 

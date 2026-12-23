@@ -56,6 +56,25 @@ When you need longer, raise `stepSoakDuration` first.
 A hash of the client address selects the cohort, so a step of 5 percent needs many addresses.
 With fewer than about 50 client addresses, start with 50 percent.
 
+### More than one listener
+
+Name each HTTPS listener that the policy moves, also when the listeners have different ports:
+
+```yaml
+  targetRefs:
+  - {group: gateway.networking.k8s.io, kind: Gateway, name: edge, sectionName: https}
+  - {group: gateway.networking.k8s.io, kind: Gateway, name: edge, sectionName: admin}
+```
+
+The listeners go through the steps together, and one certificate has all their hostnames. Do step 3 for each listener.
+A second policy for the same Gateway gets the condition `Conflict`. The policy does not change listeners that it does not name.
+
+You can add a listener later. It gets the configuration of the current stage at once, without canary steps. Use this order:
+
+1. Add the listener to `targetRefs`.
+2. Restart the Envoy pods. A running pod gets the new hostname in its certificate only at the next renewal.
+3. Change `certificateRefs` of the listener.
+
 ## 2. Give Envoy the credential volume
 
 Valence does not change pods in the namespace of Envoy Gateway. You add the volume in the `EnvoyProxy` object of your Gateway.

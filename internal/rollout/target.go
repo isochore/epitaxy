@@ -3,6 +3,7 @@
 package rollout
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -37,10 +38,10 @@ type target struct {
 
 	deployment *appsv1.Deployment // ReplicaCanary and UpstreamBackendWeighted
 
-	gateway   *gwapiv1.Gateway // DownstreamListenerWeighted
-	listener  *gwapiv1.Listener
+	gateway   *gwapiv1.Gateway    // DownstreamListenerWeighted
+	targets   []*gwapiv1.Listener // the listeners that targetRefs names, in Gateway order
 	listeners []xds.Listener
-	// proxyProtocol names the ClientTrafficPolicy that turns on the PROXY protocol for the listener.
+	// proxyProtocol names a ClientTrafficPolicy that turns on the PROXY protocol for one of the targets.
 	proxyProtocol string
 
 	summaryNamespace, summaryName string // WorkloadCryptoSummary and LiveCBOM
@@ -57,11 +58,12 @@ func notResolved(reason, format string, a ...any) error {
 // workloadKey resolves the workload identity of a policy without its pods.
 func (r *Reconciler) workloadKey(ctx context.Context, p *v1alpha1.CryptoMigrationPolicy) (string, error) {
 	if p.Spec.RolloutStrategy.ExecutionMode == Downstream {
-		ref, err := gatewayRef(p)
+		// Not the listener: all listeners of a Gateway share the Envoy pods, and a pod has one policy.
+		name, _, err := gatewayListeners(p)
 		if err != nil {
 			return "", err
 		}
-		return "Gateway/" + p.Namespace + "/" + string(ref.Name) + "/" + string(*ref.SectionName), nil
+		return "Gateway/" + p.Namespace + "/" + name, nil
 	}
 	d, err := r.targetDeployment(ctx, p)
 	if err != nil {
@@ -70,16 +72,24 @@ func (r *Reconciler) workloadKey(ctx context.Context, p *v1alpha1.CryptoMigratio
 	return "Deployment/" + d.Namespace + "/" + d.Name, nil
 }
 
-func gatewayRef(p *v1alpha1.CryptoMigrationPolicy) (*gwapiv1.LocalPolicyTargetReferenceWithSectionName, error) {
-	for i, ref := range p.Spec.TargetRefs {
-		if ref.Group == gwapiv1.GroupName && ref.Kind == "Gateway" {
-			if ref.SectionName == nil {
-				return nil, notResolved("SectionNameRequired", "the Gateway targetRef %s needs sectionName", ref.Name)
-			}
-			return &p.Spec.TargetRefs[i], nil
+// gatewayListeners returns the Gateway of targetRefs and its listeners. It accepts no reference that the policy cannot use.
+func gatewayListeners(p *v1alpha1.CryptoMigrationPolicy) (gateway string, listeners []gwapiv1.SectionName, err error) {
+	for _, ref := range p.Spec.TargetRefs {
+		switch {
+		case ref.Group != gwapiv1.GroupName || ref.Kind != "Gateway":
+			return "", nil, notResolved("GatewayRequired", "the targetRef %s %s is not a Gateway", ref.Kind, ref.Name)
+		case ref.SectionName == nil:
+			return "", nil, notResolved("SectionNameRequired", "the Gateway targetRef %s needs sectionName", ref.Name)
+		case gateway != "" && gateway != string(ref.Name):
+			return "", nil, notResolved("MultipleGateways", "targetRefs name the Gateways %s and %s; use one policy for each Gateway", gateway, ref.Name)
 		}
+		gateway = string(ref.Name)
+		listeners = append(listeners, *ref.SectionName)
 	}
-	return nil, notResolved("GatewayRequired", "%s needs a Gateway targetRef", Downstream)
+	if gateway == "" {
+		return "", nil, notResolved("GatewayRequired", "%s needs a Gateway targetRef", Downstream)
+	}
+	return gateway, listeners, nil
 }
 
 func (r *Reconciler) targetDeployment(ctx context.Context, p *v1alpha1.CryptoMigrationPolicy) (*appsv1.Deployment, error) {
@@ -149,36 +159,44 @@ func (r *Reconciler) pods(ctx context.Context, namespace string, ls *metav1.Labe
 }
 
 func (r *Reconciler) resolveGateway(ctx context.Context, p *v1alpha1.CryptoMigrationPolicy) (*target, error) {
-	ref, err := gatewayRef(p)
+	name, sections, err := gatewayListeners(p)
 	if err != nil {
 		return nil, err
 	}
 	var gw gwapiv1.Gateway
-	if err := r.Client.Get(ctx, client.ObjectKey{Namespace: p.Namespace, Name: string(ref.Name)}, &gw); err != nil {
+	if err := r.Client.Get(ctx, client.ObjectKey{Namespace: p.Namespace, Name: name}, &gw); err != nil {
 		if client.IgnoreNotFound(err) == nil {
-			return nil, notResolved("GatewayNotFound", "Gateway %s not found", ref.Name)
+			return nil, notResolved("GatewayNotFound", "Gateway %s not found", name)
 		}
 		return nil, fmt.Errorf("get Gateway: %w", err)
 	}
-	t := &target{key: "Gateway/" + gw.Namespace + "/" + gw.Name + "/" + string(*ref.SectionName), gateway: &gw}
-	for i, l := range gw.Spec.Listeners {
-		if l.Name == *ref.SectionName {
-			t.listener = &gw.Spec.Listeners[i]
+	t := &target{key: "Gateway/" + gw.Namespace + "/" + gw.Name, gateway: &gw}
+	for _, s := range sections {
+		if !slices.ContainsFunc(gw.Spec.Listeners, func(l gwapiv1.Listener) bool { return l.Name == s }) {
+			return nil, notResolved("ListenerNotFound", "Gateway %s has no listener %s", gw.Name, s)
 		}
 	}
-	if t.listener == nil {
-		return nil, notResolved("ListenerNotFound", "Gateway %s has no listener %s", gw.Name, *ref.SectionName)
+	var ports []gwapiv1.PortNumber
+	for i := range gw.Spec.Listeners {
+		l := &gw.Spec.Listeners[i]
+		if !slices.Contains(sections, l.Name) {
+			continue
+		}
+		if l.Protocol != gwapiv1.HTTPSProtocolType || l.TLS == nil || (l.TLS.Mode != nil && *l.TLS.Mode != gwapiv1.TLSModeTerminate) {
+			return nil, notResolved("UnsupportedListener", "listener %s must be HTTPS with TLS termination", l.Name)
+		}
+		t.targets = append(t.targets, l)
+		if slices.Contains(ports, l.Port) {
+			continue
+		}
+		ports = append(ports, l.Port)
+		quic, proxyProtocol, err := r.clientTraffic(ctx, &gw, l.Port)
+		if err != nil {
+			return nil, err
+		}
+		t.proxyProtocol = cmp.Or(t.proxyProtocol, proxyProtocol)
+		t.listeners = append(t.listeners, GeneratedListeners(&gw, l.Port, sections, quic)...)
 	}
-	if t.listener.Protocol != gwapiv1.HTTPSProtocolType || t.listener.TLS == nil ||
-		(t.listener.TLS.Mode != nil && *t.listener.TLS.Mode != gwapiv1.TLSModeTerminate) {
-		return nil, notResolved("UnsupportedListener", "listener %s must be HTTPS with TLS termination", t.listener.Name)
-	}
-	quic, proxyProtocol, err := r.clientTraffic(ctx, &gw, t.listener)
-	if err != nil {
-		return nil, err
-	}
-	t.proxyProtocol = proxyProtocol
-	t.listeners = GeneratedListeners(&gw, t.listener, quic)
 	t.selector = &metav1.LabelSelector{MatchLabels: map[string]string{labelGatewayName: gw.Name, labelGatewayNamespace: gw.Namespace}}
 	t.pods, err = r.pods(ctx, "", t.selector)
 	if err != nil {
@@ -196,15 +214,15 @@ func (r *Reconciler) resolveGateway(ctx context.Context, p *v1alpha1.CryptoMigra
 }
 
 // GeneratedListeners lists the filter chains that Envoy Gateway v1.10 generates
-// on the port of the target listener: one chain per programmed HTTPS listener
-// of the port, in Gateway order, named <namespace>/<gateway>/<listener>. The
-// xDS Listener takes the name of the first listener on the port, and the QUIC
-// Listener adds "-quic".
-func GeneratedListeners(gw *gwapiv1.Gateway, target *gwapiv1.Listener, quic bool) []xds.Listener {
+// on a port: one chain per programmed HTTPS listener of the port, in Gateway
+// order, named <namespace>/<gateway>/<listener>. The xDS Listener takes the
+// name of the first listener on the port, and the QUIC Listener adds "-quic"
+// and has the same chains. It returns nothing for a port without a programmed target.
+func GeneratedListeners(gw *gwapiv1.Gateway, port gwapiv1.PortNumber, targets []gwapiv1.SectionName, quic bool) []xds.Listener {
 	var chains []xds.Chain
 	first := ""
 	for _, l := range gw.Spec.Listeners {
-		if l.Port != target.Port || !listenerProgrammed(gw, l.Name) {
+		if l.Port != port || !listenerCondition(gw, l.Name, gwapiv1.ListenerConditionProgrammed) {
 			continue
 		}
 		name := gw.Namespace + "/" + gw.Name + "/" + string(l.Name)
@@ -218,7 +236,10 @@ func GeneratedListeners(gw *gwapiv1.Gateway, target *gwapiv1.Listener, quic bool
 		if l.Hostname != nil && *l.Hostname != "*" {
 			h = string(*l.Hostname)
 		}
-		chains = append(chains, xds.Chain{Name: name, Hostname: h, Target: l.Name == target.Name})
+		chains = append(chains, xds.Chain{Name: name, Hostname: h, Target: slices.Contains(targets, l.Name)})
+	}
+	if !slices.ContainsFunc(chains, func(c xds.Chain) bool { return c.Target }) {
+		return nil
 	}
 	out := []xds.Listener{{Name: first, Chains: chains}}
 	if quic {
@@ -227,10 +248,10 @@ func GeneratedListeners(gw *gwapiv1.Gateway, target *gwapiv1.Listener, quic bool
 	return out
 }
 
-func listenerProgrammed(gw *gwapiv1.Gateway, name gwapiv1.SectionName) bool {
+func listenerCondition(gw *gwapiv1.Gateway, name gwapiv1.SectionName, condition gwapiv1.ListenerConditionType) bool {
 	for _, ls := range gw.Status.Listeners {
 		if ls.Name == name {
-			return meta.IsStatusConditionTrue(ls.Conditions, string(gwapiv1.ListenerConditionProgrammed))
+			return meta.IsStatusConditionTrue(ls.Conditions, string(condition))
 		}
 	}
 	return false
@@ -286,26 +307,24 @@ func clientTrafficPolicies(all []unstructured.Unstructured, gw *gwapiv1.Gateway,
 	return whole
 }
 
-// clientTraffic reads the ClientTrafficPolicies: whether the target listener
-// serves HTTP/3, and the policy that makes its port accept the PROXY protocol.
-// All listeners of a port share one Envoy listener, and Envoy Gateway adds the
-// PROXY protocol filter to it when any of them asks for it.
-func (r *Reconciler) clientTraffic(ctx context.Context, gw *gwapiv1.Gateway, target *gwapiv1.Listener) (http3 bool, proxyProtocol string, err error) {
+// clientTraffic reads the ClientTrafficPolicies: whether a port serves HTTP/3,
+// and the policy that makes it accept the PROXY protocol. All listeners of a
+// port share one Envoy listener, and Envoy Gateway turns on both settings for
+// all of them when any of them asks for it.
+func (r *Reconciler) clientTraffic(ctx context.Context, gw *gwapiv1.Gateway, port gwapiv1.PortNumber) (http3 bool, proxyProtocol string, err error) {
 	list := &unstructured.UnstructuredList{}
 	list.SetAPIVersion("gateway.envoyproxy.io/v1alpha1")
 	list.SetKind("ClientTrafficPolicyList")
 	if err := r.Client.List(ctx, list); err != nil {
 		return false, "", fmt.Errorf("list ClientTrafficPolicies: %w", err)
 	}
-	for _, ctp := range clientTrafficPolicies(list.Items, gw, target.Name) {
-		_, ok, _ := unstructured.NestedMap(ctp.Object, "spec", "http3")
-		http3 = http3 || ok
-	}
 	for _, l := range gw.Spec.Listeners {
-		if l.Port != target.Port {
+		if l.Port != port {
 			continue
 		}
 		for _, ctp := range clientTrafficPolicies(list.Items, gw, l.Name) {
+			_, ok, _ := unstructured.NestedMap(ctp.Object, "spec", "http3")
+			http3 = http3 || ok
 			_, settings, _ := unstructured.NestedMap(ctp.Object, "spec", "proxyProtocol")
 			enabled, _, _ := unstructured.NestedBool(ctp.Object, "spec", "enableProxyProtocol")
 			if settings || enabled {

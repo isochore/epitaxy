@@ -97,6 +97,9 @@ Envoy Gateway generates the listener, and the operator patches the result. Envoy
 - Envoy requires a threshold below the modulo. At weight 0, the operator removes the canary match instead.
 - The certificate reference needs `initial_fetch_timeout: 0s`. After its default of 15 s, Envoy opens the listener without a certificate, reports that it is ready, and resets each handshake.
 - The access log cluster needs an explicit maximum version of TLS 1.3, because Envoy limits a client to TLS 1.2 by default.
+- All target listeners of a policy are in one patch, and the patch of a second policy would use the same indexes. The conflict key is therefore the Gateway and not the listener. The certificate broker also needs this key, because it accepts one policy for each pod.
+- Envoy Gateway turns on HTTP/3 and the PROXY protocol for a port when one listener of the port asks for it. The operator therefore reads both settings for each port.
+- A target listener that is not programmed has no filter chain. The operator leaves it out, so the others keep their rollback, and reports the step as not programmed.
 - A PROXY protocol listener is not possible. Envoy hashes the address in the header, and the probe sees the address of the load balancer, so the cohorts would mix.
 
 A new minor version of Envoy Gateway needs a run of `test/interop-matrix/cohort-hash` and `make kind-smoke`. Then change `SupportedEnvoyGatewayMinors` in `internal/xds`.

@@ -407,6 +407,7 @@ func (r *Reconciler) blocked(ctx context.Context, p *v1alpha1.CryptoMigrationPol
 		return reconcile.Result{}, true, err
 	}
 	if older != "" {
+		st.TargetPodSelector = nil // the certificate broker accepts exactly one policy for a pod
 		meta.SetStatusCondition(&st.Conditions, cond(p, now, CondConflict, metav1.ConditionTrue, "SelectedByOlderPolicy", "policy "+older+" selects "+t.key))
 		res, err := r.writeStatus(ctx, p, orig, reconcile.Result{RequeueAfter: maxRequeue})
 		return res, true, err

@@ -181,6 +181,8 @@ An empty list means that no TLS, QUIC or SSH handshake occurred, or that telemet
 
 You can upgrade during a rollout. The stage and the generation are in the status of the policy, and the agents keep their fence on disk. The breaker windows start again, so the current step needs new evidence.
 
+Earlier versions read only the first Gateway in `targetRefs`. When a policy names more listeners, it moves all of them after the upgrade. Remove the ones that must not change.
+
 ## Uninstall
 
 Pods with a `csi.valence.io` volume cannot terminate without the agent, and a changed route stays changed without the operator. Remove the uses first.

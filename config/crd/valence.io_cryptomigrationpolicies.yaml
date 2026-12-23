@@ -426,7 +426,9 @@ spec:
                   rule: self.fips140ComplianceMode != 'StrictSp80056C' || self.preferredTlsGroups.exists(g,
                     g in ['SecP256r1MLKEM768', 'SecP384r1MLKEM1024'])
               targetRefs:
-                description: The Gateway and listener (sectionName) for DownstreamListenerWeighted.
+                description: |-
+                  The listeners (sectionName) for DownstreamListenerWeighted, all of one Gateway in the namespace of
+                  the policy. A Gateway has at most one policy.
                 items:
                   description: |-
                     LocalPolicyTargetReferenceWithSectionName identifies an API object to apply a
@@ -477,6 +479,7 @@ spec:
                   - kind
                   - name
                   type: object
+                maxItems: 64
                 type: array
               workloadSelector:
                 description: |-
@@ -536,6 +539,9 @@ spec:
             - message: ControlPlanePodCertificateRequest requires ReplicaCanary
               rule: self.credentialBindings.deliveryMode != 'ControlPlanePodCertificateRequest'
                 || self.rolloutStrategy.executionMode == 'ReplicaCanary'
+            - message: only DownstreamListenerWeighted uses targetRefs
+              rule: '!has(self.targetRefs) || size(self.targetRefs) == 0 || self.rolloutStrategy.executionMode
+                == ''DownstreamListenerWeighted'''
           status:
             description: The progress of the rollout. The operator writes it.
             properties:

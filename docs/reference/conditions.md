@@ -16,14 +16,15 @@ The condition message gives the names and the numbers for your case.
 | `Resolved` | True | The operator found the target. | Nothing. |
 | `ProtectedNamespace` | False | The policy is in a protected namespace. | Move the workload and the policy to another namespace. |
 | `UnsupportedExecutionMode` | False | The operator does not know the execution mode. | Set a supported `executionMode`. |
-| `SectionNameRequired` | False | The Gateway `targetRef` has no listener name. | Set `targetRef.sectionName`. |
-| `GatewayRequired` | False | `DownstreamListenerWeighted` has no Gateway target. | Set `targetRef` to a Gateway. |
+| `SectionNameRequired` | False | An entry of `targetRefs` has no listener name. | Set its `sectionName`. |
+| `GatewayRequired` | False | `DownstreamListenerWeighted` has no Gateway target, or an entry of `targetRefs` is not a Gateway. | Name only listeners of one Gateway in `targetRefs`. |
+| `MultipleGateways` | False | `targetRefs` names two Gateways. | Create one policy for each Gateway. |
 | `WorkloadSelectorRequired` | False | The execution mode needs a workload selector. | Set `workloadSelector`. |
 | `InvalidWorkloadSelector` | False | The selector is empty or not valid. | Set a selector that selects one Deployment. |
 | `WorkloadNotFound` | False | No Deployment matches the selector. | Correct the selector, or create the Deployment. |
 | `MultipleWorkloads` | False | More than one Deployment matches the selector. Canary Deployments of Valence do not count. | Make the selector match one Deployment. |
-| `GatewayNotFound` | False | The Gateway does not exist. | Correct `targetRef`, or create the Gateway. |
-| `ListenerNotFound` | False | The Gateway has no listener with that name. | Correct `targetRef.sectionName`. |
+| `GatewayNotFound` | False | The Gateway does not exist. | Correct `targetRefs`, or create the Gateway. |
+| `ListenerNotFound` | False | The Gateway has no listener with that name. | Correct the `sectionName`. |
 | `UnsupportedListener` | False | The listener is not HTTPS with TLS termination. | Target an HTTPS listener in `Terminate` mode. |
 | `HTTPRouteRuleUnsupported` | False | A route rule has two baseline Services, or has other backends next to the baseline Service. | Split the route rule, so that it has one backend. |
 
@@ -32,7 +33,7 @@ The condition message gives the names and the numbers for your case.
 | Reason | Status | What happened | What you do |
 |---|---|---|---|
 | `NoConflict` | False | No other policy selects the target. | Nothing. |
-| `SelectedByOlderPolicy` | True | An older policy selects the same target. | Delete one of the two policies. |
+| `SelectedByOlderPolicy` | True | An older policy selects the same Deployment or the same Gateway, also when it names another listener. | Delete one of the two policies. For a Gateway, name all listeners in one policy. |
 
 ## `Progressing`
 

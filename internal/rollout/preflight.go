@@ -25,7 +25,6 @@ import (
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -289,15 +288,15 @@ func sdsSecretReference(p *v1alpha1.CryptoMigrationPolicy, t *target) check {
 	if p.Spec.CredentialBindings.DeliveryMode != EnvoySds {
 		return fail("DeliveryModeUnsupported", Downstream+" needs deliveryMode EnvoySds")
 	}
-	if t.listener.TLS == nil || len(t.listener.TLS.CertificateRefs) == 0 {
-		return fail("NoCertificateRef", "the listener has no certificateRefs")
-	}
-	for _, ls := range t.gateway.Status.Listeners {
-		if ls.Name == t.listener.Name && meta.IsStatusConditionTrue(ls.Conditions, string(gwapiv1.ListenerConditionResolvedRefs)) {
-			return pass("the listener references its certificate and reports ResolvedRefs=True")
+	for _, l := range t.targets {
+		if len(l.TLS.CertificateRefs) == 0 {
+			return fail("NoCertificateRef", "listener "+string(l.Name)+" has no certificateRefs")
+		}
+		if !listenerCondition(t.gateway, l.Name, gwapiv1.ListenerConditionResolvedRefs) {
+			return fail("RefsNotResolved", "listener "+string(l.Name)+" does not report ResolvedRefs=True")
 		}
 	}
-	return fail("RefsNotResolved", "the listener does not report ResolvedRefs=True")
+	return pass("each listener references its certificate and reports ResolvedRefs=True")
 }
 
 // runtimeGroups fails when the pod template or a running pod of the target
