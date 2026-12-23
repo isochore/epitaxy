@@ -101,6 +101,7 @@ These cases are known and accepted:
 | The first answer of the server has exactly 2 bytes and the connection closes | Server alert |
 | A session ticket after the client flight | `OK`, because the server accepted the Finished |
 | A session ticket in the first server flight | It does not count |
+| The client closes before the server answers its Finished, for example a port check of a distant server | Unknown, so the inventory does not list the key exchange |
 | TLS 1.2 | `OK` needs a ChangeCipherSpec and a Finished in both directions |
 
 ## QUIC

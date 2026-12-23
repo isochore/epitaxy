@@ -32,7 +32,7 @@ A handshake has one outcome. The circuit breakers count outcomes, so their defin
 | `abort_server_alert` | The server stopped the handshake with an alert. | Yes |
 | `abort_close` | One side closed or reset the connection during the handshake. | Yes |
 | `blocked` | The kernel guard of Valence dropped the connection. | No, it is not counted |
-| `unknown` | The sensor lost track, for example because the connection timed out or was older than the sensor. | No, it is not counted |
+| `unknown` | The sensor cannot tell. The connection timed out, it was older than the sensor, or the client closed it before the first answer of the server. The inventory does not list its key exchange. | No, it is not counted |
 
 TLS 1.3 encrypts alerts after the ServerHello. The sensor recognizes such an alert by its size and its position, and reports the description 255.
 A first response of two bytes in its own record has the same size as an alert, and the sensor then reports a server alert. HTTP servers do not send such a response.
