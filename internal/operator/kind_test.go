@@ -619,6 +619,37 @@ func envoyPatch(t *testing.T, k kube, c client.Client) {
 	if status, _, _ := unstructured.NestedMap(epp.Object, "status"); !strings.Contains(fmt.Sprint(status), "no jsonPointers were found") {
 		t.Errorf("the patch does not report the certificate source: %v", status)
 	}
+
+	// The way back: the listener gets a Secret that no other listener uses, then the policy goes away. If the
+	// patch had changed the source of this Secret, Envoy would take a new subscription now, Envoy Gateway
+	// would not send the Secret again, and Envoy would open the listener without it after 15 s.
+	crt, key := selfSigned(t, "way-back", "pay.smoke.example")
+	k.run("delete", "secret", "-n", "smoke", "way-back", "--ignore-not-found")
+	k.run("create", "secret", "tls", "way-back", "-n", "smoke", "--cert="+writeTemp(t, crt), "--key="+writeTemp(t, key))
+	k.run("patch", "gateway", "edge", "-n", "smoke", "--type=json", "-p", `[{"op":"replace","path":"/spec/listeners/0/tls/certificateRefs/0/name","value":"way-back"}]`)
+	served := func() (string, error) {
+		conn, err := tls.Dial("tcp", target, &tls.Config{ServerName: "pay.smoke.example", InsecureSkipVerify: true, MinVersion: tls.VersionTLS13}) //nolint:gosec // the test reads which certificate Envoy serves
+		if err != nil {
+			return "", err
+		}
+		defer func() { _ = conn.Close() }()
+		return conn.ConnectionState().PeerCertificates[0].Subject.CommonName, nil
+	}
+	poll(t, time.Minute, "Envoy serves the Secret of the way back", func() (bool, string) {
+		cn, err := served()
+		return cn == "way-back", fmt.Sprint(cn, err)
+	})
+	if err := c.Delete(ctx, epp); err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(40 * time.Second); time.Now().Before(end); time.Sleep(500 * time.Millisecond) {
+		if cn, err := served(); cn != "way-back" {
+			t.Fatalf("after the deletion of the patch, Envoy serves %q: %v", cn, err)
+		}
+	}
+	if l := listeners(t, base)[gen[0].Name]; bytes.Contains(l, []byte("consistent_hashing")) {
+		t.Errorf("the listener keeps the patch: %s", l)
+	}
 }
 
 func broker(t *testing.T, cfg *rest.Config, c client.Client, scheme *runtime.Scheme) {
