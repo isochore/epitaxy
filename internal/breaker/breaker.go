@@ -9,7 +9,13 @@ import (
 	"time"
 )
 
-const z95OneSided = 1.6448536269514722
+const (
+	z95OneSided = 1.6448536269514722
+	// Below MinCanary, a trip needs these stricter values. TestFalseTripsBelowTheMinimumSample
+	// measures the rate of false trips that they leave.
+	zEarly           = 4
+	minEarlyFailures = 5
+)
 
 type Counts struct{ Handshakes, Failures uint64 }
 
@@ -60,7 +66,8 @@ type Breaker struct {
 }
 
 // Evaluate runs once per closed slice on the window sums of the current generation.
-// The reason names the bound that decided a Hold or Trip verdict.
+// The reason names the bound that decided a Hold or Trip verdict. Below MinCanary the verdict is
+// Trip or NotEnoughData: a pass needs the full sample, and strong evidence of failure does not.
 func (b *Breaker) Evaluate(now time.Time, base, canary Counts) (Verdict, string) {
 	if base.Handshakes >= b.P.MinBaseline {
 		p := float64(base.Failures) / float64(base.Handshakes)
@@ -69,19 +76,42 @@ func (b *Breaker) Evaluate(now time.Time, base, canary Counts) (Verdict, string)
 		}
 		b.ewma, b.ewmaAt, b.hasEWMA = p, now, true
 	}
-	if canary.Handshakes == 0 || canary.Handshakes < b.P.MinCanary {
+	if canary.Handshakes == 0 {
 		return NotEnoughData, ""
 	}
-	k1, n1 := float64(canary.Failures), float64(canary.Handshakes)
-	l1, _ := wilson(k1, n1, z95OneSided)
+	if canary.Handshakes >= b.P.MinCanary {
+		trip, reason := b.compare(now, base, canary, z95OneSided)
+		return verdict(trip), reason
+	}
+	if canary.Failures < minEarlyFailures {
+		return NotEnoughData, ""
+	}
+	trip, reason := b.compare(now, base, canary, zEarly)
+	// Without a full baseline the absolute ceiling decides, and clients that always fail can be
+	// above it. The few baseline handshakes show such clients too.
+	if reason == ReasonAbsoluteCeiling && base.Handshakes > 0 {
+		trip = trip && b.worse(base, canary, zEarly)
+	}
+	if !trip {
+		return NotEnoughData, ""
+	}
+	return Trip, reason
+}
+
+func (b *Breaker) compare(now time.Time, base, canary Counts, z float64) (trip bool, reason string) {
+	l1, _ := wilson(float64(canary.Failures), float64(canary.Handshakes), z)
 	switch {
 	case base.Handshakes >= b.P.MinBaseline:
-		return verdict(moverLower(k1, n1, float64(base.Failures), float64(base.Handshakes), z95OneSided) > b.P.MaxExcess), ReasonClusterBound
+		return b.worse(base, canary, z), ReasonClusterBound
 	case b.hasEWMA && now.Sub(b.ewmaAt) <= b.P.EWMAMaxAge:
-		return verdict(l1-b.ewma > b.P.MaxExcess), ReasonEwmaBound // the pinned baseline is a known constant, not a sample
+		return l1-b.ewma > b.P.MaxExcess, ReasonEwmaBound // the pinned baseline is a known constant, not a sample
 	default:
-		return verdict(l1 > b.P.MaxAbsolute), ReasonAbsoluteCeiling
+		return l1 > b.P.MaxAbsolute, ReasonAbsoluteCeiling
 	}
+}
+
+func (b *Breaker) worse(base, canary Counts, z float64) bool {
+	return moverLower(float64(canary.Failures), float64(canary.Handshakes), float64(base.Failures), float64(base.Handshakes), z) > b.P.MaxExcess
 }
 
 func verdict(trip bool) Verdict {

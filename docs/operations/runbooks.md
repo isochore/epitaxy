@@ -310,7 +310,7 @@ kubectl get apiservice v1alpha1.agility.valence.io \
 
 ## Stop a migration
 
-- To hold a policy at its current step, raise `minCanarySampleHandshakes` to a number that the canary doesn't reach. The canary continues to serve its share.
+- To hold a policy at its current step, raise `minCanarySampleHandshakes` to a number that the canary doesn't reach. The canary continues to serve its share, and the breaker can still stop it.
 - To go back, delete the policy. This works in each stage.
 
   ```sh

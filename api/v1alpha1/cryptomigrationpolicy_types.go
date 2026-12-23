@@ -188,7 +188,8 @@ type CanaryRolloutSpec struct {
 	// +optional
 	// +kubebuilder:default="30m"
 	StepSoakDuration metav1.Duration `json:"stepSoakDuration,omitzero"`
-	// Canary handshakes in the breaker window that the breaker needs before it can judge. The default is 500.
+	// Canary handshakes in the breaker window that a step needs before it can pass. With fewer handshakes,
+	// the breaker trips only on clear evidence of failure. The default is 500.
 	// +optional
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:default=500

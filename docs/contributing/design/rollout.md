@@ -123,11 +123,10 @@ The Newcombe lower bound of the difference `p1 - p2`:
 L = (p1 - p2) - sqrt((p1 - l1)² + (u2 - p2)²)
 ```
 
-The first condition that applies decides:
+The first condition that applies decides. The canary has at least `minCanarySampleHandshakes` here:
 
 | Condition | Trip | Reason |
 | :--- | :--- | :--- |
-| The canary has too few handshakes | Never | |
 | The baseline has enough handshakes | `L > maxExcess` | `ClusterBound` |
 | The baseline average `a` is recent enough | `l1 - a > maxExcess` | `EwmaBound` |
 | Otherwise | `l1 > maxAbsolute` | `AbsoluteCeiling` |
@@ -139,6 +138,29 @@ The test of the bound reproduces a published example of Newcombe (1998): 56 of 7
 The evaluation runs each second on overlapping windows. The error probability of one evaluation is therefore not the probability of a false trip in a rollout. The bound has no correction for this. The margin is `maxExcess`, and the cost of a false trip is a stopped canary.
 
 `TestFalseTrips` measures the effect with a healthy canary and 40 soaks of 30 minutes. With 0.1 percent of failures in both cohorts, no soak trips. With 2 percent, 3 soaks trip.
+
+### Below the minimum sample
+
+A canary with fewer than `minCanarySampleHandshakes` can trip but not pass. The same table decides, with three differences:
+
+- The canary has at least 5 failures.
+- `z` is 4.
+- Under `AbsoluteCeiling`, `L > maxExcess` must be true also, as soon as the baseline has one handshake.
+
+`TestFalseTripsBelowTheMinimumSample` gives the reason for these values. It simulates healthy canaries for 30 minutes, with 0.2 to 100 handshakes per second and different weights. The table has the largest rate of false trips over all traffic patterns.
+
+| Failure rate of both cohorts | 5 failures, `z` = 1.6449 | 5 failures, `z` = 4 |
+| :--- | :--- | :--- |
+| 0% | 0% | 0% |
+| 1% | 25% | 0.9% |
+| 5% | 62% | 1.1% |
+| 20% | 72% | 1.1% |
+
+A larger number of failures does not replace the stricter `z`: with 30 failures and `z` = 1.6449, 65 percent of the canaries still trip at a failure rate of 20 percent. The number removes the trips from one or two failures in a handful of handshakes. With 1 failure and `z` = 4, up to 10 percent trip.
+The cost is small. A canary that fails every handshake trips at the fifth failure when there is a full baseline or an average. When both cohorts have a small sample, it trips at the seventh failure in a step of 50 percent.
+
+The last difference is for a service that has a full sample in no cohort. Without it, each service with a failure rate above `maxAbsoluteFailureBps` trips, although its baseline fails in the same way.
+One case stays: at a step of 98 percent and in the enforced stages, a new window has no baseline handshake, and the ceiling decides alone. A full sample has the same property. The operator of such a service raises `maxAbsoluteFailureBps`.
 
 ### Cost of an attack
 

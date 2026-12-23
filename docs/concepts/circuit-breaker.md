@@ -22,8 +22,10 @@ Each second, the operator evaluates the counters of the last `breakerWindow`. Le
 
 ```mermaid
 flowchart TD
-  a{Canary has minCanarySampleHandshakes?} -- no --> w[Wait]
-  a -- yes --> b{Baseline has minBaselineSampleHandshakes?}
+  a{Canary has minCanarySampleHandshakes?} -- yes --> b{Baseline has minBaselineSampleHandshakes?}
+  a -- no --> s{Canary has 5 failures?}
+  s -- no --> w[Wait]
+  s -- "yes: the same comparisons with a stricter confidence" --> b
   b -- yes --> c[Compare the two cohorts]
   b -- no --> d{Baseline average younger than baselineEwmaMaxAge?}
   d -- yes --> e[Compare the canary with the average]
@@ -46,6 +48,9 @@ The bound has two effects that you can observe:
 - With few handshakes, only a large difference trips. With many handshakes, a small one is enough.
 - A trip means that a difference exists. The absence of a trip does not prove that no difference exists; it can also mean too little traffic. For this reason, a step needs `minCanarySampleHandshakes` before it can pass.
 
+A trip does not need `minCanarySampleHandshakes`. With fewer handshakes, the breaker trips when the canary has at least 5 failures and the difference is clear with a stricter confidence.
+A canary that fails every handshake therefore stops after 5 to 10 failures, also in a service with little traffic. A canary with fewer than 5 handshakes in `breakerWindow` never trips. Raise `breakerWindow` for such a service.
+
 An example with the default excess of 30 basis points (0.3 percent), cohorts of equal size and a baseline without failures: a canary with 500 handshakes trips at 6 failures (1.2 percent), and a canary with 50,000 handshakes trips at 171 failures (0.34 percent).
 
 ### Why a baseline average
@@ -63,7 +68,7 @@ An HTTP error does not count. A handshake that the kernel guard blocked does not
 A limit for each client prefix protects the statistics. One broken client that connects 1,000 times per second gives at most 50 handshakes and 5 failures per second and node.
 The limit does not prevent an attack. With the default values, failures from one prefix can stop the rollout of a service with up to 1,000 handshakes per second. The result is the safe state, and you decide when the rollout continues. See the [threat table](security-model.md#threats).
 
-A service with little traffic is also sensitive to scanners at the last step. Use a last step below 98 for it, so that the baseline shows the same failures.
+A service with little traffic is more sensitive. Five failures from one client can stop a step that has no other canary traffic. It is also sensitive to scanners at the last step. Use a last step below 98 for it, so that the baseline shows the same failures.
 
 ## The local fuse
 
@@ -107,6 +112,6 @@ A trip report that arrives after the stage changed belongs to an old generation.
 | You want | Change | Side effect |
 | :--- | :--- | :--- |
 | Faster detection | Lower `breakerWindow` | Fewer samples, so a step waits longer for evidence |
-| A rollout for a service with little traffic | Lower `minCanarySampleHandshakes` | Only large failures trip |
+| A rollout for a service with little traffic | Lower `minCanarySampleHandshakes` | A step passes with less evidence, so only large failures stop it |
 | Fewer trips from a known bad client group | Raise `maxExcessAlertBps` | You accept this share of failing clients |
 | More protection at the last step | Use a last step below 98 | The baseline keeps enough traffic for a comparison |

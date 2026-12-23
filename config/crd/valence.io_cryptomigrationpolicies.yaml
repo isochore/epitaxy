@@ -322,8 +322,9 @@ spec:
                     type: integer
                   minCanarySampleHandshakes:
                     default: 500
-                    description: Canary handshakes in the breaker window that the
-                      breaker needs before it can judge. The default is 500.
+                    description: |-
+                      Canary handshakes in the breaker window that a step needs before it can pass. With fewer handshakes,
+                      the breaker trips only on clear evidence of failure. The default is 500.
                     format: int64
                     minimum: 1
                     type: integer
