@@ -16,9 +16,11 @@ The installation changes no workload. Valence starts with the inventory, and a w
 | Envoy Gateway | v1.10 with Gateway API v1.4, only for policies on a Gateway |
 | Helm | 3 or 4, with OCI support |
 
-On Google Kubernetes Engine (GKE), use a Standard cluster without Dataplane V2. On private nodes, the webhooks need no additional firewall rule. Valence is not tested with Dataplane V2.
+On Google Kubernetes Engine (GKE), use a Standard cluster. On private nodes, the webhooks need no additional firewall rule.
 
-Nodes with SELinux are not tested.
+GKE Dataplane V2 works, but Google [does not support custom eBPF programs](https://docs.cloud.google.com/kubernetes-engine/docs/concepts/dataplane-v2) on its nodes. All end-to-end tests passed with GKE 1.37.3 on Container-Optimized OS. Test each new GKE version in a separate cluster first, because Google can change its own programs. If you need the support of Google, use a cluster without Dataplane V2.
+
+Nodes with SELinux in enforcing mode work. The test used one node with Rocky Linux 10.3, CRI-O 1.37 and container-selinux 2.250. Other distributions, and containerd with SELinux, are not tested.
 
 The agent runs a privileged container, and the probe needs `CAP_BPF` and `CAP_NET_ADMIN`. A cluster with Pod Security Admission must permit this in `valence-system`.
 The [security model](../concepts/security-model.md) lists all privileges.

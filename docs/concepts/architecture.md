@@ -117,4 +117,4 @@ Kubernetes objects of the rollout, for example the canary Deployment and the rou
 | Linux 5.15 with BTF and cgroup v2 | The eBPF programs use CO-RE and attach to the cgroup root. |
 | Gateway API v1.4, Envoy Gateway v1.10, Envoy 1.39 | Valence patches the listener through `EnvoyPatchPolicy` and delivers keys through an SDS reference. |
 | cert-manager v1.22 | It signs all certificates. The gate `MLDSAPrivateKeys` gives it ML-DSA keys. |
-| On GKE: Standard clusters without Dataplane V2 | The probe attaches programs to the cgroup root. Valence is not tested with Dataplane V2, and Autopilot does not permit the privileges. |
+| On GKE: Standard clusters | Autopilot does not permit the privileges. With Dataplane V2, the programs of the probe run next to those of Cilium, but Google does not support custom eBPF programs there. |

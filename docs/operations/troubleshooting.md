@@ -46,7 +46,7 @@ No `WorkloadCryptoSummary` exists after two minutes. Follow the data from its so
    curl -s localhost:9090/metrics | grep -E 'valence_tls_handshakes_total|valence_probe_dropped_total'
    ```
 
-   - No line for handshakes: the probe of this node sees no traffic. Check that you look at the node of your pod. GKE Dataplane V2 is not tested.
+   - No line for handshakes: the probe of this node sees no traffic. Check that you look at the node of your pod.
    - Lines with `reason="owner_unknown"`: the probe does not find the pod of an address. Check that it can list pods.
    - Lines with `reason` starting with `telemetry_`: the engine does not answer.
 

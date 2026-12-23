@@ -116,4 +116,4 @@ The metric `valence_tls_handshakes_total` counts all handshakes and has no limit
 - A resumed session with a pre-shared key and no key exchange has no group. It counts with `psk_resumed="true"`.
 - TLS in user space without kernel sockets, for example DPDK, is not visible.
 - The probe skips its own connections, so it has no summary. The document of `valence-cbom-engine` names it as a caller.
-- On the client side, a connection to a Service shows the address of the Service, which is no pod. The document of the server names the client, but the document of the client does not name the server. With a network plugin that replaces the address at the socket, for example Cilium without kube-proxy, both name each other.
+- On the client side, a connection to a Service shows the address of the Service, which is no pod. The document of the server names the client, but the document of the client does not name the server. With a network plugin that replaces the address at the socket, for example Cilium without kube-proxy, both name each other. GKE Dataplane V2 replaces it only for pods in the host network.

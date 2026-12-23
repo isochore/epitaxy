@@ -21,7 +21,10 @@ Give it to the person who approves the installation.
 | Operator | None | Changes Deployments, Services, HTTPRoutes, pods, webhooks. Reads EndpointSlices. Creates `CertificateRequest`. Secrets in `valence-system` only | The cluster: it can patch Deployments in every namespace. It also signs certificates for the pods of each policy |
 | API server | None | Token and access reviews. No Secrets | False answers for `LiveCBOM` |
 
-The probe runs without an AppArmor profile, because the default profile denies writes to the BPF file system. It has the SELinux type `spc_t`, because the usual type `container_t` may not load BPF programs. The two capabilities, the seccomp profile and the read-only root file system confine the probe. Nodes with SELinux are not tested.
+The probe runs without an AppArmor profile, because the default profile denies writes to the BPF file system. It has the SELinux type `spc_t`, because the usual type `container_t` may not load BPF programs. The two capabilities, the seccomp profile and the read-only root file system confine the probe. With `container_t`, SELinux denies `map_create` and `prog_load`, and the probe stops.
+
+On a node with SELinux, a `csi.valence.io` volume gets the label of its pod, with the categories of the pod. A container of another pod cannot read the private key, even when it reaches the directory of the volume on the node.
+The kubelet sets this label only on a volume without `readOnly: true`. The volume that the webhook adds has read-only mounts instead. Do the same in your own manifests: with `readOnly: true` on the volume, each container that reaches the directory can read the key.
 
 The chart tests compare the rendered privileges with two lists: [`privileges.txt`](../../charts/valence/testdata/privileges.txt) for the default installation and [`privileges-deep-discovery.txt`](../../charts/valence/testdata/privileges-deep-discovery.txt) with deep discovery.
 A change in a later version is visible in the difference of these files.
