@@ -512,4 +512,31 @@ func TestWalkPodsWithExistingCertificate(t *testing.T) {
 	if n := certificateRequests(t, ns); n != 0 {
 		t.Errorf("%d CertificateRequests for a policy that keeps its certificate", n)
 	}
+
+	// A second policy finds no canary Deployment, but the operator still owns the replicas of the target.
+	ctx := context.Background()
+	old := get(t, key)
+	if err := admin.Delete(ctx, old); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, 60*time.Second, func() bool {
+		_ = kube.Settle(ctx, ns)
+		return apierrors.IsNotFound(admin.Get(ctx, key, &v1alpha1.CryptoMigrationPolicy{}))
+	})
+	canary := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "shop-valence-canary"}}
+	if err := admin.Delete(ctx, canary); err != nil {
+		t.Fatal(err)
+	}
+	create(t, &v1alpha1.CryptoMigrationPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: key.Name}, Spec: old.Spec})
+	waitUntil(t, 60*time.Second, func() bool {
+		_ = kube.Settle(ctx, ns)
+		return meta.IsStatusConditionTrue(get(t, key).Status.Conditions, rollout.CondDataPlaneProgrammed)
+	})
+	var target appsv1.Deployment
+	if err := admin.Get(ctx, client.ObjectKey{Namespace: ns, Name: "shop"}, &target); err != nil {
+		t.Fatal(err)
+	}
+	if *target.Spec.Replicas != 4 {
+		t.Errorf("%d replicas with a second policy, want 4", *target.Spec.Replicas)
+	}
 }

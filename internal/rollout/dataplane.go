@@ -343,6 +343,9 @@ func (r *Reconciler) applyTarget(ctx context.Context, d *appsv1.Deployment, mana
 		return nil
 	}
 	spec := appsv1ac.DeploymentSpec()
+	if !manageReplicas && ownsReplicas(d) {
+		manageReplicas, n = true, replicas(d)
+	}
 	if manageReplicas {
 		spec.WithReplicas(n)
 	}
@@ -361,6 +364,16 @@ func (r *Reconciler) applyTarget(ctx context.Context, d *appsv1.Deployment, mana
 		return fmt.Errorf("apply target Deployment: %w", err)
 	}
 	return nil
+}
+
+// ownsReplicas reports whether an earlier canary, also one of a deleted policy, gave spec.replicas to the
+// operator. An apply without the field would then remove it, and the API server sets 1. A change by an
+// autoscaler or a user takes the ownership away.
+func ownsReplicas(d *appsv1.Deployment) bool {
+	return slices.ContainsFunc(d.ManagedFields, func(f metav1.ManagedFieldsEntry) bool {
+		return f.Manager == string(fieldOwner) && f.Operation == metav1.ManagedFieldsOperationApply &&
+			f.FieldsV1 != nil && strings.Contains(f.FieldsV1.GetRawString(), `"f:replicas"`)
+	})
 }
 
 func rolledOut(d *appsv1.Deployment) bool {
