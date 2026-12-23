@@ -240,6 +240,8 @@ type CanaryRolloutSpec struct {
 	// +kubebuilder:default=5
 	CallerPrefixAlertCap int32 `json:"callerPrefixAlertCap,omitempty"`
 	// Distinct caller prefixes with failures on one node that trip the local fuse. The default is 8.
+	// A trip in the ML-DSA stages restores the classical certificate on the node; in the hybrid stages it is
+	// only a report to the operator.
 	// +optional
 	// +kubebuilder:validation:Minimum=3
 	// +kubebuilder:default=8

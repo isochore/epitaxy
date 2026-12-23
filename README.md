@@ -26,7 +26,7 @@ The [overview](docs/overview.md) describes the problem and the limits of Valence
 - **Inventory without changes to workloads.** An eBPF sensor on each node reads TLS, QUIC and SSH handshakes. It doesn't terminate connections or decrypt application data.
 - **Signed CBOM for each workload.** Valence writes a CycloneDX 1.7 cryptography bill of materials, signs it and stores it in your OCI registry. You read it with `kubectl get livecboms`.
 - **Canary rollout.** A `CryptoMigrationPolicy` moves an Envoy Gateway listener, a Gateway backend or a Deployment to hybrid key exchange, and optionally to ML-DSA certificates.
-- **Automatic rollback.** A circuit breaker compares the canary with the baseline. A local fuse on each node acts without the control plane.
+- **Automatic rollback.** A circuit breaker compares the canary with the baseline. A local fuse on each node replaces a failing ML-DSA certificate without the control plane.
 - **Protection after the migration.** Valence reports downgrades, can reject classical handshakes in the kernel, and denies new uses of an old algorithm after a date that you set.
 
 You can use the inventory alone. The [feature status](docs/overview.md#feature-status) shows what is on by default and what is behind an alpha gate.

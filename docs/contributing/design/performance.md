@@ -16,7 +16,7 @@ The reference environment is a node with Linux 6.6, a network interface of 25 to
 | Decryption of a QUIC Initial packet | Each captured datagram | 20 µs at p99 |
 | Probe memory with 10,000 handshakes in progress | Each node | 256 MiB RSS |
 | Engine memory at the default limits of the model | The leader | 512 MiB RSS |
-| Fallback of the local fuse, from the trip to the SDS push or the rename | Each trip | 250 ms |
+| Fallback of the local fuse, from the trip to the SDS push or the rename | Each trip in an ML-DSA stage | 250 ms |
 | Rollback of the cluster breaker, from the end of the slice to the directive | Each trip | 2 s |
 
 The first row has priority, because it applies to all TCP traffic of the node. A change that adds work before the preamble check needs a measurement.

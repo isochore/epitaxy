@@ -10,10 +10,10 @@ Read it before you change a threshold.
 | Runs in | The operator | The credential agent of each node |
 | Decides from | All nodes, over `breakerWindow` (5 minutes) | One node, over 10 seconds |
 | Finds | Small differences between canary and baseline | A complete failure |
-| Acts by | New weights, then new credentials | Classical credentials on its node, at once |
-| Needs the network | Yes | No |
+| Acts by | New weights, then new credentials | A report to the operator. In `PurePQCCanary` and `PurePQCEnforced`, also the classical certificate on its node, at once |
+| Needs the network | Yes | For the report only |
 
-The cluster breaker is exact and slow. The local fuse is coarse and fast, and it works while the operator is down.
+The cluster breaker is exact and slow. The local fuse is coarse and fast.
 Both use the counters of the probe. No component asks the application.
 
 ## The cluster breaker
@@ -79,7 +79,12 @@ The fuse of a node trips when, within `localEmergencyFuseWindow` (10 seconds):
 
 It counts only aborts after the ServerHello, where the new certificate or the new group is the likely cause.
 
-After a trip, the agent serves the classical certificate under the name of the canary credential on this node. It also reports the trip to the operator. The operator then ends the canary in the whole cluster.
+After a trip, the agent reports it to the operator, and the operator ends the canary in the whole cluster. What the agent does on its own node depends on the stage:
+
+- In `PurePQCCanary` and `PurePQCEnforced`, it serves the classical certificate under the name of the canary credential. New handshakes work again, also while the operator is down.
+- In `HybridCanary`, `HybridEnforced` and `TrustSync`, it changes nothing. Both cohorts have the classical certificate there, and the agent cannot change the groups of Envoy or of a pod. The canary fails until the operator acts on the report. While the operator is down, it continues to fail.
+
+The agent changes a certificate only when it delivers one. With `ExistingCertificate` and `ControlPlanePodCertificateRequest`, each trip is only a report.
 
 A cluster with fewer client prefixes than 8 never trips the fuse. When all your callers are pods, count the pod CIDR prefixes: a `/24` for each node is common. Lower the number for a small cluster; the minimum is 3.
 

@@ -145,7 +145,7 @@ _Appears in:_
 | `baselineEwmaMaxAge` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#duration-v1-meta)_ | Maximum age of the baseline average that the breaker uses when the window has too few baseline<br />handshakes. The default is 30m. | 30m | Optional: \{\} <br /> |
 | `callerPrefixHandshakeCap` _integer_ | Maximum handshakes of one caller address prefix (/24 or /48) that count in one second, so that one caller<br />cannot decide the verdict. The default is 50. | 50 | Minimum: 1 <br />Optional: \{\} <br /> |
 | `callerPrefixAlertCap` _integer_ | Maximum failures of one caller address prefix that count in one second. The default is 5. | 5 | Minimum: 1 <br />Optional: \{\} <br /> |
-| `localEmergencyFuseDistinctPrefixes` _integer_ | Distinct caller prefixes with failures on one node that trip the local fuse. The default is 8. | 8 | Minimum: 3 <br />Optional: \{\} <br /> |
+| `localEmergencyFuseDistinctPrefixes` _integer_ | Distinct caller prefixes with failures on one node that trip the local fuse. The default is 8.<br />A trip in the ML-DSA stages restores the classical certificate on the node; in the hybrid stages it is<br />only a report to the operator. | 8 | Minimum: 3 <br />Optional: \{\} <br /> |
 | `localEmergencyFuseWindow` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#duration-v1-meta)_ | Window in which the local fuse counts failures. The default is 10s. | 10s | Optional: \{\} <br /> |
 | `localEmergencyFuseMinFailureRatioBps` _integer_ | Minimum failure ratio on a node, in basis points, that the local fuse needs to trip. The default is 2000. | 2000 | Maximum: 10000 <br />Minimum: 1 <br />Optional: \{\} <br /> |
 

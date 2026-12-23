@@ -283,8 +283,10 @@ spec:
                     type: string
                   localEmergencyFuseDistinctPrefixes:
                     default: 8
-                    description: Distinct caller prefixes with failures on one node
-                      that trip the local fuse. The default is 8.
+                    description: |-
+                      Distinct caller prefixes with failures on one node that trip the local fuse. The default is 8.
+                      A trip in the ML-DSA stages restores the classical certificate on the node; in the hybrid stages it is
+                      only a report to the operator.
                     format: int32
                     minimum: 3
                     type: integer

@@ -195,6 +195,7 @@ The fuse in the agent reads the outcomes of the probe on the same node. It needs
 - Only an abort after the ServerHello counts. The source then completed a TCP handshake, so its address is real.
 - A success is part of the denominator, and it never removes a failed prefix. Otherwise an attacker or a healthy client could hide a failure.
 - One generation trips at most once.
+- The fallback is a credential slot. In the hybrid stages, the slot of the canary and its fallback are both classical, so the trip only gives a report. The operator then sets the weight to 0. The groups are in the listener of Envoy or in the environment of the pod, and the agent writes neither.
 
 ## Fence
 
@@ -220,7 +221,7 @@ Order inside the lock:
 4. Release the lock. The acknowledgement or the trip report goes to the operator after this point.
 
 The action comes first because a trip must have an effect also with a slow disk. If step 3 fails, the agent stops. A running agent that cannot store its fence would accept an old directive after the next start.
-A crash between steps 1 and 3 loses the state change. After a directive, the operator sends the same directive again. After a trip, the agent serves the canary again until the fuse trips a second time.
+A crash between steps 1 and 3 loses the state change. After a directive, the operator sends the same directive again. After a trip, the agent serves the canary certificate again until the fuse trips a second time.
 
 The acknowledged generation is that of the rollback and not that of the trip. Nodes can trip at different generations, for example when a node still has canary connections during the rollback. An acknowledgement of the first trip only would leave the other node on its fallback without an end.
 The operator puts this value on each later directive, so a node that missed the resume recovers at the next one. A directive that was built before a trip has an older value and cannot enable the canary again.
