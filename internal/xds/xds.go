@@ -153,13 +153,17 @@ func listenerPatches(c Config, l Listener) ([]any, error) {
 	ptr := func(i int, suffix string) *string { s := "/filter_chains/" + strconv.Itoa(i) + suffix; return &s }
 
 	targets := 0
-	for _, ch := range l.Chains {
+	for i, ch := range l.Chains {
 		if !ch.Target {
 			continue
 		}
 		targets++
 		jp := fmt.Sprintf("$.filter_chains[?(@.name=='%s')].filters[?(@.name=='%s' || @.name=='%s')]", ch.Name, hcmFilter, tcpProxyFilter)
 		add(map[string]any{"op": "add", "jsonPath": jp, "path": "/typed_config/access_log/-", "value": accessLog(c)})
+		// Without a limit, a new proxy is not ready before it has its certificate. After the default of
+		// 15 s, Envoy opens the listener without one and resets each handshake. The copies and the
+		// session ticket keys inherit the value.
+		add(map[string]any{"op": "add", "path": *ptr(i, tlsBase+"/common_tls_context/tls_certificate_sds_secret_configs/0/sds_config/initial_fetch_timeout"), "value": "0s"})
 	}
 	if targets == 0 {
 		return nil, fmt.Errorf("listener %s has no chain of the target listener", l.Name)

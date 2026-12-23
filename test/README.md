@@ -86,6 +86,7 @@ Do not write a second test for a behaviour in these tables. Extend the test that
 | Clients reject the canary: the local fuse trips, then the breaker, and the policy waits for the acknowledgement | `failing-canary` | `make e2e E2E_RUN=failing-canary` |
 | A sunset rule past its date denies a new use, and the break-glass group passes | `sunset` | `make e2e E2E_RUN=sunset` |
 | The namespaces that keep the cluster running work with a stopped operator and with expired rules | `lockout` | `make e2e E2E_RUN=lockout` |
+| A new proxy waits for its certificate while the operator is away | `operator-outage` | `make e2e E2E_RUN=operator-outage` |
 | The leaders and the node pods stop during a canary | `failover` | `make e2e E2E_RUN=failover` |
 | `helm upgrade` during a canary | `upgrade` | `make e2e E2E_RUN=upgrade` |
 | `helm uninstall` leaves nothing that answers for a deleted Service, and a new install adopts the CRDs | `uninstall` | `make e2e E2E_RUN=uninstall` |

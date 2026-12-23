@@ -9,9 +9,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -179,6 +181,62 @@ func (c *cluster) leader(t *testing.T, lease string) string {
 	// The operator adds a random suffix to the pod name.
 	name, _, _ := strings.Cut(c.kubectl(t, "get", "lease", lease, "-n", system, "-o", "jsonpath={.spec.holderIdentity}"), "_")
 	return name
+}
+
+// operatorOutage: a proxy that starts while nothing can issue its certificate takes no traffic until
+// the operator is back.
+func operatorOutage(t *testing.T, c *cluster) {
+	c.trust(t)
+	c.apply(t, "gateway.yaml", nil)
+	c.clients(t, "modern", "get", 2, 5, "-addr="+c.ns+".envoy-gateway-system.svc:443", "-name=edge.example.com")
+	c.serving(t, "modern")
+	proxies := func() map[string]bool {
+		var pods corev1.PodList
+		if err := c.List(context.Background(), &pods, client.InNamespace("envoy-gateway-system"),
+			client.MatchingLabels{"gateway.envoyproxy.io/owning-gateway-namespace": c.ns}); err != nil {
+			t.Fatal(err)
+		}
+		ready := map[string]bool{}
+		for _, p := range pods.Items {
+			ready[p.Name] = slices.ContainsFunc(p.Status.Conditions, func(c corev1.PodCondition) bool {
+				return c.Type == corev1.PodReady && c.Status == corev1.ConditionTrue
+			})
+		}
+		return ready
+	}
+	old := proxies()
+
+	t.Cleanup(func() { c.kubectl(t, "scale", "-n", system, "deployment/valence-operator", "--replicas=2") })
+	c.kubectl(t, "scale", "-n", system, "deployment/valence-operator", "--replicas=0")
+	c.kubectl(t, "wait", "--for=delete", "pod", "-l", "app.kubernetes.io/name=valence-operator", "-n", system, "--timeout=60s")
+	for name := range old {
+		c.kubectl(t, "delete", "pod", "-n", "envoy-gateway-system", name, "--timeout=2m")
+		break
+	}
+	since := time.Now()
+	// Envoy waits 15 s for a secret by default.
+	time.Sleep(40 * time.Second)
+	now := proxies()
+	waits := 0
+	for name, ready := range now {
+		if _, known := old[name]; !known && !ready {
+			waits++
+		}
+	}
+	if len(now) != 2 || waits != 1 {
+		t.Errorf("one new proxy must wait for its certificate: ready %v, before the outage %v", now, old)
+	}
+
+	c.kubectl(t, "scale", "-n", system, "deployment/valence-operator", "--replicas=2")
+	c.rolledOut(t, system, "deployment/valence-operator")
+	eventually(t, 2*time.Minute, "two ready proxies", func() error {
+		if now := proxies(); len(now) != 2 || slices.Contains(slices.Collect(maps.Values(now)), false) {
+			return fmt.Errorf("ready %v", now)
+		}
+		return nil
+	})
+	time.Sleep(10 * time.Second)
+	c.healthy(t, "modern", since)
 }
 
 // failover: both leaders and every node pod of Valence go away during a canary. The leaders stop on

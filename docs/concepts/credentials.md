@@ -69,6 +69,8 @@ In the mode `sds`, the volume contains the socket `sds.sock`. Envoy asks for sec
 SDS changes a certificate in a running Envoy without a new listener, so no connection closes.
 The local fuse uses this: it changes the content of the secret `canary` on its node.
 
+A new proxy pod becomes ready only after it has its certificate and its session ticket keys. If the agent or the operator is not available, the pod waits and the other proxies serve the traffic. A running proxy keeps the certificates that it has.
+
 ### Pod certificates
 
 The kubelet creates the key and a `PodCertificateRequest`. The operator signs it as the signer `valence.io/workload`, with an intermediate CA that your `ClusterIssuer` signs.

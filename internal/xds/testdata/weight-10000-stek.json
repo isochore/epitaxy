@@ -99,6 +99,15 @@
         "name": "payments/edge/https",
         "operation": {
           "op": "add",
+          "path": "/filter_chains/0/transport_socket/typed_config/common_tls_context/tls_certificate_sds_secret_configs/0/sds_config/initial_fetch_timeout",
+          "value": "0s"
+        },
+        "type": "type.googleapis.com/envoy.config.listener.v3.Listener"
+      },
+      {
+        "name": "payments/edge/https",
+        "operation": {
+          "op": "add",
           "path": "/filter_chains/0/transport_socket/typed_config/disable_stateless_session_resumption",
           "value": false
         },

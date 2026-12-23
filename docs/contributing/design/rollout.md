@@ -93,6 +93,7 @@ Envoy Gateway generates the listener, and the operator patches the result. Befor
 
 - The filter chain matcher replaces the normal chain selection. It must repeat each condition of the original chains, for example the server names.
 - Envoy requires a threshold below the modulo. At weight 0, the operator removes the canary match instead.
+- The certificate reference needs `initial_fetch_timeout: 0s`. After its default of 15 s, Envoy opens the listener without a certificate, reports that it is ready, and resets each handshake.
 - The access log cluster needs an explicit maximum version of TLS 1.3, because Envoy limits a client to TLS 1.2 by default.
 - A PROXY protocol listener is not possible. Envoy hashes the address in the header, and the probe sees the address of the load balancer, so the cohorts would mix.
 
