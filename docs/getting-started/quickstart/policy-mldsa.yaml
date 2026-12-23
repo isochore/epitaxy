@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+# Moves Deployment shop to hybrid key exchange and then to an ML-DSA certificate. Valence issues both
+# certificates of the pods. The short times suit a demonstration only.
+apiVersion: valence.io/v1alpha1
+kind: CryptoMigrationPolicy
+metadata: {name: shop, namespace: shop}
+spec:
+  workloadSelector: {matchLabels: {app: shop}}
+  targetProfile:
+    certificateStrategy: DualStackECDSAAndMLDSA
+    targetSignatureAlgorithm: ML-DSA-65
+    preferredTlsGroups: [X25519MLKEM768]
+  credentialBindings:
+    deliveryMode: ValenceCsiEphemeral
+    pqcIssuerRef: {name: pqc-ca, kind: ClusterIssuer, group: cert-manager.io}
+    classicalFallbackIssuerRef: {name: classical-ca, kind: ClusterIssuer, group: cert-manager.io}
+    trustBundleSelector: {matchLabels: {valence.io/trust: shop}}
+  rolloutStrategy:
+    executionMode: ReplicaCanary
+    canaryStepsPercent: [50]
+    stepSoakDuration: 30s
+    breakerWindow: 30s
+    minCanarySampleHandshakes: 50
+    minBaselineSampleHandshakes: 50

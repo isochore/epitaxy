@@ -201,7 +201,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `deliveryMode` _string_ | EnvoySds (default) serves Envoy Gateway proxies over SDS. ValenceCsiEphemeral mounts a csi.valence.io<br />volume. ControlPlanePodCertificateRequest uses Kubernetes pod certificates and needs ReplicaCanary. | EnvoySds | Enum: [EnvoySds ValenceCsiEphemeral ControlPlanePodCertificateRequest] <br />Optional: \{\} <br /> |
+| `deliveryMode` _string_ | EnvoySds (default) serves Envoy Gateway proxies over SDS. ValenceCsiEphemeral mounts a csi.valence.io<br />volume. ControlPlanePodCertificateRequest uses Kubernetes pod certificates and needs ReplicaCanary.<br />ExistingCertificate changes only the key exchange: the workload keeps its certificate, and you renew it.<br />It needs certificateStrategy ClassicalCertWithHybridKEM and no issuer. | EnvoySds | Enum: [EnvoySds ValenceCsiEphemeral ControlPlanePodCertificateRequest ExistingCertificate] <br />Optional: \{\} <br /> |
 | `pqcIssuerRef` _[ExternalIssuerReference](#externalissuerreference)_ | Issuer of the post-quantum certificate. Required unless certificateStrategy is ClassicalCertWithHybridKEM. |  | Optional: \{\} <br /> |
 | `classicalFallbackIssuerRef` _[ExternalIssuerReference](#externalissuerreference)_ | Issuer of the classical certificate (ECDSA P-256). |  | Optional: \{\} <br /> |
 | `podCertificateSignerName` _string_ | Signer of pod certificates. The Valence signer only issues for the default, valence.io/workload. | valence.io/workload | Optional: \{\} <br /> |

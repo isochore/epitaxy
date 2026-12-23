@@ -86,7 +86,7 @@ Read the condition `TargetResolved` first, then `Conflict`, then the conditions 
 | `MultipleWorkloads` | The selector matches two Deployments | Make it more exact. One policy has one target |
 | `UnsupportedListener` | The listener is not HTTPS with `mode: Terminate` | Valence cannot change a passthrough listener. Select the backend pods instead |
 | `Conflict` is `True` | An older policy has the same Deployment or the same Gateway | Delete one of the two. For a second listener, add it to `targetRefs` of the older policy |
-| `PreFlightCertificateIssuance`, `IssuerMissing` | `classicalFallbackIssuerRef` or `pqcIssuerRef` is not set | Set it. Each strategy needs the classical issuer |
+| `PreFlightCertificateIssuance`, `IssuerMissing` | `classicalFallbackIssuerRef` or `pqcIssuerRef` is not set | Set it, or keep your certificate with `deliveryMode: ExistingCertificate` |
 | `PreFlightCertificateIssuance`, `IssuanceFailed` | The issuer rejects the request | The message has the answer of the issuer. For ML-DSA, check both cert-manager gates |
 | `TrustSynced` stays `CallersUnsynced`, although the client has the bundle volume | Another pod with the same service account has no such volume. This can be a pod of the target | Give the client its own service account, or mount the bundle in each pod of the account. The old identity stays in the CBOM for 24 hours after its last connection, and counts while other pods use it |
 | `PreFlightPathMss`, `NoTelemetry` | The workload has no traffic | Send traffic |
@@ -95,7 +95,7 @@ Read the condition `TargetResolved` first, then `Conflict`, then the conditions 
 | `PreFlightRuntimeGroups`, `RuntimeGroupsDisabled` | The container sets its own group list | Remove the variable that the message names |
 | `PreFlightReplicaScaling`, `ReplicaCanaryHPAConflict` | An autoscaler changes the replicas | Use `UpstreamBackendWeighted`, or remove the autoscaler during the rollout |
 | `PreFlightEnvoyPatchPolicyProgrammed`, `NotProgrammed`, and the message has no `jsonPointers` | `enableEnvoyPatchPolicy` is off | See [Installation](../getting-started/installation.md#2-install-envoy-gateway) |
-| The same, and the message contains `jsonPointers were found` | The listener does not take its certificate from the agent | See [Take the certificate from the agent](../guides/gateway-listener.md#3-take-the-certificate-from-the-agent). `secretName` must be `valence/<namespace>/<policy>/baseline` |
+| The same, and the message contains `jsonPointers were found` | With `EnvoySds`, the listener does not take its certificate from the agent | See [Let Valence issue the certificate](../guides/gateway-listener.md#let-valence-issue-the-certificate). `secretName` must be `valence/<namespace>/<policy>/baseline` |
 | `PreFlightSdsSecretReference`, `RefsNotResolved` | `enableSDSSecretRef` is off, or the Secret does not exist | The same |
 | Traffic stays classical after `HybridEnforced` | The clients offer no hybrid group | `topBlockingLegacyCallers` names them |
 

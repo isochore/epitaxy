@@ -51,7 +51,7 @@ helm upgrade --install eg oci://docker.io/envoyproxy/gateway-helm --version v1.1
   --set config.envoyGateway.extensionApis.enableSDSSecretRef=true
 ```
 
-`EnvoyPatchPolicy` lets Valence add the canary filter chain. The SDS secret reference lets a listener take its certificate from the credential agent.
+`EnvoyPatchPolicy` lets Valence add the canary filter chain. The SDS secret reference lets a listener take its certificate from the credential agent. Only policies with `deliveryMode: EnvoySds` need it.
 
 Install Envoy Gateway before Valence. The operator looks for the Gateway API and Envoy Gateway types when it starts, and watches only the types that exist.
 When you add them later, restart it:
@@ -180,6 +180,8 @@ An empty list means that no TLS, QUIC or SSH handshake occurred, or that telemet
 3. Run the same `helm upgrade --install` command. The CRDs are templates of the chart, so the upgrade updates them.
 
 You can upgrade during a rollout. The stage and the generation are in the status of the policy, and the agents keep their fence on disk. The breaker windows start again, so the current step needs new evidence.
+
+An agent of an earlier version rejects a volume with `mode: telemetry`. An Envoy pod with this volume waits in `ContainerCreating` until the agent on its node is updated.
 
 Earlier versions read only the first Gateway in `targetRefs`. When a policy names more listeners, it moves all of them after the upgrade. Remove the ones that must not change.
 

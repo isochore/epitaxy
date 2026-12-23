@@ -168,7 +168,9 @@ func (b *Broker) issue(ctx context.Context, node string, req *agilityv1.IssueReq
 		return fmt.Errorf("pod %s is selected by policy %s/%s, not %s/%s", req.GetPodUid(), policy.Namespace, policy.Name, req.GetPolicyNamespace(), req.GetPolicyName())
 	}
 	mode := policy.Spec.CredentialBindings.DeliveryMode
-	if mode != "EnvoySds" && mode != "ValenceCsiEphemeral" {
+	// A proxy that keeps its own certificate needs only the one for its access log.
+	logOnly := mode == "ExistingCertificate" && telemetry && policy.Spec.RolloutStrategy.ExecutionMode == "DownstreamListenerWeighted"
+	if mode != "EnvoySds" && mode != "ValenceCsiEphemeral" && !logOnly {
 		return fmt.Errorf("policy delivery mode %s does not broker certificates", mode)
 	}
 	want, err := b.Identities(ctx, policy, pod)
@@ -181,8 +183,8 @@ func (b *Broker) issue(ctx context.Context, node string, req *agilityv1.IssueReq
 	namespace, issuer := pod.Namespace, (*v1alpha1.ExternalIssuerReference)(nil)
 	switch {
 	case telemetry:
-		if mode != "EnvoySds" || b.InternalCA == nil {
-			return errors.New("only EnvoySds pods get a telemetry client certificate, from the internal CA issuer")
+		if (mode != "EnvoySds" && !logOnly) || b.InternalCA == nil {
+			return errors.New("only Envoy pods get a telemetry client certificate, from the internal CA issuer")
 		}
 		want.DNS, namespace, issuer = nil, SystemNamespace, b.InternalCA
 	default:

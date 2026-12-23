@@ -2,6 +2,8 @@
 
 This page explains how a certificate and its key reach a workload, and how Valence changes them without a restart. It also explains how callers learn to trust a new CA.
 
+A migration of the key exchange alone needs none of this. With `deliveryMode: ExistingCertificate`, the workload [keeps its certificate](#existing-certificate).
+
 ## Keys stay on the node
 
 The credential agent generates each private key on the node of the pod. Only the certificate signing request leaves the node.
@@ -38,6 +40,7 @@ For a policy with both certificate types, the agent holds a classical and a post
 | `EnvoySds` (default) | Agent | Secret Discovery Service on a Unix socket | Envoy Gateway listeners |
 | `ValenceCsiEphemeral` | Agent | Files in a CSI volume | Native pods |
 | `ControlPlanePodCertificateRequest` | kubelet | Files in a projected volume | Native pods on Kubernetes 1.37 that need no agent for their certificates. Requires `ReplicaCanary` |
+| `ExistingCertificate` | You | Your Secret or file, as before | Hybrid key exchange without a new certificate, on listeners and pods. Requires `ClassicalCertWithHybridKEM` |
 
 ### CSI volume
 
@@ -75,6 +78,24 @@ While a policy selects the listener, a new proxy pod becomes ready only after it
 
 The kubelet creates the key and a `PodCertificateRequest`. The operator signs it as the signer `valence.io/workload`, with an intermediate CA that your `ClusterIssuer` signs.
 The key never passes through the agent. The cost is control: the kubelet decides when it renews, and it supports only the key types of its Kubernetes version. ML-DSA keys need Kubernetes 1.38 and an alpha gate.
+
+### Existing certificate
+
+In the mode `ExistingCertificate`, the canary changes only the groups. The policy names no issuer, Valence requests and renews no certificate, and no preflight check of an issuance runs.
+
+Valence then does not do these things:
+
+- It does not renew the certificate. You continue as before the migration.
+- It does not manage session ticket keys.
+- It cannot move the workload to ML-DSA certificates.
+
+The local fuse has no fallback certificate, and only reports a trip to the operator.
+
+Native pods need no volume of Valence. Envoy pods need a volume with `mode: telemetry`: the proxy sends its access log over mutual TLS, and the agent gives it a client certificate for this connection only.
+A new Envoy pod serves its listeners also when the agent has no telemetry certificate yet. The handshakes of this time are then missing in the access log, but the probe counts them.
+
+A policy cannot change to this mode, because the running pods would keep a certificate that nobody renews. A policy for a Gateway can change from it to `EnvoySds`. The [guide](../guides/gateway-listener.md#let-valence-issue-the-certificate) has the order of the steps.
+To change from `EnvoySds` to this mode, point `certificateRefs` of the listeners to your own Secret first. Then delete the policy and create the new one.
 
 ## Session tickets
 

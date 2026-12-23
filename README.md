@@ -45,8 +45,7 @@ spec:
     certificateStrategy: ClassicalCertWithHybridKEM
     preferredTlsGroups: [X25519MLKEM768]
   credentialBindings:
-    deliveryMode: ValenceCsiEphemeral
-    classicalFallbackIssuerRef: {name: classical-ca, kind: ClusterIssuer, group: cert-manager.io}
+    deliveryMode: ExistingCertificate
   rolloutStrategy:
     executionMode: ReplicaCanary
     canaryStepsPercent: [50]

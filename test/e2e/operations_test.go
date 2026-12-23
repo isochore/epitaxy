@@ -185,7 +185,7 @@ func (c *cluster) leader(t *testing.T, lease string) string {
 // the operator is back.
 func operatorOutage(t *testing.T, c *cluster) {
 	c.trust(t)
-	c.apply(t, "gateway.yaml", nil)
+	c.apply(t, "gateway.yaml", map[string]any{"Keep": false})
 	c.clients(t, "modern", "get", 2, 5, "-addr="+c.ns+".envoy-gateway-system.svc:443", "-name=edge.example.com")
 	c.serving(t, "modern")
 	// The start time of the Envoy container and the readiness of each proxy.
@@ -324,7 +324,7 @@ func uninstall(t *testing.T, c *cluster) {
 		}
 	}
 	c.trust(t)
-	c.apply(t, "replica.yaml", map[string]any{"Steps": "[50]"})
+	c.apply(t, "replica.yaml", map[string]any{"Steps": "[50]", "Keep": false})
 	c.rolledOut(t, c.ns, "deployment/shop")
 	err := uninstall()
 	if err == nil {

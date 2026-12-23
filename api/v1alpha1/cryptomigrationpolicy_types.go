@@ -37,6 +37,8 @@ type CryptoMigrationPolicyList struct {
 // +kubebuilder:validation:XValidation:rule="has(self.workloadSelector) || (has(self.targetRefs) && size(self.targetRefs) > 0)",message="set workloadSelector or at least one targetRef"
 // +kubebuilder:validation:XValidation:rule="self.credentialBindings.deliveryMode != 'ControlPlanePodCertificateRequest' || self.rolloutStrategy.executionMode == 'ReplicaCanary'",message="ControlPlanePodCertificateRequest requires ReplicaCanary"
 // +kubebuilder:validation:XValidation:rule="!has(self.targetRefs) || size(self.targetRefs) == 0 || self.rolloutStrategy.executionMode == 'DownstreamListenerWeighted'",message="only DownstreamListenerWeighted uses targetRefs"
+// +kubebuilder:validation:XValidation:rule="self.credentialBindings.deliveryMode != 'ExistingCertificate' || self.targetProfile.certificateStrategy == 'ClassicalCertWithHybridKEM'",message="ExistingCertificate requires certificateStrategy ClassicalCertWithHybridKEM"
+// +kubebuilder:validation:XValidation:rule="self.credentialBindings.deliveryMode == oldSelf.credentialBindings.deliveryMode || (self.credentialBindings.deliveryMode != 'ExistingCertificate' && (oldSelf.credentialBindings.deliveryMode != 'ExistingCertificate' || self.rolloutStrategy.executionMode == 'DownstreamListenerWeighted'))",message="a policy cannot change to ExistingCertificate, and only a policy of a Gateway can change from it; delete the policy and create a new one"
 type CryptoMigrationPolicySpec struct {
 	// Selects the Deployment for ReplicaCanary and UpstreamBackendWeighted. It must match exactly one
 	// Deployment in the namespace of the policy.
@@ -124,11 +126,14 @@ type ExternalIssuerReference struct {
 }
 
 // CredentialBindingsSpec selects the delivery of certificates and keys to the workload.
+// +kubebuilder:validation:XValidation:rule="self.deliveryMode != 'ExistingCertificate' || !(has(self.pqcIssuerRef) || has(self.classicalFallbackIssuerRef) || has(self.trustBundleSelector))",message="ExistingCertificate uses no issuer and no trustBundleSelector"
 type CredentialBindingsSpec struct {
 	// EnvoySds (default) serves Envoy Gateway proxies over SDS. ValenceCsiEphemeral mounts a csi.valence.io
 	// volume. ControlPlanePodCertificateRequest uses Kubernetes pod certificates and needs ReplicaCanary.
+	// ExistingCertificate changes only the key exchange: the workload keeps its certificate, and you renew it.
+	// It needs certificateStrategy ClassicalCertWithHybridKEM and no issuer.
 	// +optional
-	// +kubebuilder:validation:Enum=EnvoySds;ValenceCsiEphemeral;ControlPlanePodCertificateRequest
+	// +kubebuilder:validation:Enum=EnvoySds;ValenceCsiEphemeral;ControlPlanePodCertificateRequest;ExistingCertificate
 	// +kubebuilder:default=EnvoySds
 	DeliveryMode string `json:"deliveryMode,omitempty"`
 	// Issuer of the post-quantum certificate. Required unless certificateStrategy is ClassicalCertWithHybridKEM.

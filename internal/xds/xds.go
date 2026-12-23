@@ -61,6 +61,8 @@ type Exemption struct {
 type Config struct {
 	Namespace, Policy, Gateway string
 	Listeners                  []Listener
+	// KeepCertificate leaves the certificate of each chain as Envoy Gateway generated it.
+	KeepCertificate bool
 	// BaselineSecret is the SDS name of the generated chains: valence/<namespace>/<policy>/baseline.
 	BaselineSecret string
 	WeightBps      int32
@@ -112,6 +114,9 @@ func EnvoyPatchPolicy(c Config) (*unstructured.Unstructured, error) {
 		patches = append(patches, p...)
 	}
 	// Envoy Gateway adds a whole resource for op add with an empty path; the path must be present.
+	if c.KeepCertificate {
+		patches = append(patches, entry(clusterType, sdsCluster(c), map[string]any{"op": "add", "path": "", "value": sdsClusterJSON(c)}))
+	}
 	patches = append(patches, entry(clusterType, telemetryCluster(c), map[string]any{"op": "add", "path": "", "value": telemetryClusterJSON(c)}))
 	obj := map[string]any{
 		"apiVersion": "gateway.envoyproxy.io/v1alpha1",
@@ -169,6 +174,9 @@ func listenerPatches(c Config, l Listener) ([]any, error) {
 		targets++
 		jp := fmt.Sprintf("$.filter_chains[?(@.name=='%s')].filters[?(@.name=='%s' || @.name=='%s')]", ch.Name, hcmFilter, tcpProxyFilter)
 		add(map[string]any{"op": "add", "jsonPath": jp, "path": "/typed_config/access_log/-", "value": accessLog(c)})
+		if c.KeepCertificate {
+			continue
+		}
 		// Without a limit, a new proxy is not ready before it has its certificate. After the default of
 		// 15 s, Envoy opens the listener without one and resets each handshake. The copies and the
 		// session ticket keys inherit the value.
@@ -231,7 +239,9 @@ func listenerPatches(c Config, l Listener) ([]any, error) {
 		if !cc.canary {
 			continue
 		}
-		add(map[string]any{"op": "replace", "jsonPath": agentChain(cc.name), "path": certificate + "/name", "value": SecretName(c.Namespace, c.Policy, "canary")})
+		if !c.KeepCertificate {
+			add(map[string]any{"op": "replace", "jsonPath": agentChain(cc.name), "path": certificate + "/name", "value": SecretName(c.Namespace, c.Policy, "canary")})
+		}
 		if c.MinTLS13 {
 			add(map[string]any{"op": "add", "path": ptr(q, tlsBase+"/common_tls_context/tls_params/tls_minimum_protocol_version"), "value": "TLSv1_3"})
 		}
@@ -419,6 +429,36 @@ func accessLog(c Config) map[string]any {
 
 func telemetryCluster(c Config) string { return "valence-telemetry-" + c.Policy }
 
+// sdsCluster is the cluster of the SDS socket of the agent. Envoy Gateway generates one only for a
+// listener with a gateway.envoyproxy.io/sds Secret.
+func sdsCluster(c Config) string {
+	if c.KeepCertificate {
+		return "valence-sds-" + c.Policy
+	}
+	return SDSClusterName(c.SDSURL)
+}
+
+func sdsClusterJSON(c Config) map[string]any {
+	name := sdsCluster(c)
+	return map[string]any{
+		"name":            name,
+		"type":            "STATIC",
+		"connect_timeout": "10s",
+		"typed_extension_protocol_options": map[string]any{
+			"envoy.extensions.upstreams.http.v3.HttpProtocolOptions": map[string]any{
+				"@type":                "type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions",
+				"explicit_http_config": map[string]any{"http2_protocol_options": map[string]any{}},
+			},
+		},
+		"load_assignment": map[string]any{
+			"cluster_name": name,
+			"endpoints": []any{map[string]any{"lb_endpoints": []any{map[string]any{"endpoint": map[string]any{
+				"address": map[string]any{"pipe": map[string]any{"path": strings.TrimPrefix(c.SDSURL, "unix://")}},
+			}}}}},
+		},
+	}
+}
+
 func sdsConfig(c Config, name string) map[string]any {
 	return map[string]any{
 		"name": name,
@@ -426,7 +466,7 @@ func sdsConfig(c Config, name string) map[string]any {
 			"api_config_source": map[string]any{
 				"api_type":              "GRPC",
 				"transport_api_version": "V3",
-				"grpc_services":         []any{map[string]any{"envoy_grpc": map[string]any{"cluster_name": SDSClusterName(c.SDSURL)}}},
+				"grpc_services":         []any{map[string]any{"envoy_grpc": map[string]any{"cluster_name": sdsCluster(c)}}},
 			},
 			"resource_api_version": "V3",
 		},

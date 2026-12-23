@@ -112,7 +112,7 @@ func (r *Reconciler) preflight(ctx context.Context, p *v1alpha1.CryptoMigrationP
 				c = notApplicable()
 			}
 		case "CredentialDelivery":
-			c = credentialDelivery(p)
+			c = credentialDelivery(p, t)
 		case "CertificateIssuance":
 			c = issuance(certs)
 		case "TrustAnchors":
@@ -285,8 +285,8 @@ func sdsSecretReference(p *v1alpha1.CryptoMigrationPolicy, t *target) check {
 	if p.Spec.RolloutStrategy.ExecutionMode != Downstream {
 		return notApplicable()
 	}
-	if p.Spec.CredentialBindings.DeliveryMode != EnvoySds {
-		return fail("DeliveryModeUnsupported", Downstream+" needs deliveryMode EnvoySds")
+	if m := p.Spec.CredentialBindings.DeliveryMode; m != EnvoySds && m != ExistingCertificate {
+		return fail("DeliveryModeUnsupported", Downstream+" needs deliveryMode EnvoySds or ExistingCertificate")
 	}
 	for _, l := range t.targets {
 		if len(l.TLS.CertificateRefs) == 0 {
@@ -384,6 +384,9 @@ func (r *Reconciler) featureGates(ctx context.Context, p *v1alpha1.CryptoMigrati
 }
 
 func issuance(certs []testCert) check {
+	if len(certs) == 0 {
+		return notApplicable()
+	}
 	var msgs []string
 	for _, c := range certs {
 		if c.state.status != metav1.ConditionTrue {
@@ -438,7 +441,7 @@ func checkLeafKeyUsage(leaf *x509.Certificate, alg string) check {
 // quicAmplification checks that the canary chain fits the RFC 9000 section 8 limit for one 1,200-byte Initial.
 // Elision does not change the result: a caller without trust anchor IDs gets the complete chain.
 func quicAmplification(p *v1alpha1.CryptoMigrationPolicy, wcs *v1alpha1.WorkloadCryptoSummary, certs []testCert) check {
-	if wcs == nil || !wcs.Status.HasQuicListener {
+	if wcs == nil || !wcs.Status.HasQuicListener || p.Spec.CredentialBindings.DeliveryMode == ExistingCertificate {
 		return notApplicable()
 	}
 	// Clients with an address validation token skip Retry, so 90 percent counts as a listener that sends Retry.
@@ -481,6 +484,9 @@ func signatureSize(leaf *x509.Certificate) int {
 // testCertificates creates one test CertificateRequest per slot and reads its result.
 func (r *Reconciler) testCertificates(ctx context.Context, p *v1alpha1.CryptoMigrationPolicy, t *target) ([]testCert, error) {
 	cb := p.Spec.CredentialBindings
+	if cb.DeliveryMode == ExistingCertificate {
+		return nil, nil
+	}
 	slots := []struct {
 		name string
 		ref  *v1alpha1.ExternalIssuerReference

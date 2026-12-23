@@ -1,0 +1,389 @@
+{
+  "apiVersion": "gateway.envoyproxy.io/v1alpha1",
+  "kind": "EnvoyPatchPolicy",
+  "metadata": {
+    "name": "valence-gw",
+    "namespace": "payments"
+  },
+  "spec": {
+    "jsonPatches": [
+      {
+        "name": "payments/edge/https",
+        "operation": {
+          "jsonPath": "$.filter_chains[?(@.name=='payments/edge/https')].filters[?(@.name=='envoy.filters.network.http_connection_manager' || @.name=='envoy.filters.network.tcp_proxy')]",
+          "op": "add",
+          "path": "/typed_config/access_log/-",
+          "value": {
+            "name": "envoy.access_loggers.open_telemetry",
+            "typed_config": {
+              "@type": "type.googleapis.com/envoy.extensions.access_loggers.open_telemetry.v3.OpenTelemetryAccessLogConfig",
+              "attributes": {
+                "values": [
+                  {
+                    "key": "valence.connection_id",
+                    "value": {
+                      "string_value": "%CONNECTION_ID%"
+                    }
+                  },
+                  {
+                    "key": "valence.downstream_tls_group",
+                    "value": {
+                      "string_value": "%DOWNSTREAM_TLS_GROUP%"
+                    }
+                  },
+                  {
+                    "key": "valence.downstream_tls_version",
+                    "value": {
+                      "string_value": "%DOWNSTREAM_TLS_VERSION%"
+                    }
+                  },
+                  {
+                    "key": "valence.downstream_tls_cipher",
+                    "value": {
+                      "string_value": "%DOWNSTREAM_TLS_CIPHER%"
+                    }
+                  },
+                  {
+                    "key": "valence.downstream_peer_uri_san",
+                    "value": {
+                      "string_value": "%DOWNSTREAM_PEER_URI_SAN%"
+                    }
+                  },
+                  {
+                    "key": "valence.downstream_remote_address_without_port",
+                    "value": {
+                      "string_value": "%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%"
+                    }
+                  },
+                  {
+                    "key": "valence.filter_chain_name",
+                    "value": {
+                      "string_value": "%FILTER_CHAIN_NAME%"
+                    }
+                  },
+                  {
+                    "key": "valence.upstream_tls_group",
+                    "value": {
+                      "string_value": "%UPSTREAM_TLS_GROUP%"
+                    }
+                  },
+                  {
+                    "key": "valence.upstream_tls_version",
+                    "value": {
+                      "string_value": "%UPSTREAM_TLS_VERSION%"
+                    }
+                  },
+                  {
+                    "key": "valence.upstream_peer_uri_san",
+                    "value": {
+                      "string_value": "%UPSTREAM_PEER_URI_SAN%"
+                    }
+                  }
+                ]
+              },
+              "common_config": {
+                "grpc_service": {
+                  "envoy_grpc": {
+                    "cluster_name": "valence-telemetry-gw"
+                  }
+                },
+                "log_name": "valence",
+                "transport_api_version": "V3"
+              }
+            }
+          }
+        },
+        "type": "type.googleapis.com/envoy.config.listener.v3.Listener"
+      },
+      {
+        "name": "payments/edge/https",
+        "operation": {
+          "op": "test",
+          "path": "/filter_chains/0/name",
+          "value": "payments/edge/https"
+        },
+        "type": "type.googleapis.com/envoy.config.listener.v3.Listener"
+      },
+      {
+        "name": "payments/edge/https",
+        "operation": {
+          "from": "/filter_chains/0",
+          "op": "copy",
+          "path": "/filter_chains/0"
+        },
+        "type": "type.googleapis.com/envoy.config.listener.v3.Listener"
+      },
+      {
+        "name": "payments/edge/https",
+        "operation": {
+          "op": "replace",
+          "path": "/filter_chains/0/name",
+          "value": "valence-canary-gw-0"
+        },
+        "type": "type.googleapis.com/envoy.config.listener.v3.Listener"
+      },
+      {
+        "name": "payments/edge/https",
+        "operation": {
+          "op": "remove",
+          "path": "/filter_chains/0/filter_chain_match"
+        },
+        "type": "type.googleapis.com/envoy.config.listener.v3.Listener"
+      },
+      {
+        "name": "payments/edge/https",
+        "operation": {
+          "op": "add",
+          "path": "/filter_chains/0/transport_socket/typed_config/common_tls_context/tls_params/ecdh_curves",
+          "value": [
+            "X25519MLKEM768",
+            "X25519",
+            "P-256"
+          ]
+        },
+        "type": "type.googleapis.com/envoy.config.listener.v3.Listener"
+      },
+      {
+        "name": "payments/edge/https",
+        "operation": {
+          "op": "add",
+          "path": "/filter_chain_matcher",
+          "value": {
+            "matcher_list": {
+              "matchers": [
+                {
+                  "on_match": {
+                    "action": {
+                      "name": "valence-canary-gw-0",
+                      "typed_config": {
+                        "@type": "type.googleapis.com/google.protobuf.StringValue",
+                        "value": "valence-canary-gw-0"
+                      }
+                    }
+                  },
+                  "predicate": {
+                    "and_matcher": {
+                      "predicate": [
+                        {
+                          "single_predicate": {
+                            "input": {
+                              "name": "server_name",
+                              "typed_config": {
+                                "@type": "type.googleapis.com/envoy.extensions.matching.common_inputs.network.v3.ServerNameInput"
+                              }
+                            },
+                            "value_match": {
+                              "exact": "pay.example.com"
+                            }
+                          }
+                        },
+                        {
+                          "single_predicate": {
+                            "custom_match": {
+                              "name": "envoy.matching.matchers.consistent_hashing",
+                              "typed_config": {
+                                "@type": "type.googleapis.com/envoy.extensions.matching.input_matchers.consistent_hashing.v3.ConsistentHashing",
+                                "modulo": 10000,
+                                "seed": "11400714819323198485",
+                                "threshold": 9500
+                              }
+                            },
+                            "input": {
+                              "name": "source_ip",
+                              "typed_config": {
+                                "@type": "type.googleapis.com/envoy.extensions.matching.common_inputs.network.v3.SourceIPInput"
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "on_match": {
+                    "action": {
+                      "name": "payments/edge/https",
+                      "typed_config": {
+                        "@type": "type.googleapis.com/google.protobuf.StringValue",
+                        "value": "payments/edge/https"
+                      }
+                    }
+                  },
+                  "predicate": {
+                    "single_predicate": {
+                      "input": {
+                        "name": "server_name",
+                        "typed_config": {
+                          "@type": "type.googleapis.com/envoy.extensions.matching.common_inputs.network.v3.ServerNameInput"
+                        }
+                      },
+                      "value_match": {
+                        "exact": "pay.example.com"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "type": "type.googleapis.com/envoy.config.listener.v3.Listener"
+      },
+      {
+        "name": "valence-sds-gw",
+        "operation": {
+          "op": "add",
+          "path": "",
+          "value": {
+            "connect_timeout": "10s",
+            "load_assignment": {
+              "cluster_name": "valence-sds-gw",
+              "endpoints": [
+                {
+                  "lb_endpoints": [
+                    {
+                      "endpoint": {
+                        "address": {
+                          "pipe": {
+                            "path": "/var/run/valence/sds/sds.sock"
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            "name": "valence-sds-gw",
+            "type": "STATIC",
+            "typed_extension_protocol_options": {
+              "envoy.extensions.upstreams.http.v3.HttpProtocolOptions": {
+                "@type": "type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions",
+                "explicit_http_config": {
+                  "http2_protocol_options": {}
+                }
+              }
+            }
+          }
+        },
+        "type": "type.googleapis.com/envoy.config.cluster.v3.Cluster"
+      },
+      {
+        "name": "valence-telemetry-gw",
+        "operation": {
+          "op": "add",
+          "path": "",
+          "value": {
+            "connect_timeout": "10s",
+            "load_assignment": {
+              "cluster_name": "valence-telemetry-gw",
+              "endpoints": [
+                {
+                  "lb_endpoints": [
+                    {
+                      "endpoint": {
+                        "address": {
+                          "socket_address": {
+                            "address": "valence-cbom-engine.valence-system.svc",
+                            "port_value": 4317
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            "name": "valence-telemetry-gw",
+            "transport_socket": {
+              "name": "envoy.transport_sockets.tls",
+              "typed_config": {
+                "@type": "type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext",
+                "common_tls_context": {
+                  "combined_validation_context": {
+                    "default_validation_context": {
+                      "match_typed_subject_alt_names": [
+                        {
+                          "matcher": {
+                            "exact": "valence-cbom-engine.valence-system.svc"
+                          },
+                          "san_type": "DNS"
+                        }
+                      ]
+                    },
+                    "validation_context_sds_secret_config": {
+                      "name": "valence/telemetry-trust",
+                      "sds_config": {
+                        "api_config_source": {
+                          "api_type": "GRPC",
+                          "grpc_services": [
+                            {
+                              "envoy_grpc": {
+                                "cluster_name": "valence-sds-gw"
+                              }
+                            }
+                          ],
+                          "transport_api_version": "V3"
+                        },
+                        "resource_api_version": "V3"
+                      }
+                    }
+                  },
+                  "tls_certificate_sds_secret_configs": [
+                    {
+                      "name": "valence/telemetry-client",
+                      "sds_config": {
+                        "api_config_source": {
+                          "api_type": "GRPC",
+                          "grpc_services": [
+                            {
+                              "envoy_grpc": {
+                                "cluster_name": "valence-sds-gw"
+                              }
+                            }
+                          ],
+                          "transport_api_version": "V3"
+                        },
+                        "resource_api_version": "V3"
+                      }
+                    }
+                  ],
+                  "tls_params": {
+                    "ecdh_curves": [
+                      "X25519MLKEM768"
+                    ],
+                    "tls_maximum_protocol_version": "TLSv1_3",
+                    "tls_minimum_protocol_version": "TLSv1_3"
+                  }
+                },
+                "sni": "valence-cbom-engine.valence-system.svc"
+              }
+            },
+            "type": "STRICT_DNS",
+            "typed_extension_protocol_options": {
+              "envoy.extensions.upstreams.http.v3.HttpProtocolOptions": {
+                "@type": "type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions",
+                "explicit_http_config": {
+                  "http2_protocol_options": {
+                    "connection_keepalive": {
+                      "interval": "20s",
+                      "timeout": "10s"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "type": "type.googleapis.com/envoy.config.cluster.v3.Cluster"
+      }
+    ],
+    "targetRef": {
+      "group": "gateway.networking.k8s.io",
+      "kind": "Gateway",
+      "name": "edge"
+    },
+    "type": "JSONPatch"
+  }
+}

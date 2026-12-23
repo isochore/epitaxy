@@ -123,13 +123,13 @@ The checks find failures that a canary would show to real clients. The operator 
 | `PathMss` | Is the path MTU large enough for the larger handshake, and are retransmissions rare? |
 | `DataPlaneGroups` | Can Envoy or the runtime offer one of the preferred groups? |
 | `ClientAddress` | Does the listener see real client addresses? |
-| `CredentialDelivery` | Can the delivery mode carry this certificate type? |
+| `CredentialDelivery` | Can the delivery mode carry this certificate type? With `ExistingCertificate`: does each Envoy pod have the telemetry volume? |
 | `CertificateIssuance` | Does each issuer sign a test request? |
 | `TrustAnchors` | Does the issuer publish a trust bundle that fits the certificate? |
 | `KeyUsage` | Does the certificate have the correct key and key usage? |
 | `QuicAmplification` | Does the first server flight stay below three times the client data (RFC 9000 section 8.1)? |
 | `EnvoyPatchPolicyProgrammed` | Does Envoy Gateway accept the patch at weight 0? |
-| `SdsSecretReference` | Does the listener take its certificate from the agent? |
+| `SdsSecretReference` | Is the certificate reference of the listener resolved? |
 | `CredentialReload` | Does the application open the certificate file again after a rotation? |
 | `RuntimeGroups` | Do the pods accept the injected group list? |
 | `ReplicaScaling` | Does another controller scale the target? |
@@ -137,6 +137,7 @@ The checks find failures that a canary would show to real clients. The operator 
 | `FeatureGates` | Is the alpha gate of the strategy on? |
 
 The check `CredentialReload` needs up to 5 minutes. It shows whether your application survives a certificate rotation, which occurs every 16 hours.
+With `deliveryMode: ExistingCertificate`, the checks of the issuer, of the certificate and of its rotation do not apply.
 With `requirePreFlightChecks: false`, the operator still reports each check, but a failure does not stop the policy. A policy that cannot work as written stops in each case, for example without its feature gate. Use the field only when you know why a check fails.
 
 ## Callers that cannot use a hybrid group

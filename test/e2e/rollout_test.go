@@ -7,8 +7,10 @@ package e2e
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -194,39 +196,119 @@ func (c *cluster) blocked(t *testing.T, name string) {
 	})
 }
 
-// downstream: a Gateway listener goes through every stage with its real clients. At enforcement,
-// Envoy rejects a classical client, and the hybrid clients lose no connection.
+// downstream: two Gateway listeners on one port go through every stage with their real clients. At
+// enforcement, Envoy rejects a classical client, and the hybrid clients lose no connection.
 func downstream(t *testing.T, c *cluster) {
 	c.trust(t)
-	c.apply(t, "gateway.yaml", nil)
+	c.apply(t, "gateway.yaml", map[string]any{"Keep": false})
 	start := time.Now()
 	addr := "-addr=" + c.ns + ".envoy-gateway-system.svc:443"
 	// Enough addresses that the source hash puts some on each side of every split.
 	c.clients(t, "modern", "get", 12, 2, addr, "-name=edge.example.com")
+	c.clients(t, "admins", "get", 12, 1, addr, "-name=admin.example.com")
 	c.clients(t, "classical", "get", 4, 1, addr, "-name=edge.example.com", "-groups=x25519")
 	c.rolledOut(t, c.ns, "deployment/classical")
 	serving := c.serving(t, "modern")
+	c.serving(t, "admins")
 
 	c.reaches(t, "edge", "the hybrid canary", 4*time.Minute, func(p *v1alpha1.CryptoMigrationPolicy) bool {
 		return p.Status.CurrentStage == rollout.HybridCanary && meta.IsStatusConditionTrue(p.Status.Conditions, rollout.CondDataPlaneProgrammed)
 	})
-	eventually(t, time.Minute, "a split of the clients", func() error {
-		if s, _ := c.traffic(t, "modern", time.Now().Add(-5*time.Second)); len(s.Groups) != 2 {
-			return fmt.Errorf("groups %v", s.Groups)
-		}
-		return nil
-	})
+	c.split(t, "modern", "admins")
 	if s := c.healthy(t, "classical", serving); s.Groups["X25519"] != s.OK {
 		t.Errorf("the canary changed the group of a classical client: %v", s.Groups)
 	}
 	c.acceptClassical(t, "edge")
 	c.reaches(t, "edge", "enforcement", 6*time.Minute, inStage(rollout.HybridEnforced))
 	c.settled(t, "modern", hybrid, "")
+	c.settled(t, "admins", hybrid, "")
 	c.blocked(t, "classical")
 	c.reaches(t, "edge", "the terminal stage", 6*time.Minute, complete(rollout.HybridEnforced))
 	c.healthy(t, "modern", serving)
+	c.healthy(t, "admins", serving)
 	t.Logf("Observe to the terminal stage: %s", time.Since(start).Round(time.Second))
 }
+
+// split waits until the canary serves some of the clients of each name, and the baseline the others.
+func (c *cluster) split(t *testing.T, names ...string) {
+	t.Helper()
+	for _, name := range names {
+		eventually(t, time.Minute, "a split of "+name, func() error {
+			if s, _ := c.traffic(t, name, time.Now().Add(-5*time.Second)); len(s.Groups) != 2 {
+				return fmt.Errorf("groups %v", s.Groups)
+			}
+			return nil
+		})
+	}
+}
+
+// keptListeners: two listeners keep the certificate of a Secret, and only their groups change. Then
+// the policy takes over the certificate, and the clients lose no connection either.
+func keptListeners(t *testing.T, c *cluster) {
+	c.trust(t)
+	c.apply(t, "gateway.yaml", map[string]any{"Keep": true})
+	addr := "-addr=" + c.ns + ".envoy-gateway-system.svc:443"
+	c.clients(t, "modern", "get", 12, 2, addr, "-name=edge.example.com")
+	c.clients(t, "admins", "get", 12, 1, addr, "-name=admin.example.com")
+	serving := c.serving(t, "modern")
+	c.serving(t, "admins")
+	c.reaches(t, "edge", "the hybrid canary", 4*time.Minute, func(p *v1alpha1.CryptoMigrationPolicy) bool {
+		return p.Status.CurrentStage == rollout.HybridCanary && meta.IsStatusConditionTrue(p.Status.Conditions, rollout.CondDataPlaneProgrammed)
+	})
+	c.split(t, "modern", "admins")
+	c.reaches(t, "edge", "the terminal stage", 8*time.Minute, complete(rollout.HybridEnforced))
+	c.settled(t, "modern", hybrid, "ECDSA")
+	c.settled(t, "admins", hybrid, "ECDSA")
+	c.healthy(t, "modern", serving)
+	c.healthy(t, "admins", serving)
+	proxies := "gateway.envoyproxy.io/owning-gateway-namespace=" + c.ns
+	c.accessLogged(t, proxies)
+
+	c.kubectl(t, "patch", "-n", c.ns, "cryptomigrationpolicy/edge", "--type=merge", "-p",
+		`{"spec":{"credentialBindings":{"deliveryMode":"EnvoySds","classicalFallbackIssuerRef":{"name":"e2e-ecdsa-ca","kind":"ClusterIssuer","group":"cert-manager.io"}}}}`)
+	c.kubectl(t, "patch", "-n", c.ns, "envoyproxy/edge", "--type=json", "-p",
+		`[{"op":"replace","path":"/spec/provider/kubernetes/envoyDeployment/pod/volumes/0/csi/volumeAttributes/mode","value":"sds"}]`)
+	eventually(t, 5*time.Minute, "new proxies", func() error {
+		modes, err := c.try("get", "pods", "-n", "envoy-gateway-system", "-l", proxies, "-o", "jsonpath={.items[*].spec.volumes[?(@.name==\"valence-sds\")].csi.volumeAttributes.mode}")
+		if err == nil && modes != "sds sds" {
+			err = fmt.Errorf("modes %q", modes)
+		}
+		return err
+	})
+	c.kubectl(t, "patch", "-n", c.ns, "gateway/edge", "--type=json", "-p",
+		`[{"op":"replace","path":"/spec/listeners/0/tls/certificateRefs/0/name","value":"valence-sds"},{"op":"replace","path":"/spec/listeners/1/tls/certificateRefs/0/name","value":"valence-sds"}]`)
+	c.reaches(t, "edge", "the terminal stage with the certificate of the policy", 5*time.Minute, func(p *v1alpha1.CryptoMigrationPolicy) bool {
+		return complete(rollout.HybridEnforced)(p) && meta.IsStatusConditionTrue(p.Status.Conditions, rollout.CondDataPlaneProgrammed) &&
+			!meta.IsStatusConditionTrue(p.Status.Conditions, rollout.CondSessionTickets)
+	})
+	c.settled(t, "modern", hybrid, "ECDSA")
+	c.settled(t, "admins", hybrid, "ECDSA")
+	c.healthy(t, "modern", serving)
+	c.healthy(t, "admins", serving)
+}
+
+// accessLogged waits until the engine accepts the access log of each proxy over mutual TLS.
+func (c *cluster) accessLogged(t *testing.T, proxies string) {
+	t.Helper()
+	pods := strings.Fields(c.kubectl(t, "get", "pods", "-n", "envoy-gateway-system", "-l", proxies, "-o", "jsonpath={.items[*].metadata.name}"))
+	if len(pods) == 0 {
+		t.Fatal("no proxies")
+	}
+	for _, pod := range pods {
+		eventually(t, time.Minute, "the access log of "+pod, func() error {
+			stats, err := c.try("get", "--raw", "/api/v1/namespaces/envoy-gateway-system/pods/"+pod+":19001/proxy/stats/prometheus")
+			if err != nil {
+				return err
+			}
+			if !accepted.MatchString(stats) {
+				return errors.New("the engine accepted no request")
+			}
+			return nil
+		})
+	}
+}
+
+var accepted = regexp.MustCompile(`envoy_cluster_upstream_rq_xx\{envoy_response_code_class="2",envoy_cluster_name="valence-telemetry-edge"\} [1-9]`)
 
 // upstream: the backend of a gateway moves to hybrid groups by route weight.
 func upstream(t *testing.T, c *cluster) {
@@ -264,7 +346,7 @@ func upstream(t *testing.T, c *cluster) {
 // replica: native pods go from classical TLS to hybrid groups and ML-DSA certificates.
 func replica(t *testing.T, c *cluster) {
 	c.trust(t)
-	c.apply(t, "replica.yaml", map[string]any{"Steps": "[25, 75]"})
+	c.apply(t, "replica.yaml", map[string]any{"Steps": "[25, 75]", "Keep": false})
 	c.rolledOut(t, c.ns, "deployment/shop")
 	c.clients(t, "callers", "get", 2, 15, "-addr=shop."+c.ns+".svc:8443")
 	serving := c.serving(t, "callers")
@@ -273,6 +355,22 @@ func replica(t *testing.T, c *cluster) {
 	c.reaches(t, "shop", "the terminal stage", 8*time.Minute, complete(rollout.PurePQCEnforced))
 	c.settled(t, "callers", hybrid, mldsa)
 	c.healthy(t, "callers", serving)
+}
+
+// keptPods: native pods keep the certificate of a Secret and have no volume of Valence.
+func keptPods(t *testing.T, c *cluster) {
+	c.trust(t)
+	c.apply(t, "replica.yaml", map[string]any{"Steps": "[25, 75]", "Keep": true})
+	c.rolledOut(t, c.ns, "deployment/shop")
+	c.clients(t, "callers", "get", 2, 15, "-addr=shop."+c.ns+".svc:8443")
+	serving := c.serving(t, "callers")
+	c.reaches(t, "shop", "the hybrid canary", 6*time.Minute, inStage(rollout.HybridCanary))
+	c.reaches(t, "shop", "the terminal stage", 8*time.Minute, complete(rollout.HybridEnforced))
+	c.settled(t, "callers", hybrid, "ECDSA")
+	c.healthy(t, "callers", serving)
+	if v := c.kubectl(t, "get", "pods", "-n", c.ns, "-l", "app=shop", "-o", "jsonpath={.items[*].spec.volumes[*].csi}"); v != "" {
+		t.Errorf("a pod with its own certificate has the volume %s", v)
+	}
 }
 
 // podCertificates: pods with kubelet keys and the kernel guard. At enforcement, the guard stops a
@@ -299,7 +397,7 @@ func podCertificates(t *testing.T, c *cluster) {
 // the cluster breaker ends the canary. The policy holds until the exact acknowledgement.
 func failingCanary(t *testing.T, c *cluster) {
 	c.trust(t)
-	c.apply(t, "replica.yaml", map[string]any{"Steps": "[50]"})
+	c.apply(t, "replica.yaml", map[string]any{"Steps": "[50]", "Keep": false})
 	c.rolledOut(t, c.ns, "deployment/shop")
 	addr := "-addr=shop." + c.ns + ".svc:8443"
 	c.clients(t, "callers", "get", 2, 15, addr)

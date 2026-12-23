@@ -43,6 +43,11 @@ const (
 	EnvoySds = "EnvoySds"
 	CSI      = "ValenceCsiEphemeral"
 	PCR      = "ControlPlanePodCertificateRequest"
+	// ExistingCertificate leaves the certificate and its renewal to the user.
+	ExistingCertificate = "ExistingCertificate"
+
+	// CSIDriver is the driver of the credential agent.
+	CSIDriver = "csi.valence.io"
 
 	classicalStrategy = "ClassicalCertWithHybridKEM"
 )

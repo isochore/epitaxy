@@ -9,7 +9,6 @@ The example has the Deployment `store`, the Service `store` and the HTTPRoute `s
 
 - The pods terminate TLS themselves, and a `BackendTLSPolicy` tells Envoy to use TLS.
 - The TLS library of the application supports `X25519MLKEM768`, and the application reads its groups from the configuration that Valence injects. See [Configure the runtime](workload-pods.md#configure-the-runtime).
-- The application opens its certificate file again after a change.
 - No GitOps controller reverts the fields that Valence changes: `spec.rules` of the HTTPRoute, and the selector of the Service.
 - The backends of the HTTPRoute that name the Service are in the namespace of the policy.
 
@@ -63,8 +62,6 @@ kubectl -n store patch backendtlspolicy store --type=json \
   -p '[{"op":"add","path":"/spec/targetRefs/-","value":{"group":"","kind":"Service","name":"store-valence-canary"}}]'
 ```
 
-The CA in `caCertificateRefs` must include the CA of the issuer that you use in step 3.
-
 ## 3. Create the policy
 
 ```yaml
@@ -78,8 +75,7 @@ spec:
     certificateStrategy: ClassicalCertWithHybridKEM
     preferredTlsGroups: [X25519MLKEM768]
   credentialBindings:
-    deliveryMode: ValenceCsiEphemeral
-    classicalFallbackIssuerRef: {name: classical-ca, kind: ClusterIssuer, group: cert-manager.io}
+    deliveryMode: ExistingCertificate
   rolloutStrategy:
     executionMode: UpstreamBackendWeighted
     canaryStepsPercent: [5, 25, 50, 98]
@@ -89,33 +85,16 @@ spec:
 kubectl apply -f policy.yaml
 ```
 
-The certificate of Valence contains the DNS names of the Services that select the pod. The field `hostname` of the `BackendTLSPolicy` must be one of them, for example `store.store.svc`.
+The pods keep their certificate. To let Valence issue it, see [Let Valence issue the certificate](workload-pods.md#let-valence-issue-the-certificate).
+The field `hostname` of the `BackendTLSPolicy` must then be a DNS name of a Service that selects the pods, for example `store.store.svc`, and `caCertificateRefs` must include the CA of the issuer.
 
-## 4. Move the pods to the credential volume
-
-Replace the certificate volume of the Deployment. Keep its name and mount path, so that the application finds the same files.
-
-```yaml
-      volumes:
-      - name: credentials
-        csi:
-          driver: csi.valence.io
-          volumeAttributes: {mode: files, policy: store/store}      # <namespace>/<policy>
-```
-
-```sh
-kubectl -n store rollout status deployment/store
-```
-
-The webhook of Valence also adds the group list for the runtime. The pods are baseline now: they still use the classical groups.
-
-## 5. Watch the rollout
+## 4. Watch the rollout
 
 ```sh
 kubectl -n store get cryptomigrationpolicy store -w
 ```
 
-In `HybridCanary`, a second Deployment with new pods runs next to the old one, and the route has two weights:
+The running pods are the baseline. In `HybridCanary`, a second Deployment with new pods runs next to the old one, and the route has two weights:
 
 ```sh
 kubectl -n store get deployment,service
@@ -150,7 +129,7 @@ For this time, the number of pods is higher than normal. Check the quota of the 
 [{"group":"","kind":"Service","name":"store","port":8443,"weight":1}]
 ```
 
-## 6. Check the result
+## 5. Check the result
 
 ```sh
 kubectl -n store get workloadcryptosummary deployment-store -o jsonpath='{.status.handshakesByGroupClass}{"\n"}'
@@ -176,4 +155,4 @@ See [Drop classical connections](workload-pods.md#drop-classical-connections-in-
 kubectl -n store delete cryptomigrationpolicy store
 ```
 
-The operator restores the route and the Service before the policy disappears. Then change the volume back to your Secret within 24 hours. The certificate in the volume is not renewed without a policy.
+The operator restores the route and the Service before the policy disappears.

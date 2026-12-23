@@ -139,8 +139,13 @@ pub fn parse_publish(
     }
     let mode = match get("mode")? {
         "sds" => Mode::Sds,
+        "telemetry" => Mode::Telemetry,
         "files" => Mode::Files,
-        m => return Err(invalid(format!("mode {m:?} is not sds or files"))),
+        m => {
+            return Err(invalid(format!(
+                "mode {m:?} is not sds, telemetry or files"
+            )));
+        }
     };
     let policy = PolicyKey::parse(get("policy")?).map_err(invalid)?;
     let (pod_namespace, pod_name) = (
@@ -415,6 +420,9 @@ mod tests {
             (p.mode, p.policy, p.token.as_str()),
             (Mode::Files, PolicyKey::new("shop", "web-pqc").unwrap(), "t")
         );
+        let mut r = request();
+        r.volume_context.insert("mode".into(), "telemetry".into());
+        assert_eq!(parse_publish(kubelet(), &r).unwrap().mode, Mode::Telemetry);
     }
 
     #[test]

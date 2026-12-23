@@ -110,6 +110,10 @@ func mkPolicy(t *testing.T, op client.Client, o policyOpts) *v1alpha1.CryptoMigr
 			},
 		},
 	}
+	if o.delivery == rollout.ExistingCertificate {
+		p.Spec.TargetProfile = v1alpha1.TargetCryptoProfileSpec{CertificateStrategy: "ClassicalCertWithHybridKEM"}
+		p.Spec.CredentialBindings = v1alpha1.CredentialBindingsSpec{DeliveryMode: o.delivery}
+	}
 	sel := p.Spec.WorkloadSelector
 	if o.targetGateway {
 		p.Spec.TargetRefs = []gwapiv1.LocalPolicyTargetReferenceWithSectionName{{
@@ -514,6 +518,7 @@ func testDeliveryVolumes(t *testing.T, op client.Client) {
 	mkPolicy(t, op, policyOpts{name: "files", step: 1, delivery: rollout.CSI})
 	mkPolicy(t, op, policyOpts{name: "pcr", stage: rollout.PurePQCCanary, step: 1, delivery: rollout.PCR})
 	mkPolicy(t, op, policyOpts{name: "edge", mode: rollout.Downstream, delivery: rollout.EnvoySds, targetGateway: true})
+	mkPolicy(t, op, policyOpts{name: "own", step: 1, delivery: rollout.ExistingCertificate})
 
 	csi := func(t *testing.T, pod *corev1.Pod, mode, policy, mount string) {
 		t.Helper()
@@ -544,6 +549,20 @@ func testDeliveryVolumes(t *testing.T, op client.Client) {
 	t.Run("ValenceCsiEphemeral", func(t *testing.T) {
 		pod := mkPod(t, appNS, "files", map[string]string{"app": "files"}, nil)
 		csi(t, pod, "files", appNS+"/files", admission.CredentialsMountPath)
+	})
+	t.Run("ExistingCertificate", func(t *testing.T) {
+		pod := mkPod(t, appNS, "own", map[string]string{"app": "own", rollout.LabelCohort: "canary"}, nil)
+		if len(pod.Spec.Containers[0].Env) == 0 || pod.Annotations[rollout.AnnotationInjected] == "" {
+			t.Errorf("the canary pod has no hybrid groups: %+v", pod)
+		}
+		if slices.ContainsFunc(pod.Spec.Volumes, func(v corev1.Volume) bool { return v.CSI != nil || v.Projected != nil }) {
+			t.Errorf("the pod got a credential volume: %+v", pod.Spec.Volumes)
+		}
+		envoy := &corev1.Pod{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "envoy"}}}}
+		p := &v1alpha1.CryptoMigrationPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: appNS, Name: "own-edge"}}
+		p.Spec.CredentialBindings.DeliveryMode, p.Spec.RolloutStrategy.ExecutionMode = rollout.ExistingCertificate, rollout.Downstream
+		(&admission.Pods{Clock: clock.RealClock{}}).Mutate(envoy, p)
+		csi(t, envoy, "telemetry", appNS+"/own-edge", admission.SDSMountPath)
 	})
 	t.Run("Envoy pod of a target Gateway", func(t *testing.T) {
 		labels := map[string]string{"gateway.envoyproxy.io/owning-gateway-name": "gw", "gateway.envoyproxy.io/owning-gateway-namespace": appNS}

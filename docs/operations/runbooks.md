@@ -347,3 +347,4 @@ kubectl get apiservice v1alpha1.agility.valence.io \
   Pods that the webhook configured keep the hybrid groups until they restart. Hybrid groups in these pods don't harm a classical client.
 
   Pods with a `csi.valence.io` volume can't renew their certificate without a policy. Within 24 hours, change the volume back to your earlier Secret, or create the policy again.
+  With `deliveryMode: ExistingCertificate`, the certificate is yours, and this step isn't necessary.

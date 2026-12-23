@@ -21,6 +21,8 @@ var (
 	parallel = map[string]func(*testing.T, *cluster){
 		"inventory":        inventory,
 		"downstream":       downstream,
+		"kept-listeners":   keptListeners,
+		"kept-pods":        keptPods,
 		"upstream":         upstream,
 		"replica":          replica,
 		"pod-certificates": podCertificates,

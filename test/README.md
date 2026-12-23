@@ -79,7 +79,9 @@ Do not write a second test for a behaviour in these tables. Extend the test that
 | :--- | :--- | :--- |
 | Workloads without a policy appear in the summaries and in the verified `LiveCBOM` documents, for TLS, QUIC and SSH | `inventory` | `make e2e E2E_RUN=inventory` |
 | cosign accepts a published CBOM | `inventory` | `make e2e E2E_RUN=inventory` |
-| A Gateway listener goes through each stage with its real clients, and Envoy rejects a classical client at enforcement | `downstream` | `make e2e E2E_RUN=downstream` |
+| Two listeners on one port go through each stage with their real clients, and Envoy rejects a classical client at enforcement | `downstream` | `make e2e E2E_RUN=downstream` |
+| Listeners keep their certificate during the migration, and then take it from the agent | `kept-listeners` | `make e2e E2E_RUN=kept-listeners` |
+| Native pods keep their certificate during the migration | `kept-pods` | `make e2e E2E_RUN=kept-pods` |
 | The backend of a gateway moves to hybrid groups by route weight | `upstream` | `make e2e E2E_RUN=upstream` |
 | Native pods go from classical TLS to hybrid groups and ML-DSA certificates | `replica` | `make e2e E2E_RUN=replica` |
 | Pods with keys from the kubelet; the kernel guard stops a classical client | `pod-certificates` | `make e2e E2E_RUN=pod-certificates` |

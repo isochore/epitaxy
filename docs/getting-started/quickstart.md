@@ -145,15 +145,7 @@ The policy asks for `X25519MLKEM768`, first on 50 percent of the pods, for 30 se
 kubectl apply -f docs/getting-started/quickstart/policy.yaml
 ```
 
-The pods get their certificates from Valence now. Replace the Secret volume of the Deployment with a `csi.valence.io` volume that names the policy:
-
-```sh
-kubectl -n shop patch deployment shop --type=json -p '[{
-  "op": "replace", "path": "/spec/template/spec/volumes/0",
-  "value": {"name": "credentials", "csi": {"driver": "csi.valence.io",
-    "volumeAttributes": {"mode": "files", "policy": "shop/shop"}}}}]'
-kubectl -n shop rollout status deployment/shop --timeout=3m
-```
+The pods keep their certificate, and the Deployment needs no change.
 
 Watch the policy. Press Ctrl+C when the stage is `HybridEnforced`, after about 2 minutes.
 
@@ -166,7 +158,7 @@ The stages are:
 | Stage | What happened |
 | :--- | :--- |
 | `Observe` | Valence measured the failure rate of the old configuration |
-| `PreFlight` | It requested a test certificate, and checked that each pod opens a rotated certificate file |
+| `PreFlight` | It checked the network path, the pods and the nodes |
 | `HybridCanary` | 2 of 4 pods ran the new configuration. The breaker compared their failures with the others |
 | `HybridEnforced` | All pods run it |
 
@@ -215,7 +207,7 @@ In this quickstart, the counters cover one minute. The default is 10 minutes.
 
 `KEM-LEVEL` changes to 3 after the next update of the summary. It can also stay 0 for 24 hours, if Valence saw a classical handshake before it knew the identity of the client, or if a classical client did not connect again. The counters show the change at once. See [Levels](../concepts/live-cbom.md#levels).
 
-The signature level is 0 because the certificate is ECDSA, as the policy asks. Key exchange is the urgent part, because an attacker can record traffic today.
+The signature level is 0 because the service keeps its ECDSA certificate. Key exchange is the urgent part, because an attacker can record traffic today.
 
 ## 8. Clean up
 

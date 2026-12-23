@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-# The Envoy pods of Gateway payments get their credentials from the agent through this volume. Valence
+# The Envoy pods of Gateway payments get their credentials from the agent through this volume. With
+# deliveryMode ExistingCertificate, the mode of the volume is telemetry. Valence
 # never changes pods in envoy-gateway-system, so the EnvoyProxy object must declare it. The Gateway
 # names this object in spec.infrastructure.parametersRef. policy is <namespace>/<name> of the
 # CryptoMigrationPolicy that targets the Gateway.

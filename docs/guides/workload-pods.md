@@ -9,7 +9,6 @@ The example continues the [quickstart](../getting-started/quickstart.md): the De
 
 - A Deployment. Valence does not change StatefulSets, DaemonSets or bare pods.
 - A TLS library with `X25519MLKEM768`: OpenSSL 3.5, Go 1.24, JDK 27, or rustls with the aws-lc-rs provider.
-- An application that opens its certificate file again after a change. A certificate lives 24 hours.
 - No HorizontalPodAutoscaler on the Deployment during the rollout. With an autoscaler, use the mode of the [Gateway backend](gateway-backend.md).
 - Enough quota for more pods. A second Deployment with canary pods runs during the canary stages.
 
@@ -50,9 +49,31 @@ When a setting removes the hybrid groups, for example `GODEBUG=tlsmlkem=0`, the 
 
 The [quickstart](../getting-started/quickstart.md#6-migrate-the-service) does this step by step. For your own Deployment, the order is:
 
-1. Create the policy, with `executionMode: ReplicaCanary`, `deliveryMode: ValenceCsiEphemeral` and `certificateStrategy: ClassicalCertWithHybridKEM`. `workloadSelector` compares with the labels of the pod template.
+1. Create the policy, with `executionMode: ReplicaCanary`, `deliveryMode: ExistingCertificate` and `certificateStrategy: ClassicalCertWithHybridKEM`. `workloadSelector` compares with the labels of the pod template.
 
-2. Replace the certificate volume of the Deployment with a `csi.valence.io` volume that names the policy. Keep the mount path.
+2. Wait until `currentStage` is `HybridEnforced`. Valence starts the canary pods, and restarts the Deployment at enforcement.
+
+The pods keep the certificate volume of your Deployment, and you renew the certificate as before.
+
+The share of the traffic is the share of the pods. With 4 replicas, a step of 5 percent is 1 pod, which gets 25 percent.
+
+## Let Valence issue the certificate
+
+With `deliveryMode: ValenceCsiEphemeral`, the credential agent creates the key on the node, and Valence renews the certificate every 16 hours. The ML-DSA certificates of the next section need this mode.
+
+- The certificate has the SPIFFE ID of the service account and the DNS names of the Services that select the pod. The issuer must sign both. Clients must trust the CA of `classicalFallbackIssuerRef`.
+- The application must open its certificate file again after a change. The check `CredentialReload` tests this.
+- A policy for pods cannot change to or from `ExistingCertificate`. Delete it and create a new one. The new policy starts at `Observe`, so pods that start now have classical groups again until the canary.
+
+1. Create the policy with this mode and the issuer.
+
+   ```yaml
+     credentialBindings:
+       deliveryMode: ValenceCsiEphemeral
+       classicalFallbackIssuerRef: {name: classical-ca, kind: ClusterIssuer, group: cert-manager.io}
+   ```
+
+2. Replace the certificate volume of the Deployment with a `csi.valence.io` volume that names the policy. Keep the name of the volume and the mount path.
 
    ```yaml
          volumes:
@@ -67,11 +88,7 @@ The [quickstart](../getting-started/quickstart.md#6-migrate-the-service) does th
    When the Deployment has no such volume, the webhook adds one at `/var/run/valence/credentials`.
    A pod that starts before the policy is resolved waits in `ContainerCreating`, so create the policy first.
 
-3. Wait until `currentStage` is `HybridEnforced`.
-
-Clients must trust the CA of `classicalFallbackIssuerRef`, because Valence requests a new certificate from it. Use the CA that signed your present certificate.
-
-The share of the traffic is the share of the pods. With 4 replicas, a step of 5 percent is 1 pod, which gets 25 percent.
+The next section does this for the quickstart.
 
 ## Move to ML-DSA certificates
 
@@ -95,25 +112,22 @@ Do this when all clients can verify an ML-DSA certificate. It needs Kubernetes 1
    The clients of the quickstart have this volume already. The application must read the files again when they change, or restart.
    The clients need a service account that they do not share with other pods. The policy does not check each kind of caller; read the gaps in [Trust distribution](../concepts/credentials.md#trust-distribution), which also lists the other methods.
 
-2. Change the policy. You do not need a new one.
-
-   ```yaml
-   # pqc.yaml
-   spec:
-     targetProfile:
-       certificateStrategy: DualStackECDSAAndMLDSA
-       targetSignatureAlgorithm: ML-DSA-65
-     credentialBindings:
-       pqcIssuerRef: {name: pqc-ca, kind: ClusterIssuer, group: cert-manager.io}
-       trustBundleSelector: {matchLabels: {valence.io/trust: shop}}
-   ```
+2. Replace the policy, and move the pods to the credential volume. The new policy has both issuers and the strategy `DualStackECDSAAndMLDSA`.
 
    ```sh
-   kubectl -n shop patch cryptomigrationpolicy shop --type=merge --patch-file=pqc.yaml
+   kubectl -n shop delete cryptomigrationpolicy shop
+   kubectl apply -f docs/getting-started/quickstart/policy-mldsa.yaml
+   kubectl -n shop wait cryptomigrationpolicy/shop --for=condition=TargetResolved --timeout=2m
+   kubectl -n shop patch deployment shop --type=json -p '[{
+     "op": "replace", "path": "/spec/template/spec/volumes/0",
+     "value": {"name": "credentials", "csi": {"driver": "csi.valence.io",
+       "volumeAttributes": {"mode": "files", "policy": "shop/shop"}}}}]'
    kubectl -n shop get cryptomigrationpolicy shop -w
    ```
 
-   The stages are `TrustSync`, `PurePQCCanary` and `PurePQCEnforced`. In `TrustSync`, the policy waits for the callers and for the kubelets. This can take two minutes, because the kubelet reads a new bundle only from time to time.
+   When your policy has the mode `ValenceCsiEphemeral` already, change its strategy and add the issuer instead. It then continues from `HybridEnforced`.
+
+   The stages after `HybridEnforced` are `TrustSync`, `PurePQCCanary` and `PurePQCEnforced`. In `TrustSync`, the policy waits for the callers and for the kubelets. This can take two minutes, because the kubelet reads a new bundle only from time to time.
 
    ```sh
    kubectl get clustertrustbundle valence.io:workload:shop.shop.pqc
@@ -277,4 +291,4 @@ kubectl -n shop delete cryptomigrationpolicy shop
 ```
 
 The operator restores the replicas and removes the canary Deployment. Running pods keep their groups and their present certificate.
-Nobody renews the certificate without a policy. Within 24 hours, change the volume back to your Secret.
+Nobody renews a certificate of Valence without a policy. When the Deployment has a `csi.valence.io` volume, change it back to your Secret within 24 hours.

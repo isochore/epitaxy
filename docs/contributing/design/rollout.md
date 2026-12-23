@@ -305,5 +305,15 @@ A replica is ready without a certificate. The first certificate needs a ready re
 | `EnvoySds` | The server has only the state-of-the-world protocol, because Envoy Gateway configures it. It answers only for resources that exist: Envoy rejects a response that lacks a requested resource. |
 | `ValenceCsiEphemeral` | Files change with the atomic writer pattern of the kubelet: a new directory, and then one rename of a symlink. A reader never sees a key and a certificate of different pairs. |
 | `ControlPlanePodCertificateRequest` | A denial is final for the kubelet. The signer therefore reads the pod and the policy from the API server and not from its cache. |
+| `ExistingCertificate` | The directive has no SDS plan, and the canary filter chain is a copy with other groups. |
+
+### A listener that keeps its certificate
+
+- The volume says `mode: telemetry`, so the agent asks only for the telemetry certificate. The mode is in the volume and not in the directive, because the agent must know it when a pod starts, also while the operator is down. An agent that does not know the value rejects the volume.
+- An acknowledgement never waits for the telemetry certificate. A missing access log must not block a rollback.
+- The SDS cluster of the agent is part of the patch. In the mode `EnvoySds`, Envoy Gateway generates it from the SDS Secret.
+- `initial_fetch_timeout` keeps its default. A listener with its own certificate must not wait for the agent.
+- A change to this mode is not possible. The running pods would keep the certificate of Valence and stop its renewal without a sign. A native pod gets the volume or the Secret only at a start, so for pods the change from this mode is not possible either.
+- A change from this mode to `EnvoySds` is possible on a Gateway. The listener keeps its Secret until you change `certificateRefs`, and the `jsonPath` filters leave it alone until then.
 
 The check `CredentialReload` sets a fanotify mark on the file system before it rotates the certificate. A mark on the file system also sees an open through the bind mount of a container.

@@ -604,3 +604,104 @@ fn node_generation(agent: &Agent) -> u64 {
         .find(|f| f.policy_name == POLICY)
         .map_or(0, |f| f.generation)
 }
+
+/// A policy that keeps the certificate of its user sends no SDS plan. Its Envoy pods get only the
+/// telemetry client certificate, and the volumes of other modes keep their classical certificate.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "mounts tmpfs: run as root on Linux"]
+async fn directives_without_an_sds_plan() {
+    let dir = tempfile::tempdir().unwrap();
+    let op = FakeOperator::start(dir.path(), "127.0.0.1:0").await;
+    let node = Node::start(dir.path(), &op, Duration::from_secs(2)).await;
+    op.wait_hellos(1).await;
+    let kept = |generation| StageDirective {
+        sds_plan: None,
+        stek_ring: None,
+        ..directive(generation, CredentialSlot::Classical)
+    };
+    let pods = |n: std::ops::RangeInclusive<u8>| {
+        n.map(|n| binding(n, TrafficCohort::Unspecified))
+            .collect::<Vec<_>>()
+    };
+    let res = |s: &str| format!("valence/{NS}/{POLICY}/{s}");
+    let only_telemetry = |op: &FakeOperator| {
+        let issued = op.issued();
+        !issued.is_empty()
+            && issued
+                .iter()
+                .all(|r| r.slot() == CredentialSlot::TelemetryClient)
+    };
+
+    op.bindings(NS, POLICY, pods(1..=2)).await;
+    let a = spec(dir.path(), 1, Mode::Telemetry, None);
+    node.agent.publish(a.clone()).await.unwrap();
+    let sock = a.target.join("sds.sock");
+    assert_eq!(result(&op.directive(kept(1)).await), StageResult::Applied);
+    SdsWatch::open(&sock, "valence/telemetry-client")
+        .await
+        .next()
+        .await;
+    assert!(only_telemetry(&op));
+
+    // A rollback does not wait for the certificate of the access log.
+    op.set_issuing(false);
+    let b = spec(dir.path(), 2, Mode::Telemetry, None);
+    node.agent.publish(b.clone()).await.unwrap();
+    let ack = op.directive(kept(2)).await;
+    assert_eq!(result(&ack), StageResult::Applied, "{}", ack.detail);
+
+    // After a restart, the volume record still says that the pod needs no classical certificate.
+    node.kill().await;
+    op.disconnect();
+    op.set_issuing(true);
+    let node = Node::start(dir.path(), &op, Duration::from_secs(2)).await;
+    op.wait_hellos(2).await;
+    op.bindings(NS, POLICY, pods(1..=2)).await;
+    SdsWatch::open(&sock, "valence/telemetry-client")
+        .await
+        .next()
+        .await;
+    assert!(only_telemetry(&op));
+
+    // The policy moves to a delivery mode with an issuer: the same volume then serves the certificate.
+    op.bindings(NS, POLICY, pods(1..=3)).await;
+    let c = spec(dir.path(), 3, Mode::Sds, None);
+    node.agent.publish(c.clone()).await.unwrap();
+    let ack = op.directive(directive(3, CredentialSlot::Classical)).await;
+    assert_eq!(result(&ack), StageResult::Applied, "{}", ack.detail);
+    SdsWatch::open(&sock, &res("canary")).await.next().await;
+
+    // A directive without a plan removes no certificate that a volume serves.
+    assert_eq!(result(&op.directive(kept(4)).await), StageResult::Applied);
+    for r in ["baseline", "canary"] {
+        SdsWatch::open(&c.target.join("sds.sock"), &res(r))
+            .await
+            .next()
+            .await;
+    }
+
+    // The volumes of the other modes still hold back the acknowledgement until they have one.
+    op.set_issuing(false);
+    let (d, e) = (
+        spec(dir.path(), 4, Mode::Sds, None),
+        spec(dir.path(), 5, Mode::Files, None),
+    );
+    op.bindings(NS, POLICY, pods(1..=4)).await;
+    node.agent.publish(d.clone()).await.unwrap();
+    assert_eq!(
+        result(&op.directive(kept(5)).await),
+        StageResult::ApplyFailed
+    );
+    node.agent.unpublish(&d.volume_id, &d.target).await.unwrap();
+    op.bindings(NS, POLICY, pods(1..=5)).await;
+    node.agent.publish(e.clone()).await.unwrap_err();
+    assert_eq!(
+        result(&op.directive(kept(5)).await),
+        StageResult::ApplyFailed
+    );
+
+    for s in [&a, &b, &c, &e] {
+        node.agent.unpublish(&s.volume_id, &s.target).await.unwrap();
+    }
+    node.kill().await;
+}

@@ -47,8 +47,9 @@ func (r *Reconciler) applyEnvoy(ctx context.Context, p *v1alpha1.CryptoMigration
 	}
 	c := xds.Config{
 		Namespace: p.Namespace, Policy: p.Name, Gateway: t.gateway.Name, Listeners: t.listeners,
-		BaselineSecret: xds.SecretName(p.Namespace, p.Name, "baseline"),
-		WeightBps:      pl.WeightBps, Seed: seed,
+		KeepCertificate: p.Spec.CredentialBindings.DeliveryMode == ExistingCertificate,
+		BaselineSecret:  xds.SecretName(p.Namespace, p.Name, "baseline"),
+		WeightBps:       pl.WeightBps, Seed: seed,
 		CanaryCurves: pl.CanaryCurves, BaselineCurves: pl.BaselineCurves,
 		MinTLS13: pl.ProxyReject, STEK: pl.STEK,
 		SDSURL: r.SDSURL, TelemetryHost: r.TelemetryHost, TelemetryPort: r.TelemetryPort,

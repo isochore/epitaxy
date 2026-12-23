@@ -49,6 +49,11 @@ func TestEnvoyPatchPolicyGolden(t *testing.T) {
 			c.Exemptions = []Exemption{{SourceCIDRs: []string{"203.0.113.7/24", "2001:db8::/48"}}, {ServerNames: []string{"legacy.example.com"}}}
 			c.ExemptionCurves = []string{"X25519MLKEM768", "X25519", "P-256"}
 		},
+		"weight-500-existing-certificate": func(c *Config) {
+			c.KeepCertificate = true
+			c.WeightBps = 500
+			c.CanaryCurves = []string{"X25519MLKEM768", "X25519", "P-256"}
+		},
 		"weight-10000-stek": func(c *Config) {
 			c.WeightBps = 10000
 			c.CanaryCurves = []string{"X25519MLKEM768", "X25519", "P-256"}
@@ -124,6 +129,20 @@ func TestEnvoyPatchPolicyRules(t *testing.T) {
 			t.Errorf("weight 0 patch contains %q", s)
 		}
 	}
+
+	// A patch that keeps the certificate names no secret of the policy and no cluster that Envoy Gateway may not have.
+	c.KeepCertificate = true
+	c.WeightBps = 500
+	if u, err = EnvoyPatchPolicy(c); err != nil {
+		t.Fatal(err)
+	}
+	b, _ = json.Marshal(u.Object)
+	for _, s := range []string{"tls_certificate_sds_secret_configs/0", "valence/payments/gw/", SDSClusterName(c.SDSURL)} {
+		if strings.Contains(string(b), s) {
+			t.Errorf("the patch of an existing certificate contains %q", s)
+		}
+	}
+	c.KeepCertificate = false
 
 	// The threshold is 10000 - weightBps, and the seed is the policy seed.
 	c.WeightBps = 9800

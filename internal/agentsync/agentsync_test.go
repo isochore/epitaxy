@@ -626,14 +626,15 @@ func TestBrokerEnvoyPods(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	brokerPolicy(t, "gw", "EnvoySds", func(p *v1alpha1.CryptoMigrationPolicy) {
+	downstream := func(p *v1alpha1.CryptoMigrationPolicy) {
 		p.Spec.WorkloadSelector = nil
 		p.Spec.TargetRefs = []gwapiv1.LocalPolicyTargetReferenceWithSectionName{{
 			LocalPolicyTargetReference: gwapiv1.LocalPolicyTargetReference{Group: gwapiv1.GroupName, Kind: "Gateway", Name: "edge"},
 			SectionName:                ptr.To(gwapiv1.SectionName("https")),
 		}}
 		p.Spec.RolloutStrategy.ExecutionMode = "DownstreamListenerWeighted"
-	}, &metav1.LabelSelector{MatchLabels: labels})
+	}
+	sds := brokerPolicy(t, "gw", "EnvoySds", downstream, &metav1.LabelSelector{MatchLabels: labels})
 	waitUntil(t, func() bool {
 		var p corev1.Pod
 		return server.Broker.Client.Get(ctx, client.ObjectKeyFromObject(envoy), &p) == nil
@@ -678,6 +679,27 @@ func TestBrokerEnvoyPods(t *testing.T) {
 	for _, namespace := range []string{ns, "valence-system"} {
 		if err := server.Broker.Collect(ctx, namespace); err != nil || len(brokered(namespace)) != 1 {
 			t.Fatalf("%s: collect removed a live request: %v", namespace, err)
+		}
+	}
+	// A listener that keeps its certificate gets nothing but the telemetry client certificate.
+	if err := admin.Delete(ctx, sds); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, func() bool {
+		return apierrors.IsNotFound(server.Broker.Client.Get(ctx, client.ObjectKeyFromObject(sds), &v1alpha1.CryptoMigrationPolicy{}))
+	})
+	kept := brokerPolicy(t, "gw-kept", "ExistingCertificate", func(p *v1alpha1.CryptoMigrationPolicy) {
+		downstream(p)
+		p.Spec.TargetProfile = v1alpha1.TargetCryptoProfileSpec{CertificateStrategy: "ClassicalCertWithHybridKEM"}
+		p.Spec.CredentialBindings.PqcIssuerRef, p.Spec.CredentialBindings.ClassicalFallbackIssuerRef = nil, nil
+	}, &metav1.LabelSelector{MatchLabels: labels})
+	for slot, want := range map[agilityv1.CredentialSlot]string{
+		agilityv1.CredentialSlot_CREDENTIAL_SLOT_TELEMETRY_CLIENT: "",
+		agilityv1.CredentialSlot_CREDENTIAL_SLOT_CLASSICAL:        "does not broker certificates",
+	} {
+		r, err := a.Issue(ctx, &agilityv1.IssueRequest{RequestId: "kept-" + slot.String(), PodUid: string(envoy.UID), PolicyNamespace: ns, PolicyName: kept.Name, Slot: slot, CsrPem: csr(t, ec, uri)})
+		if err != nil || !strings.Contains(r.GetError(), want) || (r.GetError() == "") != (want == "") {
+			t.Errorf("%s: error %q %v, want %q", slot, r.GetError(), err, want)
 		}
 	}
 	// Without a kubelet only a zero grace period removes the pod.

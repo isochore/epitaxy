@@ -90,6 +90,8 @@ impl PolicyKey {
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
     Sds,
+    /// SDS with only the telemetry client certificate: the proxy keeps the certificate of its user.
+    Telemetry,
     Files,
 }
 
@@ -416,7 +418,6 @@ impl Agent {
         let st = p.fence.state();
         if d.generation > st.generation || (d.generation == st.generation && digest == st.digest) {
             *lock(&p.pqc) = pqc;
-            let slots = plan_slots(&d);
             // A volume whose pod has no binding cannot get new credentials, so the directive does
             // not wait for it; it keeps what it serves.
             let (volumes, bound): (Vec<_>, Vec<_>) = p.fence.with(|_, s| {
@@ -429,7 +430,8 @@ impl Agent {
                 (all, bound)
             });
             for v in &volumes {
-                v.wanted.send_modify(|w| w.extend(slots.iter().copied()));
+                v.wanted
+                    .send_modify(|w| w.extend(plan_slots(v.spec.mode, &d)));
             }
             if d.generation > st.generation
                 && st
@@ -437,6 +439,7 @@ impl Agent {
                     .is_none_or(|t| ack_trip.is_some_and(|a| a >= t))
             {
                 for v in &bound {
+                    let slots = plan_slots(v.spec.mode, &d);
                     if let Err(e) = v.ready(&slots, self.cfg.issue_timeout).await {
                         return (StageResult::ApplyFailed, e);
                     }
@@ -651,7 +654,7 @@ impl Agent {
     fn attach(self: &Arc<Self>, spec: VolumeSpec) -> Result<Arc<Volume>, String> {
         let p = self.policy(&spec.policy).map_err(|e| e.to_string())?;
         let (sds, listener) = match spec.mode {
-            Mode::Sds => {
+            Mode::Sds | Mode::Telemetry => {
                 let l = mount::bind_unix(&spec.target.join("sds.sock"))
                     .map_err(|e| format!("bind SDS socket: {e}"))?;
                 (Some(watch::channel(sds::Resources::default()).0), Some(l))
@@ -686,7 +689,8 @@ impl Agent {
         }
         p.fence.with(|st, s| {
             if let Some(d) = &s.directive {
-                v.wanted.send_modify(|w| w.extend(plan_slots(d)));
+                v.wanted
+                    .send_modify(|w| w.extend(plan_slots(v.spec.mode, d)));
             }
             *lock(&v.binding) = s.bindings.get(&v.spec.pod_uid).cloned();
             s.volumes.insert(v.spec.volume_id.clone(), v.clone());
@@ -1003,13 +1007,16 @@ async fn issuer(
 fn base_slots(mode: Mode) -> BTreeSet<CredentialSlot> {
     match mode {
         Mode::Sds => BTreeSet::from([CredentialSlot::Classical, CredentialSlot::TelemetryClient]),
+        Mode::Telemetry => BTreeSet::from([CredentialSlot::TelemetryClient]),
         Mode::Files => BTreeSet::from([CredentialSlot::Classical]),
     }
 }
 
-/// Slots that a directive serves, which a volume must hold before the directive applies.
-fn plan_slots(d: &StageDirective) -> BTreeSet<CredentialSlot> {
-    let mut s = BTreeSet::from([CredentialSlot::Classical]);
+/// Slots that a volume must hold before a directive applies. The telemetry client certificate is not
+/// one of them, because a rollback must not wait for it.
+fn plan_slots(mode: Mode, d: &StageDirective) -> BTreeSet<CredentialSlot> {
+    let mut s = base_slots(mode);
+    s.remove(&CredentialSlot::TelemetryClient);
     for r in d.sds_plan.iter().flat_map(|p| &p.resources) {
         s.extend(
             [r.slot(), r.fallback_slot()]
@@ -1107,7 +1114,7 @@ fn render(st: &FenceState, s: &Serving, v: &Volume) -> Result<(), String> {
         .map(|t| t + "\n")
         .collect();
     match (v.spec.mode, &v.sds) {
-        (Mode::Sds, Some(tx)) => {
+        (Mode::Sds | Mode::Telemetry, Some(tx)) => {
             let mut out = BTreeMap::new();
             for cohort in ["baseline", "canary"] {
                 if let Some(c) = creds.get(&slot_for(cohort)) {

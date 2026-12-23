@@ -22,8 +22,8 @@ WARNING: deep discovery is on. The pods of DaemonSet valence-probe-deep can read
 every service account token on their nodes.
 
 {{ end -}}
-Policies for a Gateway need Envoy Gateway with the gates enableEnvoyPatchPolicy and
-enableSDSSecretRef, and a csi.valence.io volume in the EnvoyProxy object of the Gateway.
+Policies for a Gateway need Envoy Gateway with the gate enableEnvoyPatchPolicy, and a csi.valence.io
+volume in the EnvoyProxy object of the Gateway. The mode EnvoySds also needs enableSDSSecretRef.
 
 Before you uninstall: delete every CryptoMigrationPolicy, remove the csi.valence.io volume from your
 EnvoyProxy objects, and restart the pods that still have the volume. The uninstall stops when one

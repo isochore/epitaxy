@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-# A Gateway that terminates TLS, with the two objects that a user writes for Valence: the SDS Secret
-# and the csi.valence.io volume in the EnvoyProxy.
+# A Gateway that terminates TLS for two listeners on one port, with the objects that a user writes for
+# Valence: the csi.valence.io volume in the EnvoyProxy, and the SDS Secret unless Keep is true.
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: EnvoyProxy
 metadata: {name: edge, namespace: {{.NS}}}
@@ -16,12 +16,23 @@ spec:
           - name: valence-sds
             csi:
               driver: csi.valence.io
-              volumeAttributes: {mode: sds, policy: {{.NS}}/edge}
+              volumeAttributes: {mode: {{if .Keep}}telemetry{{else}}sds{{end}}, policy: {{.NS}}/edge}
         container:
           resources: {requests: {cpu: 20m, memory: 64Mi}}
           volumeMounts:
           - {name: valence-sds, mountPath: /var/run/valence/sds}
 ---
+{{- if .Keep}}
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: edge, namespace: {{.NS}}}
+spec:
+  secretName: edge-tls
+  dnsNames: [edge.example.com, admin.example.com]
+  privateKey: {algorithm: ECDSA, size: 256}
+  issuerRef: {name: e2e-ecdsa-ca, kind: ClusterIssuer}
+---
+{{- end}}
 apiVersion: v1
 kind: Secret
 metadata: {name: valence-sds, namespace: {{.NS}}}
@@ -42,7 +53,12 @@ spec:
     port: 443
     protocol: HTTPS
     hostname: edge.example.com
-    tls: {mode: Terminate, certificateRefs: [{name: valence-sds}]}
+    tls: {mode: Terminate, certificateRefs: [{name: {{if .Keep}}edge-tls{{else}}valence-sds{{end}}}]}
+  - name: admin
+    port: 443
+    protocol: HTTPS
+    hostname: admin.example.com
+    tls: {mode: Terminate, certificateRefs: [{name: {{if .Keep}}edge-tls{{else}}valence-sds{{end}}}]}
 ---
 # The state before the migration: Envoy Gateway v1.10 offers X25519MLKEM768 by default.
 apiVersion: gateway.envoyproxy.io/v1alpha1
@@ -72,13 +88,19 @@ apiVersion: valence.io/v1alpha1
 kind: CryptoMigrationPolicy
 metadata: {name: edge, namespace: {{.NS}}}
 spec:
-  targetRefs: [{group: gateway.networking.k8s.io, kind: Gateway, name: edge, sectionName: https}]
+  targetRefs:
+  - {group: gateway.networking.k8s.io, kind: Gateway, name: edge, sectionName: https}
+  - {group: gateway.networking.k8s.io, kind: Gateway, name: edge, sectionName: admin}
   targetProfile:
     certificateStrategy: ClassicalCertWithHybridKEM
     preferredTlsGroups: [X25519MLKEM768]
   credentialBindings:
+    {{- if .Keep}}
+    deliveryMode: ExistingCertificate
+    {{- else}}
     deliveryMode: EnvoySds
     classicalFallbackIssuerRef: {name: e2e-ecdsa-ca, kind: ClusterIssuer, group: cert-manager.io}
+    {{- end}}
     stekDrainDuration: 30s
   rolloutStrategy:
     executionMode: DownstreamListenerWeighted

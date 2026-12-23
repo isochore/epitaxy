@@ -481,6 +481,7 @@ func (r *Reconciler) stekRing(ctx context.Context, p *v1alpha1.CryptoMigrationPo
 			"session ticket keys are managed only for EnvoySds; the CBOM still counts PSK resumptions"))
 		return nil, nil
 	}
+	meta.RemoveStatusCondition(&st.Conditions, CondSessionTickets)
 	if !PlanFor(p, now, r.Gates).STEK {
 		return nil, nil
 	}

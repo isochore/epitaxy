@@ -171,6 +171,8 @@ The check cannot see a ClientHello that is lost completely. With the default rat
 |---|---|---|---|
 | `EnvoyCredentialUnsupported` | False | Envoy cannot serve the credential type. | Use a native workload with `deliveryMode` `ValenceCsiEphemeral`. |
 | `DeliveryModeUnsupported` | False | The delivery mode cannot deliver the credential. | Use the delivery mode that the message names. |
+| `TelemetryVolumeMissing` | False | With `ExistingCertificate`, an Envoy pod has no `csi.valence.io` volume with `mode: telemetry` for this policy. | Set the volume in the `EnvoyProxy`, and restart the pods that the message names. |
+| `NoPods` | Unknown | With `ExistingCertificate`, the Gateway has no Envoy pod. | Start at least one pod. |
 | `AgentKeyUnsupported` | False | The credential agent cannot generate the key type. | Use a composite with ECDSA P-256, P-384, P-521, or Ed25519. |
 
 ## `PreFlightCertificateIssuance`
@@ -217,7 +219,7 @@ The check cannot see a ClientHello that is lost completely. With the default rat
 
 | Reason | Status | What happened | What you do |
 |---|---|---|---|
-| `DeliveryModeUnsupported` | False | `DownstreamListenerWeighted` needs `deliveryMode` `EnvoySds`. | Set `deliveryMode` to `EnvoySds`. |
+| `DeliveryModeUnsupported` | False | `DownstreamListenerWeighted` needs `deliveryMode` `EnvoySds` or `ExistingCertificate`. | Set one of these modes. |
 | `NoCertificateRef` | False | The listener has no `certificateRefs`. | Add a certificate reference to the listener. |
 | `RefsNotResolved` | False | The listener does not report `ResolvedRefs=True`. | Correct the certificate reference. |
 

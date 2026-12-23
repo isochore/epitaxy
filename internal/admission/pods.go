@@ -36,7 +36,7 @@ import (
 
 // Names and paths of the volumes that the pod webhook adds.
 const (
-	CSIDriver            = "csi.valence.io"
+	CSIDriver            = rollout.CSIDriver
 	SDSMountPath         = "/var/run/valence/sds"
 	CredentialsMountPath = "/var/run/valence/credentials"
 	RuntimeMountPath     = "/var/run/valence/runtime"
@@ -159,6 +159,10 @@ func (h *Pods) Mutate(pod *corev1.Pod, p *v1alpha1.CryptoMigrationPolicy) {
 		addCSIVolume(pod, "sds", policy, SDSMountPath)
 	case rollout.CSI:
 		addCSIVolume(pod, "files", policy, CredentialsMountPath)
+	case rollout.ExistingCertificate:
+		if p.Spec.RolloutStrategy.ExecutionMode == rollout.Downstream {
+			addCSIVolume(pod, "telemetry", policy, SDSMountPath)
+		}
 	case rollout.PCR:
 		if !h.PodCertificates {
 			break

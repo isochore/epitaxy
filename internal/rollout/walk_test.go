@@ -24,6 +24,7 @@ import (
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
+	"github.com/isoyuki/valence/internal/agentsync"
 	"github.com/isoyuki/valence/internal/featuregate"
 	"github.com/isoyuki/valence/internal/rollout"
 	agilityv1 "github.com/isoyuki/valence/proto/valence/agility/v1"
@@ -394,4 +395,121 @@ func TestPodKeyTypeUnsupported(t *testing.T) {
 	p := startOperator(t, featuregate.Gates{featuregate.PodCertificateMLDSA: true})
 	connectAgents(t, p)
 	holds(t, p, key, []string{ns}, rollout.PreFlight, "PreFlightFeatureGates", "PodCertificateKeyUnsupported", "MLDSA65")
+}
+
+// certificateRequests counts the CertificateRequests in ns.
+func certificateRequests(t *testing.T, ns string) int {
+	t.Helper()
+	list := &unstructured.UnstructuredList{}
+	list.SetGroupVersionKind(agentsync.CertificateRequestGVK.GroupVersion().WithKind("CertificateRequestList"))
+	if err := admin.List(context.Background(), list, client.InNamespace(ns)); err != nil {
+		t.Fatal(err)
+	}
+	return len(list.Items)
+}
+
+func existingCertificate(p *v1alpha1.CryptoMigrationPolicy) {
+	p.Spec.TargetProfile = v1alpha1.TargetCryptoProfileSpec{CertificateStrategy: "ClassicalCertWithHybridKEM"}
+	p.Spec.CredentialBindings = v1alpha1.CredentialBindingsSpec{DeliveryMode: rollout.ExistingCertificate}
+}
+
+func TestWalkGatewayWithExistingCertificate(t *testing.T) {
+	ctx := context.Background()
+	ns := "walk-own-cert"
+	key := gatewayFixture(t, ns, existingCertificate)
+	nss := []string{ns, envoyNamespace}
+	p := startOperator(t, nil)
+	connectAgents(t, p)
+
+	// The Envoy pods have no volume for the telemetry client certificate yet.
+	soakStep := soakWhenProgrammed(soak)
+	drive(t, p, key, nss, func(pol *v1alpha1.CryptoMigrationPolicy) bool {
+		c := meta.FindStatusCondition(pol.Status.Conditions, "PreFlightCredentialDelivery")
+		return c != nil && c.Status == "False" && c.Reason == "TelemetryVolumeMissing"
+	}, soakStep)
+	var pods corev1.PodList
+	if err := admin.List(ctx, &pods, client.InNamespace(envoyNamespace), client.MatchingLabels{"gateway.envoyproxy.io/owning-gateway-namespace": ns}); err != nil {
+		t.Fatal(err)
+	}
+	for i := range pods.Items {
+		old := &pods.Items[i]
+		if err := admin.Delete(ctx, old, client.GracePeriodSeconds(0)); err != nil {
+			t.Fatal(err)
+		}
+		create(t, &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Namespace: old.Namespace, Name: old.Name + "-new", Labels: old.Labels, OwnerReferences: old.OwnerReferences},
+			Spec: corev1.PodSpec{NodeName: old.Spec.NodeName, Containers: container(), Volumes: []corev1.Volume{{Name: "valence", VolumeSource: corev1.VolumeSource{CSI: &corev1.CSIVolumeSource{
+				Driver: rollout.CSIDriver, VolumeAttributes: map[string]string{"mode": "telemetry", "policy": ns + "/" + key.Name},
+			}}}}},
+		})
+	}
+
+	canary := false
+	walk(t, p, key, nss, func(pol *v1alpha1.CryptoMigrationPolicy) {
+		spec := eppSpec(t, ns, key.Name)
+		if strings.Contains(spec, "valence/"+ns+"/") || strings.Contains(spec, "session_ticket_keys") {
+			t.Errorf("%s: the patch names a secret of the policy: %s", pol.Status.CurrentStage, spec)
+		}
+		canary = canary || (strings.Contains(spec, "consistent_hashing") && strings.Contains(spec, "X25519MLKEM768"))
+		if d := agents["node-a"].Directive(key); d.GetSdsPlan() != nil || d.GetStekRing() != nil {
+			t.Errorf("%s: the directive has credentials: %v", pol.Status.CurrentStage, d)
+		}
+	})
+	pol := get(t, key)
+	if !canary || pol.Status.CurrentStage != rollout.HybridEnforced || !meta.IsStatusConditionTrue(pol.Status.Conditions, rollout.CondSessionTickets) {
+		t.Fatalf("canary %v, status %+v", canary, pol.Status)
+	}
+	for _, name := range []string{"CertificateIssuance", "QuicAmplification", "KeyUsage"} {
+		if c := meta.FindStatusCondition(pol.Status.Conditions, "PreFlight"+name); c == nil || c.Reason != "NotApplicable" {
+			t.Errorf("PreFlight%s %+v", name, c)
+		}
+	}
+	if n := certificateRequests(t, ns); n != 0 {
+		t.Errorf("%d CertificateRequests for a policy that keeps its certificate", n)
+	}
+
+	// The next migration of the same listener moves the certificates.
+	patch := `{"spec":{"credentialBindings":{"deliveryMode":"EnvoySds","classicalFallbackIssuerRef":{"name":"classical-ca"}}}}`
+	if err := admin.Patch(ctx, pol, client.RawPatch(types.MergePatchType, []byte(patch))); err != nil {
+		t.Fatal(err)
+	}
+	pol = drive(t, p, key, nss, func(pol *v1alpha1.CryptoMigrationPolicy) bool {
+		d := agents["node-a"].Directive(key)
+		return d.GetSdsPlan() != nil && d.GetGeneration() == uint64(pol.Status.RolloutGeneration) &&
+			meta.IsStatusConditionTrue(pol.Status.Conditions, rollout.CondDataPlaneProgrammed)
+	}, nil)
+	if c := meta.FindStatusCondition(pol.Status.Conditions, rollout.CondSessionTickets); c != nil {
+		t.Errorf("the operator manages the session tickets now: %+v", c)
+	}
+	if spec := eppSpec(t, ns, key.Name); pol.Status.CurrentStage != rollout.HybridEnforced || !strings.Contains(spec, "valence/"+ns+"/gw/canary") || !strings.Contains(spec, "X25519MLKEM768") {
+		t.Fatalf("stage %s, patch %s", pol.Status.CurrentStage, spec)
+	}
+}
+
+func TestWalkPodsWithExistingCertificate(t *testing.T) {
+	ns := "walk-own-pods"
+	key := deploymentFixture(t, ns, 4, func(p *v1alpha1.CryptoMigrationPolicy) {
+		existingCertificate(p)
+		p.Spec.RolloutStrategy.ExecutionMode = rollout.Replica
+	})
+	p := startOperator(t, nil)
+	connectAgents(t, p)
+	seen := walk(t, p, key, []string{ns}, func(pol *v1alpha1.CryptoMigrationPolicy) {
+		for _, n := range nodes {
+			if d := agents[n].Directive(key); d.GetSdsPlan() != nil || d.GetStekRing() != nil {
+				t.Errorf("%s: the directive has credentials: %v", pol.Status.CurrentStage, d)
+			}
+		}
+	})
+	if want := slices.Concat(want("Observe/0", "PreFlight/0"), canarySteps("HybridCanary", 4), want("HybridEnforced/0")); !slices.Equal(seen, want) {
+		t.Fatalf("stages %v\nwant %v", seen, want)
+	}
+	for _, c := range get(t, key).Status.Conditions {
+		if strings.HasPrefix(c.Type, "PreFlight") && c.Status != "True" {
+			t.Errorf("condition %s=%s %s", c.Type, c.Status, c.Reason)
+		}
+	}
+	if n := certificateRequests(t, ns); n != 0 {
+		t.Errorf("%d CertificateRequests for a policy that keeps its certificate", n)
+	}
 }

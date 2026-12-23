@@ -276,6 +276,13 @@ func TestCryptoMigrationPolicySpecRejects(t *testing.T) {
 			"delivery mode enum", func(p *v1alpha1.CryptoMigrationPolicy) { p.Spec.CredentialBindings.DeliveryMode = "Files" },
 			`spec.credentialBindings.deliveryMode: Unsupported value: "Files"`,
 		},
+		{"existing certificate with a new one", func(p *v1alpha1.CryptoMigrationPolicy) {
+			p.Spec.CredentialBindings = v1alpha1.CredentialBindingsSpec{DeliveryMode: "ExistingCertificate"}
+		}, "ExistingCertificate requires certificateStrategy ClassicalCertWithHybridKEM"},
+		{"existing certificate with an issuer", func(p *v1alpha1.CryptoMigrationPolicy) {
+			p.Spec.TargetProfile.CertificateStrategy = "ClassicalCertWithHybridKEM"
+			p.Spec.CredentialBindings.DeliveryMode = "ExistingCertificate"
+		}, "ExistingCertificate uses no issuer"},
 		{
 			"alert cap above handshake cap", ro(func(r *v1alpha1.CanaryRolloutSpec) { r.CallerPrefixAlertCap = 51 }),
 			"callerPrefixAlertCap must not exceed callerPrefixHandshakeCap",
@@ -361,6 +368,35 @@ func TestCryptoMigrationPolicySpecRejects(t *testing.T) {
 			p := fresh(base, i)
 			tc.mutate(p)
 			expectInvalid(t, c.Create(t.Context(), p), tc.want)
+		})
+	}
+}
+
+func TestDeliveryModeTransitions(t *testing.T) {
+	base := createSample(t, "cryptomigrationpolicy-downstream-listener-weighted.yaml", &v1alpha1.CryptoMigrationPolicy{})
+	const kept = "ExistingCertificate"
+	for i, tt := range []struct{ name, execution, from, to, want string }{
+		{"Gateway to a new certificate", "DownstreamListenerWeighted", kept, "EnvoySds", ""},
+		{"Gateway to its own certificate", "DownstreamListenerWeighted", "EnvoySds", kept, "a policy cannot change to ExistingCertificate"},
+		{"pods to a new certificate", "ReplicaCanary", kept, "ValenceCsiEphemeral", "only a policy of a Gateway can change from it"},
+		{"between modes with an issuer", "ReplicaCanary", "ValenceCsiEphemeral", "ControlPlanePodCertificateRequest", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			p := fresh(base, i)
+			p.Spec.TargetProfile.CertificateStrategy = "ClassicalCertWithHybridKEM"
+			p.Spec.CredentialBindings = v1alpha1.CredentialBindingsSpec{DeliveryMode: tt.from}
+			p.Spec.RolloutStrategy.ExecutionMode = tt.execution
+			if tt.execution != "DownstreamListenerWeighted" {
+				p.Spec.TargetRefs, p.Spec.WorkloadSelector = nil, &metav1.LabelSelector{}
+			}
+			createTyped(t, p)
+			p.Spec.CredentialBindings.DeliveryMode = tt.to
+			err := c.Update(t.Context(), p)
+			if tt.want != "" {
+				expectInvalid(t, err, tt.want)
+			} else if err != nil {
+				t.Fatal(err)
+			}
 		})
 	}
 }
