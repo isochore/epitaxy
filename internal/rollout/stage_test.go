@@ -126,7 +126,7 @@ func TestAdvance(t *testing.T) {
 		return p
 	}
 	hold := Evidence{Generation: 5, Verdict: breaker.Hold, CanaryHandshakes: 1000, ProxyCanaryHandshakes: 1000, ProxyHybrid: 300, HybridOffered: 300, HybridNegotiated: 300, At: t0.Add(time.Minute)}
-	soaked := Observation{Now: t0.Add(time.Minute), Programmed: true, STEKDrainDone: true, Evidence: hold, Callers: classicalCallers{known: true}}
+	soaked := Observation{Now: t0.Add(time.Minute), Programmed: true, STEKDrainDone: true, Evidence: hold, Callers: classicalCallers{known: true, period: time.Hour, since: t0.Add(-time.Hour)}}
 
 	t.Run("Observe needs the baseline sample", func(t *testing.T) {
 		p := base(Observe, 0)
@@ -224,7 +224,13 @@ func TestAdvance(t *testing.T) {
 		}
 	})
 	t.Run("enforcement waits for callers that it would cut off", func(t *testing.T) {
-		legacy := classicalCallers{known: true, handshakes: 7, names: []string{"203.0.113.0/24"}}
+		full := soaked.Callers
+		with := func(set func(*classicalCallers)) classicalCallers {
+			c := full
+			set(&c)
+			return c
+		}
+		legacy := with(func(c *classicalCallers) { c.names, c.latest = []string{"203.0.113.0/24"}, t0 })
 		for _, tt := range []struct {
 			name, mode, accept string
 			callers            classicalCallers
@@ -235,7 +241,9 @@ func TestAdvance(t *testing.T) {
 			{"no telemetry", "SocketReset", "", classicalCallers{}, false},
 			{"acceptance of another stage", "SocketReset", "3", legacy, false},
 			{"accepted", "SocketReset", "4", legacy, true},
-			{"no legacy callers", "ProxyReject", "", classicalCallers{known: true}, true},
+			{"no legacy callers", "ProxyReject", "", full, true},
+			{"a caller that the summary does not name", "ProxyReject", "", with(func(c *classicalCallers) { c.more, c.latest = true, t0 }), false},
+			{"evidence of a part of the period", "ProxyReject", "", with(func(c *classicalCallers) { c.since = t0.Add(-58 * time.Minute) }), false},
 			{"AuditAndAlert", "AuditAndAlert", "", legacy, true},
 		} {
 			for from, to := range map[string]string{HybridCanary: HybridEnforced, PurePQCCanary: PurePQCEnforced} {

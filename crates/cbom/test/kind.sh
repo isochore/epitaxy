@@ -148,6 +148,8 @@ jq -e '.status | (.handshakesByGroupClass.classical > 0) and .handshakesWithoutH
 echo "summary: $(jq -c '.status | {minObservedKemQuantumLevel, pathMssP1Bytes, handshakeRetransPerMille, handshakesByGroupClass, handshakesWithoutHybridOffer, topBlockingLegacyCallers, kernelGuard, latestCbomDigest}' "$dir/wcs.json")"
 jq -e '.status | .minOutboundKemQuantumLevel == 0 and (.topClassicalDestinations | length == 1) and (.topClassicalDestinations[0] | .identity == "198.51.100.0/24" and .namedGroup == 29 and .handshakes > 0)' "$dir/wcs.json" >/dev/null ||
 	{ jq .status "$dir/wcs.json"; exit 1; }
+jq -e '.status.callerEvidence | .periodSeconds == 86400 and ([.callers[].identity] == ["203.0.113.0/24"]) and (has("omittedLastSeen") | not)' "$dir/wcs.json" >/dev/null ||
+	{ jq .status "$dir/wcs.json"; exit 1; }
 echo "outbound: $(jq -c '.status.topClassicalDestinations' "$dir/wcs.json")"
 [ "$(stat -c %s "$dir/wcs.json")" -lt 8192 ] || { echo "the summary is larger than 8 KiB" >&2; exit 1; }
 wait_for 120 "LiveCBOM Verified=True" bash -c "kubectl -n payments get livecbom deployment-payments-api -o jsonpath='{.status.conditions[?(@.type==\"Verified\")].status}' | grep -q True"
@@ -225,6 +227,7 @@ echo "the engine started the CiliumNode watch after the CRD appeared"
 step "ratchet marks survive a leader failover"
 wait_for 120 "envoy-sim CBOM with ratchet marks" bash -c "kubectl -n envoy-gateway-system get livecbom deployment-envoy-sim -o json | jq -e '[.bom.components[].properties[]? | select(.name == \"valence:ratchet:kemLevel\" and .value == \"3\")] | length == 1'"
 stop_envoy
+evidence=$(kubectl -n payments get wcs deployment-payments-api -o json | jq -c .status.callerEvidence)
 old=$(leader)
 kubectl -n valence-system delete pod "$old" --wait=false >/dev/null
 wait_for 120 "a new leader" bash -c "h=\$(kubectl -n valence-system get lease valence-cbom-engine -o jsonpath='{.spec.holderIdentity}'); [ -n \"\$h\" ] && [ \"\$h\" != $old ]"
@@ -241,6 +244,11 @@ grep -E '^valence_security_downgrade_anomalies_total|^valence_cbom_publications_
 kubectl -n valence-system logs "$new" >"$dir/new.log"
 grep -q 'valence.security.quantum_downgrade' "$dir/new.log"
 echo "the new leader flags the X25519MLKEM768 to X25519 downgrade against the restored mark"
+# No probe reports payments-api now, so a new leader knows its callers only from the status.
+metrics "$new" | grep '^valence_cbom_summary_writes_total{.*result="ok"'
+restored=$(kubectl -n payments get wcs deployment-payments-api -o json | jq -c .status.callerEvidence)
+[ "$restored" = "$evidence" ] || { echo "caller evidence $evidence became $restored" >&2; exit 1; }
+echo "the new leader keeps the caller evidence $restored"
 
 step "a raised mark survives a crash of the leader"
 checkout2=spiffe://cluster.local/ns/payments/sa/checkout2

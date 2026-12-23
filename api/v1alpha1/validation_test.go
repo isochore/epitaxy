@@ -443,6 +443,7 @@ func TestWorkloadCryptoSummaryStatusRejects(t *testing.T) {
 		PathMssP1Bytes:             1380, HandshakeRetransPerMille: 4, QuicServerHandshakes: 10, QuicRetries: 10,
 		HandshakesByGroupClass: &v1alpha1.GroupClassCounts{Classical: 3, HybridMLKEM: 7},
 		KernelGuard:            &v1alpha1.KernelGuardStatus{PassedNodes: 2, UnreportedNodes: []string{"node-c"}},
+		CallerEvidence:         &v1alpha1.CallerEvidence{Since: metav1.Now(), PeriodSeconds: 86400},
 	}
 	if err := c.Status().Update(t.Context(), valid); err != nil {
 		t.Fatal(err)
@@ -466,6 +467,10 @@ func TestWorkloadCryptoSummaryStatusRejects(t *testing.T) {
 		{
 			"too many legacy callers", func(s *v1alpha1.WorkloadCryptoSummaryStatus) { s.TopBlockingLegacyCallers = callers },
 			"status.topBlockingLegacyCallers: Too many: 11: must have at most 10 items",
+		},
+		{
+			"evidence without a period", func(s *v1alpha1.WorkloadCryptoSummaryStatus) { s.CallerEvidence.PeriodSeconds = 0 },
+			"status.callerEvidence.periodSeconds: Invalid value: 0",
 		},
 		{
 			"negative retransmissions", func(s *v1alpha1.WorkloadCryptoSummaryStatus) { s.HandshakeRetransPerMille = -1 },

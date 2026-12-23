@@ -209,10 +209,10 @@ With `downgradeProtection.mode: SocketReset`, the sensor drops a connection to t
    ```
 
    ```text
-   every observed caller offers a hybrid group
+   every caller since 2026-12-21T08:14:05Z offers a hybrid group
    ```
 
-   The data covers 10 minutes only. Use the [query for a longer time](../operations/runbooks.md#classical-callers-block-enforcement) too.
+   Check that the time is more than 24 hours ago. For clients that connect less often, use the [query for a longer time](../operations/runbooks.md#classical-callers-block-enforcement).
 
 2. Set the mode, and check that the guard covers all pods.
 

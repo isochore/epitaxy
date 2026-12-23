@@ -172,7 +172,7 @@ kubectl -n edge get cryptomigrationpolicy edge \
 ```
 
 ```text
-1091 handshakes came from callers that offer no hybrid group: spiffe://cluster.local/ns/edge/sa/old-clients; mode AuditAndAlert keeps serving them
+in the last 24h, these callers offered no hybrid group: spiffe://cluster.local/ns/edge/sa/old-clients; mode AuditAndAlert keeps serving them
 ```
 
 When you are ready to reject them, use one of these:
@@ -180,7 +180,7 @@ When you are ready to reject them, use one of these:
 - `downgradeProtection.mode: ProxyReject`. Envoy rejects a client that offers no hybrid group. List exceptions in `exemptions`, by `sourceCIDRs` or `serverNames`.
 - `downgradeProtection.classicalSunsetDeadline`. From this time on, the classical groups and all exemptions are gone.
 
-When you set the mode before the rollout, the policy waits before enforcement until no classical client is left, or until you accept the loss:
+When you set the mode before the rollout, the policy waits before enforcement until 24 hours pass without a classical client, or until you accept the loss:
 
 ```sh
 G=$(kubectl -n edge get cryptomigrationpolicy edge -o jsonpath='{.status.stageGeneration}')

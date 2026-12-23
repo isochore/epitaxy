@@ -72,6 +72,19 @@ A mark must survive a crash. It has two durable copies:
 
 The status has a small limit for pending marks. When more marks rise between two publications, the engine publishes without the debounce. A mark expires with its caller after 24 hours.
 
+## Caller evidence
+
+The gate before an enforced stage asks whether a caller would lose its connection. The absence of a caller proves something only when the engine watched for long enough. The status therefore holds three facts:
+
+- The callers without a hybrid offer, each with the time of its last handshake. A caller leaves the list one period after it.
+- The time since when the list is complete.
+- The last handshake of a caller that did not fit. An attacker can fill the list from many addresses, and the policy then waits. The other error would cut off a client.
+
+A new caller is written at once, as a mark is. When the previous leader renewed the Lease less than 2 minutes ago, a new leader keeps the start time. After a longer gap, the evidence starts again.
+The probes keep the flows of 30 seconds while no leader listens. A longer handover below the limit can thus lose a caller that connected only in this time.
+
+The counters in `handshakesWithoutHybridOffer` and `topBlockingLegacyCallers` cover 10 minutes. No gate reads them.
+
 ## Publication
 
 The engine publishes a document when its digest did not change for 60 seconds, or 10 minutes after the first change. The first limit joins the changes of one rollout. The second one ensures progress in a cluster that always changes.
@@ -95,7 +108,7 @@ cosign 3.1.7 verifies only the ECDSA key. An ML-DSA key works in the API server 
 
 One replica holds the Lease. Followers do not listen on the gRPC port, so a client gets a refused connection and tries the next address.
 
-A new leader restores the model before it listens: first the pending marks, then the published documents. It renews the Lease during the restore.
+A new leader restores the model before it listens: first the pending marks and the caller evidence, then the published documents. It renews the Lease during the restore.
 If it cannot read the summaries, it exits, because its next status write would remove the pending marks. For the documents it waits at most 30 seconds. Then it serves, and a task loads the rest.
 If a document does not load, the engine publishes nothing for its workload. A new document would lack the marks of the old one, and the loss would be permanent. After 20 attempts at intervals of 30 seconds, it logs the loss and publishes. A document that the registry lost must not stop the inventory.
 

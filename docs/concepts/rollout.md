@@ -106,7 +106,7 @@ Time alone does not complete a step. After `stepSoakDuration` (30 minutes by def
 | Did the pod webhook configure each canary pod? | `CanaryPodsNotInjected` |
 | Did at least one canary caller offer a hybrid group? | `NoHybridCallers` |
 | Did the canary select the hybrid group for the callers that offered one? | `HybridNotNegotiated` |
-| Before enforcement: does the downgrade mode cut off nobody? | `ClassicalCallersBlockEnforcement` |
+| Before enforcement: in the last 24 hours, was there no caller that the downgrade mode would cut off? | `ClassicalCallersBlockEnforcement` |
 | In the enforced stages with `SocketReset`: does the kernel guard cover each pod? | `PodsNotGuarded` |
 
 A step without traffic therefore waits and does not pass. The question about hybrid groups stops a rollout that changes nothing: a workload whose TLS library ignores the configuration has no failures, and also no migration.
@@ -148,12 +148,18 @@ A caller that offers no hybrid group is safe as long as the server also offers c
 | `ProxyReject` | Envoy rejects the handshake, except for `exemptions`. |
 | `SocketReset` | The kernel guard drops the connection. Native pods only. |
 
-A policy with one of the two rejecting modes does not enter `HybridEnforced` while a caller would be cut off. You can accept the loss with the annotation `valence.io/accept-classical-callers`.
+A policy with one of the two rejecting modes enters `HybridEnforced` only after 24 hours in which each caller offered a hybrid group. The message of the condition `Progressing` names the callers and the earliest time at which the wait ends.
+You can accept the loss with the annotation `valence.io/accept-classical-callers`. The annotation also ends the wait for the evidence.
 The [runbook](../operations/runbooks.md#classical-callers-block-enforcement) has the steps.
 
-This has three limits:
+The engine collects the evidence from the first server handshake of the workload, also without a policy. It is in the field `callerEvidence` of the `WorkloadCryptoSummary`, and it survives a change of the engine leader.
+The engine flag `--evidence-period` changes the 24 hours.
 
-- The caller data covers the last 10 minutes. A batch job that connects once each night is not in it. Compare with `valence_tls_handshakes_total{group_class="classical"}` over a longer time before you select a rejecting mode.
+This has five limits:
+
+- A caller that connects less often than once in the period is not in the evidence. Compare with `valence_tls_handshakes_total{group_class="classical"}` over a longer time before you select a rejecting mode.
+- The evidence starts again when no engine ran for more than 2 minutes. A probe that does not run on a node leaves a gap that the evidence does not show.
+- The list has 10 callers. When a caller does not fit, the policy waits as if the list named it, also when an exemption covers it.
 - The gate acts when the policy enters the stage. When you change `mode` in an enforced stage, the change is active at once and passes no gate.
 - After `classicalSunsetDeadline`, the operator removes the classical groups and the exemptions from all chains of the policy.
 

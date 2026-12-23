@@ -311,7 +311,7 @@ func evidenced(p *v1alpha1.CryptoMigrationPolicy, st *v1alpha1.CryptoMigrationPo
 		return false, reason, msg
 	}
 	if int(st.StepIndex) == len(p.Spec.RolloutStrategy.CanaryStepsPercent) {
-		if ok, msg := enforceable(p, st, o.Callers); !ok {
+		if ok, msg := enforceable(p, st, o.Callers, o.Now); !ok {
 			return false, ReasonClassicalCallers, msg
 		}
 	}

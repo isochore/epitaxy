@@ -69,9 +69,9 @@ To give up the migration, delete the policy instead. See [Stop a migration](#sto
 
 ## Classical callers block enforcement
 
-The policy has the mode `ProxyReject` or `SocketReset`, and the next stage would reject callers that offer no hybrid group.
+The policy has the mode `ProxyReject` or `SocketReset`, and the next stage would reject callers that offer no hybrid group. It enters the stage after 24 hours without such a caller.
 
-1. Read who they are.
+1. Read who they are, and until when the policy waits.
 
    ```sh
    kubectl -n shop get cryptomigrationpolicy shop \
@@ -80,11 +80,12 @@ The policy has the mode `ProxyReject` or `SocketReset`, and the next stage would
      -o jsonpath='{.status.conditions[?(@.type=="ClassicalCallers")].message}{"\n"}'
    ```
 
+   When the message names no caller, the engine does not know the callers of a full period yet. Wait until the time in the message.
    A pod appears with its namespace and service account. All other callers appear as an address prefix, also pods with host networking and clients behind source address translation.
 
 2. Choose one of these:
 
-   - Update the TLS library of the callers. The gate opens about 10 minutes after their last classical connection.
+   - Update the TLS library of the callers. The gate opens 24 hours after their last classical connection.
    - On a Gateway listener, exempt them by address or server name with `spec.downgradeProtection.exemptions`. An exemption has no expiry date; it ends with `classicalSunsetDeadline`.
    - Change `spec.downgradeProtection.mode` to `AuditAndAlert`. Nobody is cut off.
    - Accept the loss, as in step 3.
@@ -98,7 +99,7 @@ The policy has the mode `ProxyReject` or `SocketReset`, and the next stage would
 
 4. Check that `status.currentStage` becomes `HybridEnforced`.
 
-The data covers 10 minutes. Before you accept, look at a longer time for clients that connect seldom:
+The evidence covers 24 hours. Before you accept, look at a longer time for clients that connect seldom:
 
 ```promql
 sum(increase(valence_tls_handshakes_total{namespace="shop",workload="shop",role="server",group_class="classical"}[30d]))

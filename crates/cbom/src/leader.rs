@@ -49,8 +49,9 @@ impl Elector {
         }
     }
 
-    /// One attempt: true when this replica holds the Lease afterwards.
-    pub async fn try_acquire(&self) -> Result<bool, String> {
+    /// One attempt. When this replica holds the Lease afterwards, it returns the time of the last
+    /// renewal before it in Unix seconds, or 0 for a new Lease.
+    pub async fn try_acquire(&self) -> Result<Option<u64>, String> {
         let Some(cur) = self
             .api
             .get_opt(&self.name)
@@ -59,8 +60,8 @@ impl Elector {
         else {
             let l = lease(&self.name, &self.identity, 0, None, None)?;
             return match self.api.create(&PostParams::default(), &l).await {
-                Ok(_) => Ok(true),
-                Err(kube::Error::Api(s)) if s.code == 409 => Ok(false),
+                Ok(_) => Ok(Some(0)),
+                Err(kube::Error::Api(s)) if s.code == 409 => Ok(None),
                 Err(e) => Err(format!("create Lease: {e}")),
             };
         };
@@ -73,7 +74,7 @@ impl Elector {
             age.as_secs() >= duration.as_secs() as i64
         });
         if holder != self.identity && !holder.is_empty() && !expired {
-            return Ok(false);
+            return Ok(None);
         }
         let mine = holder == self.identity;
         let transitions = spec.lease_transitions.unwrap_or(0) + i32::from(!mine);
@@ -94,18 +95,20 @@ impl Elector {
             .replace(&self.name, &PostParams::default(), &l)
             .await
         {
-            Ok(_) => Ok(true),
-            Err(kube::Error::Api(s)) if s.code == 409 => Ok(false),
+            Ok(_) => Ok(Some(
+                renewed.map_or(0, |t| u64::try_from(t.as_second()).unwrap_or(0)),
+            )),
+            Err(kube::Error::Api(s)) if s.code == 409 => Ok(None),
             Err(e) => Err(format!("update Lease: {e}")),
         }
     }
 
-    /// Waits until this replica holds the Lease.
-    pub async fn acquire(&self) {
+    /// Waits until this replica holds the Lease. Returns the last renewal before that.
+    pub async fn acquire(&self) -> u64 {
         loop {
             match self.try_acquire().await {
-                Ok(true) => return,
-                Ok(false) => {}
+                Ok(Some(previous)) => return previous,
+                Ok(None) => {}
                 Err(e) => tracing::warn!(error = %e, "leader election"),
             }
             tokio::time::sleep(RETRY).await;
@@ -123,8 +126,8 @@ impl Elector {
             })
             .await;
             match self.try_acquire().await {
-                Ok(true) => renewed = Instant::now(),
-                Ok(false) => return,
+                Ok(Some(_)) => renewed = Instant::now(),
+                Ok(None) => return,
                 Err(e) => tracing::warn!(error = %e, "renew the Lease"),
             }
             if renewed.elapsed() >= LEASE {

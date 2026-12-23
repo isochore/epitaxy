@@ -101,6 +101,11 @@ A level of 0 has two meanings, and the number does not separate them:
 
 Look at `handshakesByGroupClass` in the summary to separate the two. It counts the server handshakes of the last 10 minutes.
 
+### Callers without a hybrid offer
+
+The field `callerEvidence` of the summary names the callers that enforcement would cut off, for 24 hours after their last handshake. The time `since` tells you from when the list is complete.
+A policy that rejects classical callers waits for a full period without one. See [Callers that cannot use a hybrid group](rollout.md#callers-that-cannot-use-a-hybrid-group).
+
 ### Outbound connections
 
 Traffic that leaves the cluster is the easiest to record. The outbound KEM level is separate, because the external server decides which group it accepts.

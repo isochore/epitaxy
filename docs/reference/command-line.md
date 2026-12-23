@@ -153,6 +153,8 @@ Options:
           Time between status writes of one WorkloadCryptoSummary that did not change its CBOM [default: 60s]
       --summary-window <SUMMARY_WINDOW>
           Time span that the WorkloadCryptoSummary observations cover [default: 10m]
+      --evidence-period <EVIDENCE_PERIOD>
+          How long a caller without a hybrid offer counts after its last connection. A policy with mode ProxyReject or SocketReset waits for this time without such a caller [default: 24h]
       --summary-qps <SUMMARY_QPS>
           Maximum WorkloadCryptoSummary writes per second [default: 10]
       --api-discovery-interval <API_DISCOVERY_INTERVAL>

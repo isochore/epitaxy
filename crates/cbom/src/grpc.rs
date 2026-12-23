@@ -133,7 +133,11 @@ impl Ingest {
                     metrics::rejected("probe", "policy_not_on_node", 1);
                 }
                 counted.push(on_node);
-                match m.ingest_flow(node, f, t) {
+                let result = m.ingest_flow(node, f, t);
+                if let Ok(k) = &key {
+                    e.save(&mut m, k);
+                }
+                match result {
                     Ok(()) => ack.accepted_flows += 1,
                     Err(r) => {
                         metrics::rejected("probe", r, 1);
@@ -413,7 +417,7 @@ impl LogsService for Otlp {
                 }
             }
         }
-        e.save_marks(&pod.workload);
+        e.save(&mut lock(&e.model), &pod.workload);
         Ok(Response::new(ExportLogsServiceResponse {
             partial_success: (rejected > 0).then(|| ExportLogsPartialSuccess {
                 rejected_log_records: rejected,

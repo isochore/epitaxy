@@ -36,7 +36,7 @@ You can use steps 1 and 2 without a policy. They change nothing in your workload
 - It does not issue certificates. cert-manager and your issuers sign them.
 - It does not migrate StatefulSets, DaemonSets or bare pods. They appear in the inventory. A policy accepts a Gateway listener or a Deployment.
 - It does not migrate clients, email, disk encryption or signatures on documents. It observes TLS over TCP, QUIC and SSH.
-- It does not see clients outside the cluster that connect less often than once in 10 minutes. See [Limits of the caller data](concepts/rollout.md#callers-that-cannot-use-a-hybrid-group).
+- It does not see clients outside the cluster that connect less often than once in 24 hours. See [Limits of the caller data](concepts/rollout.md#callers-that-cannot-use-a-hybrid-group).
 
 ## Feature status
 

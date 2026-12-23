@@ -13,6 +13,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/duration"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
@@ -71,11 +72,29 @@ func hybridEvidence(p *v1alpha1.CryptoMigrationPolicy, st *v1alpha1.CryptoMigrat
 }
 
 // classicalCallers are the callers that offered no hybrid and no pure ML-KEM
-// group in the summary window of the engine.
+// group. The engine names each of them for a period after its last handshake.
 type classicalCallers struct {
-	known      bool
-	handshakes int64
-	names      []string
+	known bool
+	names []string
+	// more is true when the summary does not name every caller.
+	more          bool
+	period        time.Duration
+	since, latest time.Time
+}
+
+// until is the earliest time at which the evidence covers a full period
+// without such a caller.
+func (c *classicalCallers) until() time.Time {
+	if c.latest.After(c.since) {
+		return c.latest.Add(c.period)
+	}
+	return c.since.Add(c.period)
+}
+
+func (c *classicalCallers) saw(t metav1.Time) {
+	if t.After(c.latest) {
+		c.latest = t.Time
+	}
 }
 
 // classicalCallers reads the summaries of the target and of its canary
@@ -83,35 +102,38 @@ type classicalCallers struct {
 // exempted source range does not count: ProxyReject keeps classical groups for it.
 func (r *Reconciler) classicalCallers(ctx context.Context, p *v1alpha1.CryptoMigrationPolicy, t *target, wcs *v1alpha1.WorkloadCryptoSummary, now time.Time) (classicalCallers, error) {
 	var c classicalCallers
+	if wcs == nil || wcs.Status.CallerEvidence == nil {
+		return c, nil
+	}
+	e := wcs.Status.CallerEvidence
+	c.known, c.since, c.period = true, e.Since.Time, time.Duration(e.PeriodSeconds)*time.Second
+	evidence := []*v1alpha1.CallerEvidence{e}
 	exempt := p.Spec.DowngradeProtection.Mode == "ProxyReject" && !PastSunset(p, now)
-	summaries := []*v1alpha1.WorkloadCryptoSummary{wcs}
 	if t.deployment != nil {
 		var canary v1alpha1.WorkloadCryptoSummary
 		err := r.Client.Get(ctx, client.ObjectKey{Namespace: t.summaryNamespace, Name: canaryName(t.summaryName)}, &canary)
 		if client.IgnoreNotFound(err) != nil {
 			return c, fmt.Errorf("get the WorkloadCryptoSummary of the canary: %w", err)
 		}
-		if err == nil {
-			summaries = append(summaries, &canary)
+		if canary.Status.CallerEvidence != nil {
+			evidence = append(evidence, canary.Status.CallerEvidence)
 		}
 	}
-	for _, s := range summaries {
-		if s == nil || s.Status.HandshakesWithoutHybridOffer == nil {
-			continue
-		}
-		c.known = true
-		c.handshakes += *s.Status.HandshakesWithoutHybridOffer
-		for _, l := range s.Status.TopBlockingLegacyCallers {
-			switch {
-			case l.WithoutHybridOffer == 0:
-			case exempt && exempted(p, l.Identity):
-				c.handshakes -= l.WithoutHybridOffer
-			case !slices.Contains(c.names, l.Identity):
+	for _, e := range evidence {
+		for _, l := range e.Callers {
+			if exempt && exempted(p, l.Identity) {
+				continue
+			}
+			c.saw(l.LastSeen)
+			if !slices.Contains(c.names, l.Identity) {
 				c.names = append(c.names, l.Identity)
 			}
 		}
+		if e.OmittedLastSeen != nil {
+			c.more = true
+			c.saw(*e.OmittedLastSeen)
+		}
 	}
-	c.handshakes = max(c.handshakes, 0)
 	return c, nil
 }
 
@@ -135,12 +157,12 @@ func callersCondition(p *v1alpha1.CryptoMigrationPolicy, c classicalCallers) che
 	switch {
 	case !c.known:
 		return unknown("NoTelemetry", "the WorkloadCryptoSummary reports no server handshakes yet")
-	case c.handshakes == 0:
-		return fail("None", "every observed caller offers a hybrid group")
+	case len(c.names) == 0 && !c.more:
+		return fail("None", "every caller since "+c.since.UTC().Format(time.RFC3339)+" offers a hybrid group")
 	}
-	msg := fmt.Sprintf("%d handshakes came from callers that offer no hybrid group", c.handshakes)
-	if len(c.names) > 0 {
-		msg += ": " + someNames(c.names)
+	msg := "in the last " + duration.HumanDuration(c.period) + ", these callers offered no hybrid group: " + someNames(c.names)
+	if c.more {
+		msg += " and others that the WorkloadCryptoSummary does not name"
 	}
 	if enforces(p) {
 		return check{status: metav1.ConditionTrue, reason: "CutOffByEnforcement", msg: msg + "; mode " + p.Spec.DowngradeProtection.Mode + " cuts them off in the enforced stages"}
@@ -148,18 +170,25 @@ func callersCondition(p *v1alpha1.CryptoMigrationPolicy, c classicalCallers) che
 	return check{status: metav1.ConditionTrue, reason: "Observed", msg: msg + "; mode AuditAndAlert keeps serving them"}
 }
 
-// enforceable reports whether the policy may enter an enforced stage: no
-// observed caller loses its connection, or a person accepted that.
-func enforceable(p *v1alpha1.CryptoMigrationPolicy, st *v1alpha1.CryptoMigrationPolicyStatus, c classicalCallers) (bool, string) {
-	if !enforces(p) || acceptsClassical(p, st) || (c.known && c.handshakes == 0) {
+// enforceable reports whether the policy may enter an enforced stage: for a
+// full period, no caller would have lost its connection, or a person accepted that.
+func enforceable(p *v1alpha1.CryptoMigrationPolicy, st *v1alpha1.CryptoMigrationPolicyStatus, c classicalCallers, now time.Time) (bool, string) {
+	none := c.known && len(c.names) == 0 && !c.more
+	if !enforces(p) || acceptsClassical(p, st) || (none && !now.Before(c.until())) {
 		return true, ""
 	}
-	cond := callersCondition(p, c)
-	remedy := "upgrade these callers"
-	if p.Spec.DowngradeProtection.Mode == "ProxyReject" {
-		remedy += ", add downgradeProtection.exemptions"
+	msg := callersCondition(p, c).msg
+	if c.known {
+		msg += fmt.Sprintf("; enforcement needs %s without a caller that offers no hybrid group, so the rollout waits until %s or later",
+			duration.HumanDuration(c.period), c.until().UTC().Format(time.RFC3339))
 	}
-	return false, cond.msg + "; " + remedy + ", or accept the loss with annotation " + acceptHint(st)
+	if c.known && !none {
+		msg += "; upgrade these callers"
+		if p.Spec.DowngradeProtection.Mode == "ProxyReject" {
+			msg += ", add downgradeProtection.exemptions"
+		}
+	}
+	return false, msg + ", or accept the loss with annotation " + acceptHint(st)
 }
 
 // podsGuarded is condition PodsGuarded.

@@ -100,6 +100,26 @@ _Appears in:_
 | `acknowledgedGeneration` _integer_ | Rollback generation that the last acknowledgement reviewed. It covers every trip up to it: another<br />node can trip at the rollback generation, before its canary connections end. |  |  |
 
 
+#### CallerEvidence
+
+
+
+CallerEvidence names the callers that offered no hybrid and no pure ML-KEM group. The rollout enters
+an enforced stage of mode ProxyReject or SocketReset after a full period without such a caller.
+
+
+
+_Appears in:_
+- [WorkloadCryptoSummaryStatus](#workloadcryptosummarystatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `since` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | The engine knows every such caller since this time. It starts again when no engine ran for more<br />than two minutes. |  |  |
+| `periodSeconds` _integer_ | How long a caller counts after its last handshake. |  | Minimum: 1 <br /> |
+| `callers` _[ClassicalPeer](#classicalpeer) array_ | The callers, at most 10, the most used first. |  | MaxItems: 10 <br /> |
+| `omittedLastSeen` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | Last handshake of a caller that is not in the full list. Unset when the list is complete. |  | Optional: \{\} <br /> |
+
+
 #### CanaryRolloutSpec
 
 
@@ -134,11 +154,12 @@ _Appears in:_
 
 
 
-ClassicalPeer is a peer that the engine remembers until 24 hours after its last classical handshake.
+ClassicalPeer is a peer of classical handshakes.
 
 
 
 _Appears in:_
+- [CallerEvidence](#callerevidence)
 - [WorkloadCryptoSummaryStatus](#workloadcryptosummarystatus)
 
 | Field | Description | Default | Validation |
@@ -571,10 +592,11 @@ _Appears in:_
 | `quicServerHandshakes` _integer_ | QUIC handshakes that the workload served. |  | Minimum: 0 <br /> |
 | `quicRetries` _integer_ | QUIC Retry packets that the workload sent. |  | Minimum: 0 <br /> |
 | `handshakesByGroupClass` _[GroupClassCounts](#groupclasscounts)_ | Server handshakes by class of the negotiated group. |  | Optional: \{\} <br /> |
-| `handshakesWithoutHybridOffer` _integer_ | Server handshakes of callers that offered no hybrid and no pure ML-KEM group. Enforcement cuts<br />these callers off. Unset when the summary window has no server handshake. |  | Minimum: 0 <br />Optional: \{\} <br /> |
+| `handshakesWithoutHybridOffer` _integer_ | Server handshakes of callers that offered no hybrid and no pure ML-KEM group in the summary<br />window. Unset when the window has no server handshake. See callerEvidence for a longer time. |  | Minimum: 0 <br />Optional: \{\} <br /> |
 | `kernelGuard` _[KernelGuardStatus](#kernelguardstatus)_ | Kernel guard self-test results of the nodes that run pods of the workload. |  | Optional: \{\} <br /> |
 | `tunnels` _[TunnelCoverage](#tunnelcoverage) array_ | Tunnels that protect connections of the workload. |  | MaxItems: 2 <br /> |
 | `topBlockingLegacyCallers` _[LegacyCaller](#legacycaller) array_ | Callers that block enforcement, at most 10. |  | MaxItems: 10 <br /> |
+| `callerEvidence` _[CallerEvidence](#callerevidence)_ | Callers that enforcement would cut off. Unset before the first server handshake. |  | Optional: \{\} <br /> |
 | `topClassicalDestinations` _[ClassicalPeer](#classicalpeer) array_ | Destinations outside the cluster that got a classical key exchange, at most 10, the most used first. |  | MaxItems: 10 <br /> |
 | `pendingRatchetMarks` _[RatchetMark](#ratchetmark) array_ | Highest levels of authenticated edges that latestCbomOciUri does not hold yet. A new engine leader<br />restores them, so a crash between two publications does not lose a mark. |  | MaxItems: 16 <br /> |
 | `latestCbomDigest` _string_ | Posture digest of the last published CBOM. |  | Pattern: `^sha256:[0-9a-f]\{64\}$` <br /> |

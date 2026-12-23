@@ -6,8 +6,9 @@
 //! Write policy. The engine applies the status with server-side apply, field manager
 //! `valence-cbom-engine`, at most once per `--summary-interval` (60 s) per workload, and only
 //! when a field other than `observedAt` changed. `observedAt` alone is refreshed at most every
-//! ten intervals. A new publication (`latestCbomDigest`) and a raised ratchet mark
-//! (`pendingRatchetMarks`) are written at once: a crash must not lose them. All writes share one
+//! ten intervals. A new publication (`latestCbomDigest`), a raised ratchet mark
+//! (`pendingRatchetMarks`) and a new caller in `callerEvidence` are written at once: a crash must
+//! not lose them. All writes share one
 //! rate limit (`--summary-qps`), so a new leader with many workloads spreads its first writes.
 
 use std::collections::{BTreeSet, HashMap};
@@ -17,7 +18,9 @@ use proto::agility::v1::{KernelGuardSelfTest, Role, Transport, Tunnel};
 use serde_json::{Value, json};
 
 use crate::cbom::Snapshot;
-use crate::model::{CallerKey, EdgeKey, Evidence, Mark, Model, Secs, WorkloadKey};
+use crate::model::{
+    CallerEvidence, CallerKey, EdgeKey, Evidence, Mark, Model, Peers, Secs, WorkloadKey,
+};
 
 /// The status stays below this size, so the object stays under 8 KiB and the API server watch cache stays small.
 pub const MAX_STATUS_BYTES: usize = 7 * 1024;
@@ -155,22 +158,20 @@ pub fn status(
             .collect();
         st.insert("topBlockingLegacyCallers".into(), callers.into());
     }
-    let destinations = m
-        .workloads
-        .get(&s.key)
-        .map_or_else(Vec::new, |w| w.destinations.top());
-    if !destinations.is_empty() {
-        st.insert("topClassicalDestinations".into(), peers_json(destinations));
-    }
-    if let Some(w) = m.workloads.get(&s.key)
-        && !w.pending_marks.is_empty()
-    {
-        let marks: Vec<Value> = w
-            .pending_marks
-            .iter()
-            .map(|(k, (m, _))| mark_json(k, m))
-            .collect();
-        st.insert("pendingRatchetMarks".into(), marks.into());
+    if let Some(w) = m.workloads.get(&s.key) {
+        if !w.destinations.is_empty() {
+            let destinations = peers_json(&w.destinations);
+            st.insert("topClassicalDestinations".into(), destinations);
+        }
+        if w.evidence.since > 0 {
+            let period = m.limits.evidence_period;
+            st.insert("callerEvidence".into(), evidence_json(&w.evidence, period));
+        }
+        if !w.pending_marks.is_empty() {
+            let marks = w.pending_marks.iter();
+            let marks: Vec<Value> = marks.map(|(k, (m, _))| mark_json(k, m)).collect();
+            st.insert("pendingRatchetMarks".into(), marks.into());
+        }
     }
     if let Some((digest, uri)) = published {
         st.insert("latestCbomDigest".into(), digest.clone().into());
@@ -188,9 +189,9 @@ fn time(t: Secs) -> Value {
     crate::rfc3339(i64::try_from(t).unwrap_or(0)).into()
 }
 
-fn peers_json(peers: Vec<(&CallerKey, (u64, Secs))>) -> Value {
+fn peers_json(peers: &Peers) -> Value {
     let peer = |((id, group, tls), (n, last)): (&CallerKey, (u64, Secs))| json!({"identity": id, "namedGroup": group, "tlsVersion": tls, "handshakes": clamp(n), "lastSeen": time(last)});
-    peers.into_iter().map(peer).collect()
+    peers.top().into_iter().map(peer).collect()
 }
 
 /// Reads a list of `peers_json` back.
@@ -201,10 +202,42 @@ pub fn peers(list: &Value) -> Vec<(CallerKey, (u64, Secs))> {
         .filter_map(|v| {
             let id = v["identity"].as_str()?.to_owned();
             let k = (id, code(&v["namedGroup"])?, code(&v["tlsVersion"])?);
-            let last = crate::parse_rfc3339(v["lastSeen"].as_str()?)?;
-            Some((k, (v["handshakes"].as_u64()?, last)))
+            Some((k, (v["handshakes"].as_u64()?, seconds(&v["lastSeen"])?)))
         })
         .collect()
+}
+
+fn seconds(v: &Value) -> Option<Secs> {
+    crate::parse_rfc3339(v.as_str()?)
+}
+
+fn evidence_json(e: &CallerEvidence, period: Secs) -> Value {
+    let mut v = json!({"since": time(e.since), "periodSeconds": period});
+    if !e.callers.is_empty() {
+        v["callers"] = peers_json(&e.callers);
+    }
+    if e.omitted > 0 {
+        v["omittedLastSeen"] = time(e.omitted);
+    }
+    v
+}
+
+/// Reads `callerEvidence` back. `complete` is false when no engine watched for some time, and the
+/// evidence then starts again at `now`. The callers of the status still count.
+pub fn evidence(status: &Value, complete: bool, now: Secs) -> Option<CallerEvidence> {
+    let v = &status["callerEvidence"];
+    let since = seconds(&v["since"])?;
+    // The previous engine forgot what is older than its own period.
+    let kept = now.saturating_sub(v["periodSeconds"].as_u64()?);
+    let mut e = CallerEvidence {
+        since: if complete { since.max(kept) } else { now },
+        omitted: seconds(&v["omittedLastSeen"]).unwrap_or(0),
+        ..CallerEvidence::default()
+    };
+    for (k, (handshakes, last)) in peers(&v["callers"]) {
+        e.callers.add(k, handshakes, last);
+    }
+    Some(e)
 }
 
 fn mark_json(k: &EdgeKey, m: &Mark) -> Value {
@@ -253,8 +286,8 @@ pub fn pending_marks(status: &Value) -> Vec<(EdgeKey, Mark)> {
         .collect()
 }
 
-/// Drops node names, then destinations and legacy callers, until the status fits. Ratchet marks
-/// stay. One node name stays in each list, so a failed or missing self-test still blocks the `KernelGuard` check.
+/// Drops node names, then destinations and callers, until the status fits. Ratchet marks stay.
+/// `callerEvidence` records that a caller is missing. One node name stays in each list, so a failed or missing self-test still blocks the `KernelGuard` check.
 fn bound(st: &mut Value) {
     let size = |st: &Value| serde_json::to_vec(st).map_or(0, |b| b.len());
     for (path, keep) in [
@@ -271,6 +304,15 @@ fn bound(st: &mut Value) {
                 _ => break,
             }
         }
+    }
+    while size(st) > MAX_STATUS_BYTES {
+        let callers = st.pointer_mut("/callerEvidence/callers");
+        let Some(c) = callers.and_then(Value::as_array_mut).and_then(Vec::pop) else {
+            break;
+        };
+        let e = &mut st["callerEvidence"];
+        let omitted = seconds(&e["omittedLastSeen"]).max(seconds(&c["lastSeen"]));
+        e["omittedLastSeen"] = omitted.map(time).into();
     }
 }
 
@@ -309,7 +351,7 @@ pub struct WritePolicy {
 
 struct Written {
     at: Secs,
-    /// `latestCbomDigest` and `pendingRatchetMarks`: a change is written at once.
+    /// The fields that a crash must not lose: a change is written at once.
     urgent: u64,
     /// Every field except `observedAt`.
     content: u64,
@@ -323,14 +365,25 @@ impl Written {
             v.hash(&mut h);
             h.finish()
         };
-        let urgent = [&st["latestCbomDigest"], &st["pendingRatchetMarks"]];
+        let e = &st["callerEvidence"];
+        // Many callers take turns in a full list. That alone does not make a write urgent.
+        let evidence = json!([
+            e["since"],
+            e["callers"].as_array().map(Vec::len),
+            e["omittedLastSeen"].is_string(),
+        ]);
+        let urgent = [
+            &st["latestCbomDigest"],
+            &st["pendingRatchetMarks"],
+            &evidence,
+        ];
         let mut content = st.clone();
         if let Some(o) = content.as_object_mut() {
             o.remove("observedAt");
         }
         Self {
             at,
-            urgent: hash(&format!("{} {}", urgent[0], urgent[1])),
+            urgent: hash(&json!(urgent).to_string()),
             content: hash(&content.to_string()),
             all: hash(&st.to_string()),
         }
@@ -523,8 +576,32 @@ mod tests {
         m.restore_destinations(&s.key, all.clone()).unwrap();
         let st = status(&m, &s, &Evidence::default(), None, 0);
         assert_eq!(peers(&st["topClassicalDestinations"]), all);
+        assert_eq!(st.get("callerEvidence"), None, "no server handshake yet");
         let garbage = json!([{"identity": "a"}, 3, {"identity": "b", "namedGroup": 70000}]);
         assert_eq!(peers(&garbage), []);
+    }
+
+    #[test]
+    fn a_caller_that_does_not_fit_is_recorded() {
+        let mut m = Model::new(Limits::default(), "cluster.local");
+        let s = Snapshot {
+            key: WorkloadKey::new("shop", "Deployment", "api"),
+            ..Snapshot::default()
+        };
+        let mut e = CallerEvidence {
+            since: 1_797_757_200,
+            ..CallerEvidence::default()
+        };
+        for i in 0..10u64 {
+            let id = format!("{i}{}", "x".repeat(900));
+            e.callers.add((id, 29, 0x0304), 10 - i, 1_797_757_200 + i);
+        }
+        m.restore_evidence(&s.key, e).unwrap();
+        let st = status(&m, &s, &Evidence::default(), None, 0);
+        assert!(serde_json::to_vec(&st).unwrap().len() <= MAX_STATUS_BYTES);
+        let kept = st["callerEvidence"]["callers"].as_array().unwrap().len();
+        assert!(kept > 0 && kept < 10);
+        assert_eq!(st["callerEvidence"]["omittedLastSeen"], time(1_797_757_209));
     }
 
     #[test]
@@ -546,5 +623,15 @@ mod tests {
         assert!(!w.due(&key, &a, 700, 60), "no write without a change");
         let p = json!({"minObservedKemQuantumLevel": 3, "observedAt": "t1", "latestCbomDigest": "sha256:1"});
         assert!(w.due(&key, &p, 101, 60), "a publication is written at once");
+        let evidence = |ids: &[&str]| {
+            let callers: Vec<_> = ids.iter().map(|i| json!({"identity": i})).collect();
+            json!({"callerEvidence": {"since": "t1", "callers": callers}})
+        };
+        w.written(&key, &evidence(&["a"]), 100);
+        assert!(w.due(&key, &evidence(&["a", "b"]), 101, 60), "a new caller");
+        assert!(
+            !w.due(&key, &evidence(&["b"]), 101, 60),
+            "callers take turns"
+        );
     }
 }

@@ -64,6 +64,10 @@ struct Args {
     /// Time span that the WorkloadCryptoSummary observations cover.
     #[arg(long, default_value = "10m", value_parser = parse_duration)]
     summary_window: Duration,
+    /// How long a caller without a hybrid offer counts after its last connection. A policy with mode
+    /// ProxyReject or SocketReset waits for this time without such a caller.
+    #[arg(long, default_value = "24h", value_parser = parse_duration)]
+    evidence_period: Duration,
     /// Maximum WorkloadCryptoSummary writes per second.
     #[arg(long, default_value_t = 10)]
     summary_qps: u32,
@@ -163,6 +167,7 @@ async fn run(a: Args) -> Result<(), BoxError> {
         max_edges: a.max_edges,
         edge_ttl: secs(a.edge_ttl),
         window: secs(a.summary_window),
+        evidence_period: secs(a.evidence_period),
         ..Limits::default()
     };
     let engine = Engine::new(cfg, Model::new(limits, &a.trust_domain));
@@ -184,11 +189,11 @@ async fn run(a: Args) -> Result<(), BoxError> {
     // A client that reaches it gets a refused connection and tries again.
     ready_tx.send_replace(true);
     tracing::info!(identity = %a.pod_name, "valence-cbom-engine waits for the Lease");
-    tokio::select! {
-        _ = elector.acquire() => {}
+    let previous = tokio::select! {
+        t = elector.acquire() => t,
         _ = term.recv() => return Ok(()),
         _ = tokio::signal::ctrl_c() => return Ok(()),
-    }
+    };
     tracing::info!(identity = %a.pod_name, "valence-cbom-engine is the leader");
 
     let mut tasks = tokio::task::JoinSet::new();
@@ -221,7 +226,7 @@ async fn run(a: Args) -> Result<(), BoxError> {
         while !lock(&engine.model).cluster.synced {
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
-        engine.hydrate(&kube).await
+        engine.hydrate(&kube, previous).await
     };
     // The restore of a large cluster takes longer than the lease duration.
     let mut held = std::pin::pin!(elector.hold());

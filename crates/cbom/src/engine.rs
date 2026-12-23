@@ -176,14 +176,14 @@ impl Engine {
         }
     }
 
-    /// Queues a status write when a ratchet mark of the workload rose, so the mark is durable
-    /// before the next publication.
-    pub fn save_marks(&self, k: &WorkloadKey) {
-        let dirty = lock(&self.model)
+    /// Queues a status write when a ratchet mark of the workload rose or a caller without a hybrid
+    /// offer is new, so a crash does not lose them.
+    pub fn save(&self, m: &mut Model, k: &WorkloadKey) {
+        let unsaved = m
             .workloads
             .get_mut(k)
-            .is_some_and(|w| std::mem::take(&mut w.marks_dirty));
-        if dirty {
+            .is_some_and(|w| std::mem::take(&mut w.unsaved));
+        if unsaved {
             // A full queue means a writer pass is behind; the next pass writes every workload.
             let _ = self.writes.try_send(k.clone());
         }
@@ -612,7 +612,9 @@ impl Engine {
     /// summary, and the published document that the status names. Without the statuses the engine
     /// would overwrite the marks, so a failed list is an error. `run_restore` loads the documents
     /// that the registry did not give in `RESTORE_WAIT`.
-    pub async fn hydrate(&self, kube: &kube::Client) -> Result<(), String> {
+    /// `previous` is the time at which the previous leader renewed the Lease the last time.
+    pub async fn hydrate(&self, kube: &kube::Client, previous: Secs) -> Result<(), String> {
+        let watched = now().saturating_sub(previous) <= MAX_HANDOVER;
         let api: Api<DynamicObject> = Api::all_with(kube.clone(), &summary_resource());
         let mut lp = ListParams::default().limit(500);
         loop {
@@ -621,7 +623,7 @@ impl Engine {
                 .await
                 .map_err(|e| format!("list WorkloadCryptoSummaries: {e}"))?;
             for o in &list.items {
-                self.restore_status(o);
+                self.restore_status(o, watched);
             }
             match list.metadata.continue_.filter(|c| !c.is_empty()) {
                 Some(c) => lp = lp.continue_token(&c),
@@ -639,7 +641,7 @@ impl Engine {
         Ok(())
     }
 
-    fn restore_status(&self, o: &DynamicObject) {
+    fn restore_status(&self, o: &DynamicObject, watched: bool) {
         let r = &o.data["spec"]["workloadRef"];
         let (kind, name) = (r["kind"].as_str(), r["name"].as_str());
         let (Some(kind), Some(name)) = (kind, name) else {
@@ -660,6 +662,11 @@ impl Engine {
             && let Err(e) = lock(&self.model).restore_destinations(&key, destinations)
         {
             tracing::error!(workload = ?key, reason = e, "restore the classical destinations of the status");
+        }
+        if let Some(evidence) = status::evidence(st, watched, now())
+            && let Err(e) = lock(&self.model).restore_evidence(&key, evidence)
+        {
+            tracing::error!(workload = ?key, reason = e, "restore the caller evidence of the status");
         }
         let digest = st["latestCbomDigest"].as_str();
         if let (Some(d), Some(u)) = (digest, st["latestCbomOciUri"].as_str()) {
@@ -756,6 +763,9 @@ struct KeyRotation {
     totals: Totals,
 }
 
+/// The longest time without a leader after which the caller evidence still counts as complete. The
+/// probes keep the flows of 30 seconds, and a handover takes less than this limit.
+const MAX_HANDOVER: Secs = 120;
 /// How long a new leader waits for the documents before it serves.
 const RESTORE_WAIT: Duration = Duration::from_secs(30);
 const RESTORE_RETRY: Duration = Duration::from_secs(30);
@@ -1001,8 +1011,9 @@ mod tests {
             downstream_peer: Some(peer.into()),
             ..Default::default()
         };
-        let n = lock(&e.model).ingest_access_log(&envoy(), &r, None, 100);
-        e.save_marks(&envoy().workload);
+        let mut m = lock(&e.model);
+        let n = m.ingest_access_log(&envoy(), &r, None, 100);
+        e.save(&mut m, &envoy().workload);
         n.unwrap().0.len()
     }
 
@@ -1036,7 +1047,7 @@ mod tests {
 
         // The leader crashes here. No document exists; the status is all that is left.
         let next = engine();
-        next.restore_status(&summary(&e));
+        next.restore_status(&summary(&e), true);
         assert_eq!(
             log(&next, peer, "X25519"),
             1,
@@ -1054,6 +1065,70 @@ mod tests {
         let entries = Snapshot::of(&m, &k).entries;
         m.workloads.get_mut(&k).unwrap().marks_published(&entries);
         assert!(m.workloads[&k].pending_marks.is_empty());
+    }
+
+    /// A caller without a hybrid offer that connects once each night must still count after a
+    /// change of the leader, and the evidence is complete only while a leader watched.
+    #[test]
+    fn caller_evidence_survives_a_change_of_the_leader() {
+        const HOUR: Secs = 3600;
+        let start = now() - 20 * HOUR;
+        let k = envoy().workload;
+        let ingest = |e: &Engine, peer: &str, offered: u32, at: Secs| {
+            let f = proto::agility::v1::FlowCryptoSummary {
+                workload_namespace: "edge".into(),
+                workload_name: "envoy".into(),
+                workload_kind: "Deployment".into(),
+                peer_identity: peer.into(),
+                tls_version: 0x0304,
+                cipher_suite: 0x1301,
+                named_group: 0x001D,
+                offered_groups: vec![offered],
+                transport: 1,
+                role: proto::agility::v1::Role::Server as i32,
+                handshake_success_count: 1,
+                ..Default::default()
+            };
+            let mut m = lock(&e.model);
+            m.ingest_flow("n1", &f, at).unwrap();
+            e.save(&mut m, &k);
+        };
+        let e = engine();
+        ingest(&e, "198.51.100.0/24", 0x11EC, start);
+        ingest(&e, "203.0.113.0/24", 0x001D, start + HOUR);
+        let mut rx = lock(&e.writes_rx).take().unwrap();
+        assert!(rx.try_recv().is_ok() && rx.try_recv().is_ok());
+        ingest(&e, "203.0.113.0/24", 0x001D, start + 2 * HOUR);
+        assert!(rx.try_recv().is_err(), "a known caller queues no write");
+
+        for (watched, since) in [(true, start), (false, now())] {
+            let next = engine();
+            next.restore_status(&summary(&e), watched);
+            let m = lock(&next.model);
+            let evidence = &m.workloads[&k].evidence;
+            assert!(evidence.since.abs_diff(since) < 5, "watched {watched}");
+            let caller = ("203.0.113.0/24".to_owned(), 0x001D, 0x0304);
+            assert_eq!(evidence.callers.top(), [(&caller, (2, start + 2 * HOUR))]);
+        }
+        lock(&e.model).expire(start + 26 * HOUR);
+        assert_eq!(lock(&e.model).workloads[&k].evidence.callers.len(), 1);
+        lock(&e.model).expire(start + 26 * HOUR + 1);
+        assert!(lock(&e.model).workloads[&k].evidence.callers.is_empty());
+
+        for i in 0..11 {
+            ingest(
+                &e,
+                &format!("203.0.{i}.0/24"),
+                0x001D,
+                start + 27 * HOUR + i,
+            );
+        }
+        let st = summary(&e).data["status"].take();
+        let restored = status::evidence(&st, true, now()).unwrap();
+        assert_eq!(
+            (restored.callers.len(), restored.omitted),
+            (10, start + 27 * HOUR)
+        );
     }
 
     #[test]
@@ -1077,7 +1152,7 @@ mod tests {
         let url = format!("http://{}", closed.local_addr().unwrap());
         drop(closed);
         let kube = kube::Client::try_from(kube::Config::new(url.parse().unwrap())).unwrap();
-        assert!(engine().hydrate(&kube).await.is_err());
+        assert!(engine().hydrate(&kube, 0).await.is_err());
     }
 
     #[test]
@@ -1087,7 +1162,7 @@ mod tests {
         let mut o = summary(&e);
         o.data["status"]["latestCbomDigest"] = "sha256:aa".into();
         o.data["status"]["latestCbomOciUri"] = "r.invalid/v@sha256:bb".into();
-        e.restore_status(&o);
+        e.restore_status(&o, true);
         // The registry does not answer, so the marks of the document are not in the model.
         assert_eq!(summary(&e).data["status"]["latestCbomDigest"], "sha256:aa");
         log(&e, "spiffe://c/ns/a/sa/b", "X25519");

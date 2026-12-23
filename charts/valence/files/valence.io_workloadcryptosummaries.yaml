@@ -85,6 +85,65 @@ spec:
           status:
             description: The observations.
             properties:
+              callerEvidence:
+                description: Callers that enforcement would cut off. Unset before
+                  the first server handshake.
+                properties:
+                  callers:
+                    description: The callers, at most 10, the most used first.
+                    items:
+                      description: ClassicalPeer is a peer of classical handshakes.
+                      properties:
+                        handshakes:
+                          description: Handshakes with this peer since the engine
+                            knows it.
+                          format: int64
+                          type: integer
+                        identity:
+                          description: SPIFFE ID, or the address prefix of a peer
+                            without one.
+                          type: string
+                        lastSeen:
+                          description: Time of the last handshake.
+                          format: date-time
+                          type: string
+                        namedGroup:
+                          description: Negotiated TLS group. 0 for SSH.
+                          format: int32
+                          type: integer
+                        tlsVersion:
+                          description: TLS version as a wire value. 0 for SSH.
+                          format: int32
+                          type: integer
+                      required:
+                      - handshakes
+                      - identity
+                      - lastSeen
+                      - namedGroup
+                      - tlsVersion
+                      type: object
+                    maxItems: 10
+                    type: array
+                  omittedLastSeen:
+                    description: Last handshake of a caller that is not in the full
+                      list. Unset when the list is complete.
+                    format: date-time
+                    type: string
+                  periodSeconds:
+                    description: How long a caller counts after its last handshake.
+                    format: int64
+                    minimum: 1
+                    type: integer
+                  since:
+                    description: |-
+                      The engine knows every such caller since this time. It starts again when no engine ran for more
+                      than two minutes.
+                    format: date-time
+                    type: string
+                required:
+                - periodSeconds
+                - since
+                type: object
               conditions:
                 description: Conditions of the summary.
                 items:
@@ -174,8 +233,8 @@ spec:
                 type: object
               handshakesWithoutHybridOffer:
                 description: |-
-                  Server handshakes of callers that offered no hybrid and no pure ML-KEM group. Enforcement cuts
-                  these callers off. Unset when the summary window has no server handshake.
+                  Server handshakes of callers that offered no hybrid and no pure ML-KEM group in the summary
+                  window. Unset when the window has no server handshake. See callerEvidence for a longer time.
                 format: int64
                 minimum: 0
                 type: integer
@@ -346,8 +405,7 @@ spec:
                 description: Destinations outside the cluster that got a classical
                   key exchange, at most 10, the most used first.
                 items:
-                  description: ClassicalPeer is a peer that the engine remembers until
-                    24 hours after its last classical handshake.
+                  description: ClassicalPeer is a peer of classical handshakes.
                   properties:
                     handshakes:
                       description: Handshakes with this peer since the engine knows

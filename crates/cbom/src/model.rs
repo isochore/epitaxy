@@ -201,6 +201,7 @@ pub struct Workload {
     /// Destinations outside the cluster that got a classical key exchange. Their addresses change,
     /// so only the summary names them.
     pub destinations: Peers,
+    pub evidence: CallerEvidence,
     buckets: VecDeque<Bucket>,
     /// JWS `alg` values that the probe saw in this workload's tokens.
     pub jwt_algs: BTreeMap<String, Secs>,
@@ -212,8 +213,8 @@ pub struct Workload {
     /// Marks that no published document holds yet. The summary status carries them, so a crash
     /// between two publications does not lose them.
     pub pending_marks: BTreeMap<EdgeKey, (Mark, Secs)>,
-    /// `pending_marks` changed since the last status write was queued.
-    pub marks_dirty: bool,
+    /// `pending_marks` or the callers of `evidence` changed since the last status write was queued.
+    pub unsaved: bool,
     /// A raised mark did not fit in `pending_marks`: only a publication makes it durable.
     pub marks_overflow: bool,
     /// The CBOM content may have changed since the publisher last looked.
@@ -233,14 +234,25 @@ pub struct Peers {
 }
 
 impl Peers {
-    pub fn add(&mut self, k: CallerKey, handshakes: u64, last: Secs) {
+    /// Adds handshakes of a peer. Returns the time of the last one of a peer that left the list.
+    pub fn add(&mut self, k: CallerKey, handshakes: u64, last: Secs) -> Option<Secs> {
+        let mut left = None;
         if self.map.len() >= PEERS && !self.map.contains_key(&k) {
             let least = self.map.iter().min_by_key(|(_, v)| **v);
             let least = least.expect("a full map has an entry").0.clone();
-            self.map.remove(&least);
+            left = self.map.remove(&least).map(|(_, last)| last);
         }
         let e = self.map.entry(k).or_default();
         *e = (e.0 + handshakes, e.1.max(last));
+        left
+    }
+
+    pub fn len(&self) -> usize {
+        self.map.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.map.is_empty()
     }
 
     /// The peers, the one with the most handshakes first.
@@ -248,6 +260,28 @@ impl Peers {
         let mut all: Vec<_> = self.map.iter().map(|(k, v)| (k, *v)).collect();
         all.sort_by(|a, b| b.1.0.cmp(&a.1.0).then_with(|| a.0.cmp(b.0)));
         all
+    }
+}
+
+/// The callers that offered no hybrid and no pure ML-KEM group. A policy that rejects them waits
+/// until the evidence covers `Limits::evidence_period` without such a caller.
+#[derive(Debug, Default)]
+pub struct CallerEvidence {
+    /// Every such caller since this time was in the list. 0 before the first server handshake.
+    pub since: Secs,
+    pub callers: Peers,
+    /// Last handshake of a caller that left the full list. 0 when none did.
+    pub omitted: Secs,
+}
+
+impl CallerEvidence {
+    /// Returns true when a crash of the engine would lose more than counters.
+    fn add(&mut self, k: CallerKey, handshakes: u64, last: Secs) -> bool {
+        let before = (self.callers.len(), self.omitted > 0);
+        if let Some(left) = self.callers.add(k, handshakes, last) {
+            self.omitted = self.omitted.max(left);
+        }
+        before != (self.callers.len(), self.omitted > 0)
     }
 }
 
@@ -262,7 +296,7 @@ impl Workload {
             && used + k.peer.len() <= PENDING_MARK_PEER_BYTES;
         if fits || self.pending_marks.contains_key(k) {
             self.pending_marks.insert(k.clone(), (m, now));
-            self.marks_dirty = true;
+            self.unsaved = true;
         } else {
             self.marks_overflow = true;
         }
@@ -414,6 +448,8 @@ pub struct Limits {
     pub edge_ttl: Secs,
     /// Length of the summary window in seconds.
     pub window: Secs,
+    /// How long a caller without a hybrid offer counts after its last handshake.
+    pub evidence_period: Secs,
 }
 
 impl Limits {
@@ -431,6 +467,7 @@ impl Default for Limits {
             max_postures_per_workload: 64,
             edge_ttl: 24 * 3600,
             window: 600,
+            evidence_period: 24 * 3600,
         }
     }
 }
@@ -1040,6 +1077,10 @@ impl Model {
         }
         // ztunnel accepts HBONE for the workload, so no policy changes the groups of these callers.
         if role == Role::Server && tunnel != Tunnel::Hbone {
+            if w.evidence.since == 0 && hs > 0 {
+                w.evidence.since = now;
+                w.unsaved = true;
+            }
             let b = bucket(w, limits.slot(now));
             b.handshakes += hs;
             b.retrans += f.handshake_retrans_count;
@@ -1088,6 +1129,9 @@ impl Model {
                         handshakes: hs,
                         no_offer,
                     });
+                }
+                if no_offer > 0 {
+                    w.unsaved |= w.evidence.add((id.to_owned(), g, v), hs, now);
                 }
             }
         }
@@ -1237,6 +1281,7 @@ impl Model {
     /// Removes edges and postures older than the edge TTL, and workloads with nothing left.
     pub fn expire(&mut self, now: Secs) {
         let cutoff = now.saturating_sub(self.limits.edge_ttl);
+        let evidence_cutoff = now.saturating_sub(self.limits.evidence_period);
         let slot = self.limits.slot(now);
         let cluster = &self.cluster;
         let edges = &mut self.edges;
@@ -1250,6 +1295,11 @@ impl Model {
             w.outbound.retain(|_, t| *t >= cutoff);
             w.jwt_algs.retain(|_, t| *t >= cutoff);
             w.destinations.map.retain(|_, (_, t)| *t >= cutoff);
+            let e = &mut w.evidence;
+            e.callers.map.retain(|_, (_, t)| *t >= evidence_cutoff);
+            if e.omitted < evidence_cutoff {
+                e.omitted = 0;
+            }
             for certs in [&mut w.seen_certs, &mut w.peer_certs] {
                 let before = certs.len();
                 certs.retain(|_, c| match c.cert.source {
@@ -1262,11 +1312,12 @@ impl Model {
             w.buckets.retain(|b| b.slot + WINDOW_SLOTS > slot);
             let pending = w.pending_marks.len();
             w.pending_marks.retain(|_, (_, t)| *t >= cutoff);
-            w.marks_dirty |= pending != w.pending_marks.len();
+            w.unsaved |= pending != w.pending_marks.len();
             !(w.edges.is_empty()
                 && w.pending_marks.is_empty()
                 && w.accepted.is_empty()
                 && w.outbound.is_empty()
+                && w.evidence.callers.is_empty()
                 && w.buckets.is_empty()
                 && cluster.workload_pods(k).next().is_none())
         });
@@ -1299,6 +1350,12 @@ impl Model {
         for (k, (handshakes, last)) in peers {
             w.destinations.add(k, handshakes, last);
         }
+        Ok(())
+    }
+
+    /// Restores the evidence that the summary status of a workload held.
+    pub fn restore_evidence(&mut self, key: &WorkloadKey, e: CallerEvidence) -> Result<(), Reject> {
+        workload_mut(&mut self.workloads, &self.limits, key)?.evidence = e;
         Ok(())
     }
 

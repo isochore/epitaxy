@@ -88,8 +88,8 @@ type WorkloadCryptoSummaryStatus struct {
 	// Server handshakes by class of the negotiated group.
 	// +optional
 	HandshakesByGroupClass *GroupClassCounts `json:"handshakesByGroupClass,omitempty"`
-	// Server handshakes of callers that offered no hybrid and no pure ML-KEM group. Enforcement cuts
-	// these callers off. Unset when the summary window has no server handshake.
+	// Server handshakes of callers that offered no hybrid and no pure ML-KEM group in the summary
+	// window. Unset when the window has no server handshake. See callerEvidence for a longer time.
 	// +optional
 	// +kubebuilder:validation:Minimum=0
 	HandshakesWithoutHybridOffer *int64 `json:"handshakesWithoutHybridOffer,omitempty"`
@@ -102,6 +102,9 @@ type WorkloadCryptoSummaryStatus struct {
 	// Callers that block enforcement, at most 10.
 	// +kubebuilder:validation:MaxItems=10
 	TopBlockingLegacyCallers []LegacyCaller `json:"topBlockingLegacyCallers,omitempty"`
+	// Callers that enforcement would cut off. Unset before the first server handshake.
+	// +optional
+	CallerEvidence *CallerEvidence `json:"callerEvidence,omitempty"`
 	// Destinations outside the cluster that got a classical key exchange, at most 10, the most used first.
 	// +kubebuilder:validation:MaxItems=10
 	TopClassicalDestinations []ClassicalPeer `json:"topClassicalDestinations,omitempty"`
@@ -190,7 +193,24 @@ type LegacyCaller struct {
 	WithoutHybridOffer int64 `json:"withoutHybridOffer,omitempty"`
 }
 
-// ClassicalPeer is a peer that the engine remembers until 24 hours after its last classical handshake.
+// CallerEvidence names the callers that offered no hybrid and no pure ML-KEM group. The rollout enters
+// an enforced stage of mode ProxyReject or SocketReset after a full period without such a caller.
+type CallerEvidence struct {
+	// The engine knows every such caller since this time. It starts again when no engine ran for more
+	// than two minutes.
+	Since metav1.Time `json:"since"`
+	// How long a caller counts after its last handshake.
+	// +kubebuilder:validation:Minimum=1
+	PeriodSeconds int64 `json:"periodSeconds"`
+	// The callers, at most 10, the most used first.
+	// +kubebuilder:validation:MaxItems=10
+	Callers []ClassicalPeer `json:"callers,omitempty"`
+	// Last handshake of a caller that is not in the full list. Unset when the list is complete.
+	// +optional
+	OmittedLastSeen *metav1.Time `json:"omittedLastSeen,omitempty"`
+}
+
+// ClassicalPeer is a peer of classical handshakes.
 type ClassicalPeer struct {
 	// SPIFFE ID, or the address prefix of a peer without one.
 	Identity string `json:"identity"`
