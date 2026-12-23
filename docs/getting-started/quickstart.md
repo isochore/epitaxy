@@ -150,7 +150,7 @@ The pods get their certificates from Valence now. Replace the Secret volume of t
 ```sh
 kubectl -n shop patch deployment shop --type=json -p '[{
   "op": "replace", "path": "/spec/template/spec/volumes/0",
-  "value": {"name": "credentials", "csi": {"driver": "csi.valence.io", "readOnly": true,
+  "value": {"name": "credentials", "csi": {"driver": "csi.valence.io",
     "volumeAttributes": {"mode": "files", "policy": "shop/shop"}}}}]'
 kubectl -n shop rollout status deployment/shop --timeout=3m
 ```

@@ -38,7 +38,6 @@ spec:
       - name: credentials
         csi:
           driver: csi.valence.io
-          readOnly: true
           volumeAttributes: {mode: files, policy: composite/web}
 ---
 # Its own identity: TrustSync checks all pods of the service account of a caller.

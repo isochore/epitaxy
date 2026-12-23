@@ -100,7 +100,6 @@ Replace the certificate volume of the Deployment. Keep its name and mount path, 
       - name: credentials
         csi:
           driver: csi.valence.io
-          readOnly: true
           volumeAttributes: {mode: files, policy: store/store}      # <namespace>/<policy>
 ```
 

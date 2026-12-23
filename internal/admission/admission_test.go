@@ -526,9 +526,14 @@ func testDeliveryVolumes(t *testing.T, op client.Client) {
 		if v.Driver != admission.CSIDriver || !cmp.Equal(v.VolumeAttributes, want) {
 			t.Fatalf("CSI volume %+v, want driver %s and attributes %v", v, admission.CSIDriver, want)
 		}
+		if ptr.Deref(v.ReadOnly, false) {
+			t.Error("the kubelet does not relabel a read-only volume for SELinux")
+		}
 		for _, c := range pod.Spec.Containers {
-			if !slices.ContainsFunc(c.VolumeMounts, func(m corev1.VolumeMount) bool { return m.MountPath == mount }) {
-				t.Errorf("container %s has no mount at %s", c.Name, mount)
+			if !slices.ContainsFunc(c.VolumeMounts, func(m corev1.VolumeMount) bool {
+				return m.MountPath == mount && m.ReadOnly == (mode == "files")
+			}) {
+				t.Errorf("container %s has no mount at %s with readOnly=%t", c.Name, mount, mode == "files")
 			}
 		}
 	}

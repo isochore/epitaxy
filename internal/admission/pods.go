@@ -264,8 +264,10 @@ func addCSIVolume(pod *corev1.Pod, mode, policy, mountPath string) {
 	if hasVolume(pod, volCredentials) {
 		return
 	}
+	// Only the mounts are read-only: the kubelet does not relabel a read-only volume, and without the
+	// SELinux categories of the pod, other containers may read the key.
 	pod.Spec.Volumes = append(pod.Spec.Volumes, corev1.Volume{Name: volCredentials, VolumeSource: corev1.VolumeSource{CSI: &corev1.CSIVolumeSource{
-		Driver: CSIDriver, ReadOnly: ptr.To(mode == "files"), VolumeAttributes: map[string]string{"mode": mode, "policy": policy},
+		Driver: CSIDriver, VolumeAttributes: map[string]string{"mode": mode, "policy": policy},
 	}}})
 	mountAll(pod, mountPath, mode == "files")
 }

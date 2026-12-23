@@ -28,7 +28,6 @@ spec:
       - name: credentials
         csi:
           driver: csi.valence.io
-          readOnly: true
           volumeAttributes: {mode: files, policy: {{.NS}}/shop}
 ---
 apiVersion: valence.io/v1alpha1

@@ -59,9 +59,10 @@ The [quickstart](../getting-started/quickstart.md#6-migrate-the-service) does th
          - name: credentials
            csi:
              driver: csi.valence.io
-             readOnly: true
              volumeAttributes: {mode: files, policy: shop/shop}      # <namespace>/<policy>
    ```
+
+   Set `readOnly: true` on the mount, not on the volume. On nodes with SELinux, the kubelet relabels only a volume without it, and the label keeps the containers of other pods away from the key.
 
    When the Deployment has no such volume, the webhook adds one at `/var/run/valence/credentials`.
    A pod that starts before the policy is resolved waits in `ContainerCreating`, so create the policy first.
