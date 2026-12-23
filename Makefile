@@ -376,7 +376,8 @@ bench:
 # End-to-end tests of the installed product (test/e2e). By default they run in the kind cluster
 # E2E_CLUSTER, which stays for the next run; make e2e-down deletes it. For another cluster, set
 # E2E_KUBECONFIG and an E2E_REGISTRY that docker can push to and the nodes can pull from.
-# E2E_RUN=<scenario> runs one scenario.
+# E2E_RUN=<scenario> runs one scenario. The kind nodes share the CPUs of this machine, so half of the
+# CPUs is the number of scenarios at the same time.
 E2E_CLUSTER ?= valence-e2e
 E2E_REGISTRY_PORT ?= 5001
 E2E_REGISTRY ?= localhost:$(E2E_REGISTRY_PORT)
@@ -399,10 +400,11 @@ e2e: e2e-images
 	$(IN_VM) 'set -e; export KUBECONFIG=$(or $(E2E_KUBECONFIG),$$HOME/.kube/$(E2E_CLUSTER)); \
 		if [ -z "$(E2E_KUBECONFIG)" ]; then \
 			KIND_NODE_IMAGE=$(KIND_NODE_IMAGE) E2E_REGISTRY_PORT=$(E2E_REGISTRY_PORT) hack/e2e-kind.sh up $(E2E_CLUSTER) $$KUBECONFIG; \
+			parallel=-parallel=$$((($$(nproc) + 1) / 2)); \
 		fi; \
 		hack/e2e-images.sh $(E2E_REGISTRY) $(E2E_TAG); \
 		E2E_RUN=$(E2E_RUN) E2E_PREVIOUS_CHART=$(E2E_PREVIOUS_CHART) E2E_ARTIFACTS=$(E2E_ARTIFACTS) CERT_MANAGER_VERSION=$(CERT_MANAGER_VERSION) COSIGN_VERSION=$(COSIGN_VERSION) \
-		go test -tags e2e -count=1 -timeout 90m -v ./test/e2e'
+		go test -tags e2e -count=1 -timeout 90m $$parallel -v ./test/e2e'
 
 .PHONY: e2e-down
 e2e-down:

@@ -5,5 +5,7 @@ cbom:
   ociRepository: registry.valence-e2e.svc:5000/valence
   registryCAConfigMap: valence-cbom-registry-ca
   debounce: 10s
+# The kind nodes share one machine. TCP retransmits when that machine is busy, without packet loss.
+operator: {extraArgs: [--preflight-max-retrans-ratio=0.2]}
 engine:
   extraArgs: [--summary-interval=5s, --summary-window=1m, --evidence-period=1m, --api-discovery-interval=10s]
