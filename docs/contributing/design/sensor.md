@@ -65,7 +65,7 @@ A selected PSK without a server key share is `psk_ke`. It has no new key exchang
 The programs copy the clear part of each direction to a ring buffer in chunks: the ClientHello, the TLS 1.2 certificates, or the SSH key exchange.
 Each direction has a fixed maximum, and each packet has a maximum number of chunks. A longer flight sets a truncation flag, and the probe reports what it has.
 
-Ring buffers have no common order. A summary can arrive before its last chunk, so the probe waits 250 ms after a summary. The join key is the socket cookie.
+Ring buffers have no common order. A summary can arrive before its last chunk, so the probe waits for one more poll, 100 ms, after a summary. The join key is the socket cookie.
 A producer wakes the probe only above 2 MiB of pending data. The probe polls each 100 ms, so most nodes need no wakeup.
 A wakeup is an interrupt on the CPU of the packet. In a virtual machine, it took about 40 µs.
 

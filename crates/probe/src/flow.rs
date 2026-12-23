@@ -3,9 +3,9 @@
 //! Joins the kernel records of one connection into one [`Observation`]. The kernel decides the
 //! outcome of a TLS connection over TCP; for QUIC and SSH the parsers of `wire` do.
 //!
-//! The three ring buffers have no common order. The capture of the skb that
-//! decides an outcome follows the summary, and user space drains the rings one
-//! after the other. A summary therefore waits [`SUMMARY_GRACE`] for its chunks.
+//! The three ring buffers have no common order. The kernel submits the chunks of a
+//! connection before its summary, but an unfinished record of another CPU can hide
+//! them from one drain. A summary therefore waits [`SUMMARY_GRACE`] for its chunks.
 //! The join key is the socket cookie, and for QUIC the pair of addresses. All state
 //! is bounded: a full table evicts its oldest entry, and every eviction and expiry
 //! is counted in [`Stats`].
@@ -38,9 +38,9 @@ pub const MAX_NAME_BYTES: usize = 256;
 /// Capture state without a summary is dropped after this time. The kernel emits
 /// every summary at the latest at close.
 pub const CONN_EXPIRY: Duration = Duration::from_secs(30);
-/// Time that a summary waits for capture chunks of the same skb. User space
-/// polls every 100 ms, so two polls see every chunk that the kernel submitted.
-pub const SUMMARY_GRACE: Duration = Duration::from_millis(250);
+/// Time that a summary waits for its capture chunks: one more poll of user space,
+/// which polls every 100 ms. The local fuse gets each outcome this much later.
+pub const SUMMARY_GRACE: Duration = Duration::from_millis(100);
 
 /// The ABI constants of `bpf/abi.h` that the pipeline reads.
 pub mod kabi {
@@ -741,7 +741,7 @@ mod tests {
     fn summary_waits_for_chunks_that_follow_it() {
         let t0 = Instant::now();
         let mut p = Pipeline::new(t0);
-        // The summary of the deciding skb comes first, its capture after it.
+        // The first drain sees the summary only.
         p.summary(summary(1), t0);
         assert!(drain(&mut p, t0 + SUMMARY_GRACE / 2).is_empty());
         chunks(
