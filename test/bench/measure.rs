@@ -373,7 +373,7 @@ fn datapath() -> T {
         .attach_cgroup(root.as_raw_fd())
         .map_err(|e| e.to_string())?;
 
-    // The ring buffers wrap once. In a guest, the first write to a page can fault in the hypervisor.
+    // The capture ring buffer wraps once. In a guest, the first write to a page can fault in the hypervisor.
     node.handshakes(6_000, 2)?;
     // Data packets, with at least 20 bytes after the headers. The rest is the TCP handshake and ACKs.
     let data = Some(72);
