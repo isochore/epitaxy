@@ -97,7 +97,7 @@ Look at `handshakesByGroupClass` in the summary to separate the two. It counts t
 Three effects surprise most users:
 
 - One classical client is enough for KEM level 0, because the minimum decides. The field `topBlockingLegacyCallers` names the clients.
-- For a client with a verified identity, only its newest connection counts. If pods with the same ServiceAccount use different groups, the level changes with each connection.
+- For a client with a verified identity, only its newest connection counts, for 24 hours. A client that does not connect again after a migration keeps the old level for this time. If pods with the same ServiceAccount use different groups, the level changes with each connection.
 - For the clients without a verified identity, each group counts for 24 hours. After a migration, one such classical handshake keeps the KEM level at 0 for this time.
 
 The counters in `handshakesByGroupClass` have neither effect. Use them to decide whether a migration is complete.

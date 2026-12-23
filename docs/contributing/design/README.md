@@ -61,7 +61,7 @@ The Rust binaries parse untrusted input or hold the private keys of workloads. T
 | :--- | :--- | :--- |
 | All state of a rollout is in the policy status | State in memory or in a ConfigMap | A new leader continues with the same step and generation. |
 | The cohort of a client is a hash of its address | A random choice for each connection | A client keeps its cohort. The probe computes the same hash as Envoy, so it needs no signal from Envoy. |
-| An `EnvoyPatchPolicy` with JSON Patch `test` operations | An Envoy extension server | The operator stays out of the xDS path. If Envoy Gateway generates another shape, the patch fails and Envoy keeps its configuration. |
+| An `EnvoyPatchPolicy` with JSON Patch `test` operations | An Envoy extension server | The operator stays out of the xDS path. If Envoy Gateway generates another shape, the policy reports `Programmed=False` and the rollout stops. Envoy Gateway applies each operation alone, so the operations that succeed stay. |
 | `ProxyReject` offers only post-quantum curves | An RBAC filter on the negotiated group | Envoy RBAC has no input for the negotiated group. |
 | `SocketReset` drops packets and shortens the user timeout | A program that closes the socket | A `cgroup_skb` program cannot send a reset. |
 | The agent has no permission to sign or to read Secrets | Issuance by the agent | A compromised node gets certificates only for the pods that run on it. |

@@ -213,7 +213,7 @@ kubectl -n shop get workloadcryptosummary deployment-shop -o json | jq '.status.
 
 In this quickstart, the counters cover one minute. The default is 10 minutes.
 
-`KEM-LEVEL` changes to 3 after the next update of the summary. It can also stay 0 for 24 hours, if Valence saw a classical handshake before it knew the identity of the client. The counters show the change at once. See [Levels](../concepts/live-cbom.md#levels).
+`KEM-LEVEL` changes to 3 after the next update of the summary. It can also stay 0 for 24 hours, if Valence saw a classical handshake before it knew the identity of the client, or if a classical client did not connect again. The counters show the change at once. See [Levels](../concepts/live-cbom.md#levels).
 
 The signature level is 0 because the certificate is ECDSA, as the policy asks. Key exchange is the urgent part, because an attacker can record traffic today.
 

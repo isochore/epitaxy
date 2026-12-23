@@ -69,7 +69,7 @@ In the mode `sds`, the volume contains the socket `sds.sock`. Envoy asks for sec
 SDS changes a certificate in a running Envoy without a new listener, so no connection closes.
 The local fuse uses this: it changes the content of the secret `canary` on its node.
 
-A new proxy pod becomes ready only after it has its certificate and its session ticket keys. If the agent or the operator is not available, the pod waits, and the other proxies serve the traffic. The wait stops all listeners of the new pod, also those without TLS. The startup probe of Envoy Gateway restarts Envoy after five minutes, and the wait starts again. A running proxy keeps the certificates that it has.
+While a policy selects the listener, a new proxy pod becomes ready only after it has its certificate and its session ticket keys. If the agent or the operator is not available, or if the issuer does not sign, the pod waits, and the other proxies serve the traffic. The wait stops all listeners of the new pod, also those without TLS. The startup probe of Envoy Gateway restarts Envoy after five minutes, and the wait starts again. A running proxy keeps the certificates that it has.
 
 ### Pod certificates
 

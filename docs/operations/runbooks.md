@@ -210,6 +210,7 @@ Decide which case you have.
 
 What continues: all connections, issued certificates until they expire (24 hours), the local fuse, and the inventory.
 What stops: rollout steps, the cluster breaker, new certificates, the pod webhook and the sunset webhook.
+New pods with a `files` volume stay in `ContainerCreating`, and new Envoy proxies stay unready, because both wait for a certificate. Don't restart running ones.
 
 You have about 8 hours. The agents renew a certificate after 16 of its 24 hours.
 

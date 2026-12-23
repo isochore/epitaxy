@@ -58,7 +58,7 @@ No `WorkloadCryptoSummary` exists after two minutes. Follow the data from its so
 
 | Observation | Explanation |
 | :--- | :--- |
-| `KEM-LEVEL` stays 0 after a migration | A classical handshake from a client without a verified identity counts for 24 hours. Look at `status.handshakesByGroupClass`, which covers 10 minutes. |
+| `KEM-LEVEL` stays 0 after a migration | A classical handshake counts for 24 hours if the client has no verified identity, or if it did not connect again. Look at `status.handshakesByGroupClass`, which covers 10 minutes. |
 | `KEM-LEVEL` is 0 for a workload that never serves TLS | Valence has no server posture for it. The value does not mean that it uses a weak algorithm. |
 | `SIGNATURE-LEVEL` is 0 with an ML-DSA certificate | The CA or an issuer in the chain has a classical key, or the pod mounts a service account token that the cluster signs with RS256. See [Levels](../concepts/live-cbom.md#levels). |
 | A caller appears as a prefix, for example `10.244.1.0/24` | The address belongs to no pod that Valence knows. It is outside the cluster, it is the address of a node, or the pod is some seconds old. Pods with host networking and clients behind source address translation have the address of a node. |
@@ -94,7 +94,7 @@ Read the condition `TargetResolved` first, then `Conflict`, then the conditions 
 | `PreFlightRuntimeGroups`, `RuntimeGroupsDisabled` | The container sets its own group list | Remove the variable that the message names |
 | `PreFlightReplicaScaling`, `ReplicaCanaryHPAConflict` | An autoscaler changes the replicas | Use `UpstreamBackendWeighted`, or remove the autoscaler during the rollout |
 | `PreFlightEnvoyPatchPolicyProgrammed`, `NotProgrammed`, and the message has no `jsonPointers` | `enableEnvoyPatchPolicy` is off | See [Installation](../getting-started/installation.md#2-install-envoy-gateway) |
-| The same, and the message contains `no jsonPointers were found` | The listener does not take its certificate from the agent | See [Take the certificate from the agent](../guides/gateway-listener.md#3-take-the-certificate-from-the-agent). `secretName` must be `valence/<namespace>/<policy>/baseline` |
+| The same, and the message contains `jsonPointers were found` | The listener does not take its certificate from the agent | See [Take the certificate from the agent](../guides/gateway-listener.md#3-take-the-certificate-from-the-agent). `secretName` must be `valence/<namespace>/<policy>/baseline` |
 | `PreFlightSdsSecretReference`, `RefsNotResolved` | `enableSDSSecretRef` is off, or the Secret does not exist | The same |
 | Traffic stays classical after `HybridEnforced` | The clients offer no hybrid group | `topBlockingLegacyCallers` names them |
 
