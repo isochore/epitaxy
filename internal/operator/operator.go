@@ -15,6 +15,7 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/keepalive"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	"k8s.io/apimachinery/pkg/labels"
@@ -149,7 +150,9 @@ func New(mgr ctrl.Manager, o Options) (*Operator, error) {
 			return nil, err
 		}
 		conn, err := grpc.NewClient(o.EngineAddr, grpc.WithTransportCredentials(credentials.NewTLS(tlsConf)),
-			grpc.WithPerRPCCredentials(channel.TokenFile(o.EngineTokenFile)))
+			grpc.WithPerRPCCredentials(channel.TokenFile(o.EngineTokenFile)),
+			// The client only receives, so nothing else finds an engine node that disappeared.
+			grpc.WithKeepaliveParams(keepalive.ClientParameters{Time: 20 * time.Second, Timeout: 10 * time.Second}))
 		if err != nil {
 			return nil, fmt.Errorf("dial CohortFeed: %w", err)
 		}

@@ -17,6 +17,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -67,7 +68,9 @@ func StartEngineOn(tlsDir, addr string) (*Engine, error) {
 		return nil, err
 	}
 	e := &Engine{Addr: l.Addr().String(), streams: map[types.NamespacedName][]chan *agilityv1.CohortSlice{}}
-	e.srv = grpc.NewServer(grpc.Creds(credentials.NewTLS(channel.ServerTLS(w))))
+	// The engine has no limit on pings; the default limit of grpc-go closes the connection of the operator.
+	e.srv = grpc.NewServer(grpc.Creds(credentials.NewTLS(channel.ServerTLS(w))),
+		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: 10 * time.Second}))
 	agilityv1.RegisterCohortFeedServer(e.srv, e)
 	go func() { _ = e.srv.Serve(l) }()
 	return e, nil
