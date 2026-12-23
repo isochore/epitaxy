@@ -10,10 +10,12 @@
 package admission_test
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -449,10 +451,17 @@ spec: {secretName: probe, dnsNames: [a.example], privateKey: {algorithm: RSA}, i
 	caOf := func() string {
 		return k.run("-n", "valence-system", "get", "secret", "valence-operator-webhook-tls", "-o", "jsonpath={.data.ca\\.crt}")
 	}
-	bundleLen := func() int {
-		return len(k.run("get", "validatingwebhookconfiguration", "valence-sunset", "-o", "jsonpath={.webhooks[0].clientConfig.caBundle}"))
+	oldCA := caOf()
+	trustsOldCA := func() bool {
+		var pems [2][]byte
+		for i, s := range []string{k.run("get", "validatingwebhookconfiguration", "valence-sunset", "-o", "jsonpath={.webhooks[0].clientConfig.caBundle}"), oldCA} {
+			var err error
+			if pems[i], err = base64.StdEncoding.DecodeString(s); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return bytes.Contains(pems[0], bytes.TrimSpace(pems[1]))
 	}
-	oldCA, oldLen := caOf(), bundleLen()
 
 	var stop atomic.Bool
 	var mu sync.Mutex
@@ -488,11 +497,11 @@ spec: {secretName: probe, dnsNames: [a.example], privateKey: {algorithm: RSA}, i
 		return nil
 	})
 	t.Logf("servers moved to the new CA after %s", time.Since(start).Round(time.Second))
-	if n := bundleLen(); n <= oldLen {
-		t.Errorf("caBundle did not hold the old and the new CA while the servers moved")
+	if !trustsOldCA() {
+		t.Errorf("the caBundle lost the old CA while the servers moved")
 	}
 	eventually(t, 6*time.Minute, func() error {
-		if n := bundleLen(); n > oldLen {
+		if trustsOldCA() {
 			return fmt.Errorf("the old CA is still in the caBundle")
 		}
 		return nil
