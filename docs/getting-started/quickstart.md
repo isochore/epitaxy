@@ -203,7 +203,7 @@ kubectl -n shop get workloadcryptosummary deployment-shop -o json | jq '.status.
 }
 ```
 
-In this quickstart, the counters cover one minute. The default is 10 minutes.
+In this quickstart, the counters cover one minute. For this time, you can also see `classical` handshakes from before the change. The default is 10 minutes.
 
 `KEM-LEVEL` changes to 3 after the next update of the summary. It can also stay 0 for 24 hours, if Valence saw a classical handshake before it knew the identity of the client, or if a classical client did not connect again. The counters show the change at once. See [Levels](../concepts/live-cbom.md#levels).
 

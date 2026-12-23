@@ -125,9 +125,9 @@ Do this when all clients can verify an ML-DSA certificate. It needs Kubernetes 1
    kubectl -n shop get cryptomigrationpolicy shop -w
    ```
 
-   When your policy has the mode `ValenceCsiEphemeral` already, change its strategy and add the issuer instead. It then continues from `HybridEnforced`.
+   When your policy has the mode `ValenceCsiEphemeral` already, do not delete it. Set `certificateStrategy`, `targetSignatureAlgorithm`, `pqcIssuerRef` and `trustBundleSelector` in it. It then continues from `HybridEnforced`.
 
-   The stages after `HybridEnforced` are `TrustSync`, `PurePQCCanary` and `PurePQCEnforced`. In `TrustSync`, the policy waits for the callers and for the kubelets. This can take two minutes, because the kubelet reads a new bundle only from time to time.
+   The stages after `HybridEnforced` are `TrustSync`, `PurePQCCanary` and `PurePQCEnforced`. In `TrustSync`, the policy waits for the callers and for the kubelets. This takes two to three minutes, because the kubelet reads a new bundle only from time to time. At the end of the stage, these commands show the bundle and this message:
 
    ```sh
    kubectl get clustertrustbundle valence.io:workload:shop.shop.pqc
@@ -142,13 +142,15 @@ Do this when all clients can verify an ML-DSA certificate. It needs Kubernetes 1
 3. Look at the result.
 
    ```sh
-   kubectl -n shop wait cryptomigrationpolicy/shop --for=jsonpath='{.status.currentStage}'=PurePQCEnforced --timeout=10m
+   kubectl -n shop wait cryptomigrationpolicy/shop --for=jsonpath='{.status.conditions[?(@.type=="Progressing")].reason}'=Complete --timeout=10m
    kubectl -n shop logs deployment/callers --tail=1
    ```
 
    ```json
-   {"time":"2026-12-22T23:51:11.814006451Z","ok":5,"failed":0,"groups":{"X25519MLKEM768":5},"sigs":{"ML-DSA":5},"servers":{"shop-dcd6b6877-bffgk":2,"shop-dcd6b6877-hmq7x":3}}
+   {"time":"2026-12-23T14:46:58.909937497Z","ok":15,"failed":0,"groups":{"X25519MLKEM768":15},"sigs":{"ML-DSA":15},"servers":{"shop-59d8df96fc-4d22d":6,"shop-59d8df96fc-9qnp9":1,"shop-59d8df96fc-rcd4r":4,"shop-59d8df96fc-zggp9":4}}
    ```
+
+   When the stage changes to `PurePQCEnforced`, some old pods still serve the ECDSA certificate. The policy is `Complete` after they are gone.
 
 The volume now has both key pairs:
 
@@ -171,15 +173,17 @@ When clients without ML-DSA remain, use one of these:
 
 This section shows what a client without ML-DSA causes. Do it in the quickstart cluster only.
 
-1. Start a client that rejects ML-DSA certificates, and watch the policy.
+1. Start a client that rejects ML-DSA certificates, and watch the policy. The client has its own service account. With the account `default` of the server pods, a later `TrustSync` would wait for these pods for 24 hours.
 
    ```sh
-   kubectl -n shop run old-client --image=localhost:5001/valence-e2e-peer:quickstart --restart=Never -- \
+   kubectl -n shop create serviceaccount old-client
+   kubectl -n shop run old-client --image=localhost:5001/valence-e2e-peer:quickstart --restart=Never \
+     --overrides='{"spec":{"serviceAccountName":"old-client"}}' -- \
      get -addr=shop.shop.svc:8443 -rate=15 -reject-mldsa
    kubectl -n shop get cryptomigrationpolicy shop -w
    ```
 
-   After about 10 seconds, the stage is `RolledBack`:
+   Within about 10 seconds, the stage is `RolledBack`:
 
    ```sh
    kubectl -n shop get cryptomigrationpolicy shop -o jsonpath='{.status.breaker}{"\n"}'
@@ -189,7 +193,9 @@ This section shows what a client without ML-DSA causes. Do it in the quickstart 
    {"reason":"AbsoluteCeiling","state":"HoldForReview","trippedAt":"2026-12-23T00:02:37Z","trippedGeneration":11}
    ```
 
-2. Read the log of the client. Its connections work again, with the ECDSA certificate:
+   The reason can also be `EwmaBound` or `LocalFuse`. It names the check that saw the failures first.
+
+2. After some seconds, read the log of the client. Its connections work again, with the ECDSA certificate:
 
    ```sh
    kubectl -n shop logs old-client --tail=1
@@ -204,7 +210,7 @@ This section shows what a client without ML-DSA causes. Do it in the quickstart 
 3. Remove the cause and acknowledge the trip. The policy starts `PurePQCCanary` again.
 
    ```sh
-   kubectl -n shop delete pod old-client
+   kubectl -n shop delete pod/old-client serviceaccount/old-client
    G=$(kubectl -n shop get cryptomigrationpolicy shop -o jsonpath='{.status.breaker.trippedGeneration}')
    kubectl -n shop annotate cryptomigrationpolicy/shop valence.io/acknowledge-trip="$G" --overwrite
    ```
@@ -226,7 +232,7 @@ With `downgradeProtection.mode: SocketReset`, the sensor drops a connection to t
    every caller since 2026-12-21T08:14:05Z offers a hybrid group
    ```
 
-   Check that the time is more than 24 hours ago. For clients that connect less often, use the [query for a longer time](../operations/runbooks.md#classical-callers-block-enforcement).
+   Check that the time is more than 24 hours ago. In the quickstart cluster, you know all clients and can continue. For clients that connect less often, use the [query for a longer time](../operations/runbooks.md#classical-callers-block-enforcement).
 
 2. Set the mode, and check that the guard covers all pods.
 
@@ -246,8 +252,16 @@ With `downgradeProtection.mode: SocketReset`, the sensor drops a connection to t
 3. Test it with a client that offers only `x25519`.
 
    ```sh
-   kubectl -n shop run classical-client --image=localhost:5001/valence-e2e-peer:quickstart --restart=Never -- \
+   kubectl -n shop create serviceaccount classical-client
+   kubectl -n shop run classical-client --image=localhost:5001/valence-e2e-peer:quickstart --restart=Never \
+     --overrides='{"spec":{"serviceAccountName":"classical-client"}}' -- \
      get -addr=shop.shop.svc:8443 -rate=5 -groups=x25519
+   kubectl -n shop wait pod/classical-client --for=condition=Ready --timeout=1m
+   ```
+
+   Read its log after some seconds:
+
+   ```sh
    kubectl -n shop logs classical-client --tail=1
    ```
 
@@ -265,9 +279,9 @@ To guard a pod without a policy, set the label `valence.io/ratchet-strict: "true
 With `deliveryMode: ControlPlanePodCertificateRequest`, the kubelet creates the key and requests the certificate. The operator signs it. Use this mode when your rules do not permit another component to handle keys.
 It needs Kubernetes 1.37 and `ReplicaCanary`. ML-DSA keys need Kubernetes 1.38 and two alpha gates, so use the strategy `ClassicalCertWithHybridKEM`.
 
-1. Create the policy with this delivery mode. Remove the certificate volume from your Deployment.
+1. Create the policy with this delivery mode and `classicalFallbackIssuerRef`. Remove the certificate volume from your Deployment, and let the application read `tls.crt` and `tls.key` in `/var/run/valence/credentials`.
 
-2. Wait until the policy selects the pods, then start the pods. The webhook adds the volume at `/var/run/valence/credentials` only for a resolved policy.
+2. Wait until the policy selects the pods, then start the pods. The webhook adds the volume only for a resolved policy.
 
    ```sh
    kubectl -n <namespace> wait cryptomigrationpolicy/<policy> --for=condition=TargetResolved --timeout=2m
