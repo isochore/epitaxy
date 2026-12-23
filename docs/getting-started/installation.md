@@ -205,7 +205,7 @@ delete the policies first, then restart the pods without the volume, and uninsta
 to keep Valence instead, run: helm rollback valence 1 --namespace valence-system
 ```
 
-Helm marks the release as `uninstalling` at this point, but nothing is removed. To keep Valence, run the `helm rollback` command from the message.
+Helm 4 prints the list as one log line with `\n` between the entries, and then the error `Job Failed`. Helm marks the release as `uninstalling` at this point, but nothing is removed. To keep Valence, run the `helm rollback` command from the message.
 
 These objects stay after an uninstall, because a mistake would lose data:
 

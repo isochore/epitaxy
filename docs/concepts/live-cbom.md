@@ -94,10 +94,13 @@ A level of 0 has two meanings, and the number does not separate them:
 
 Look at `handshakesByGroupClass` in the summary to separate the two. It counts the server handshakes of the last 10 minutes.
 
-Two effects surprise most users:
+Three effects surprise most users:
 
 - One classical client is enough for KEM level 0, because the minimum decides. The field `topBlockingLegacyCallers` names the clients.
-- The levels cover the last 24 hours, the lifetime of a connection in the model. After a migration, the KEM level thus stays 0 until the last classical handshake is 24 hours old. The counters show the change at once.
+- For a client with a verified identity, only its newest connection counts. If pods with the same ServiceAccount use different groups, the level changes with each connection.
+- For the clients without a verified identity, each group counts for 24 hours. After a migration, one such classical handshake keeps the KEM level at 0 for this time.
+
+The counters in `handshakesByGroupClass` have neither effect. Use them to decide whether a migration is complete.
 
 The service account token of a pod counts for the signature level. Most clusters sign these tokens with RS256, so a workload with a mounted token has signature level 0, also with an ML-DSA certificate.
 Set `automountServiceAccountToken: false` on a workload that does not use the Kubernetes API.

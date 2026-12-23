@@ -96,7 +96,7 @@ workloadcryptosummary.valence.io/deployment-callers    0           0            
 workloadcryptosummary.valence.io/deployment-shop       0           0                                  4s
 
 NAME                                          VERIFIED   REASON     DIGEST         COMPONENTS   GENERATED
-livecbom.agility.valence.io/deployment-shop   True       Verified   bba2421e2a99   8            64s
+livecbom.agility.valence.io/deployment-shop   True       Verified   4ac4d8b24db8   7            42s
 ```
 
 `KEM-LEVEL` 0 means that a quantum computer breaks the key exchange. The summary names the clients:
@@ -109,12 +109,12 @@ kubectl -n shop get workloadcryptosummary deployment-shop -o json \
 ```json
 {
   "handshakesByGroupClass": {
-    "classical": 1666
+    "classical": 1574
   },
   "handshakesWithoutHybridOffer": 0,
   "topBlockingLegacyCallers": [
     {
-      "handshakes": 1227,
+      "handshakes": 1574,
       "identity": "spiffe://cluster.local/ns/shop/sa/callers",
       "namedGroup": 29,
       "tlsVersion": 772
@@ -132,7 +132,7 @@ kubectl -n shop get livecbom deployment-shop -o json | jq '[.bom.components[].na
 ```
 
 ```json
-["AES-128-GCM", "ECDSA-P256", "RSA-2048", "X25519", "shop.shop.svc", "Classical CA", "TLSv1.3", "TLSv1.3"]
+["AES-128-GCM", "ECDSA-P256", "RSA-2048", "X25519", "shop.shop.svc", "Classical CA", "TLSv1.3"]
 ```
 
 `RSA-2048` comes from the service account tokens that the cluster signs.
@@ -213,7 +213,7 @@ kubectl -n shop get workloadcryptosummary deployment-shop -o json | jq '.status.
 
 In this quickstart, the counters cover one minute. The default is 10 minutes.
 
-`KEM-LEVEL` still shows 0. It is the lowest level of the last 24 hours, and the classical handshakes of the beginning are still part of them. The counters show the change at once.
+`KEM-LEVEL` changes to 3 after the next update of the summary. It can also stay 0 for 24 hours, if Valence saw a classical handshake before it knew the identity of the client. The counters show the change at once. See [Levels](../concepts/live-cbom.md#levels).
 
 The signature level is 0 because the certificate is ECDSA, as the policy asks. Key exchange is the urgent part, because an attacker can record traffic today.
 

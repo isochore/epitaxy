@@ -58,7 +58,7 @@ No `WorkloadCryptoSummary` exists after two minutes. Follow the data from its so
 
 | Observation | Explanation |
 | :--- | :--- |
-| `KEM-LEVEL` stays 0 after a migration | The level is the minimum of the last 24 hours. Look at `status.handshakesByGroupClass`, which covers 10 minutes. |
+| `KEM-LEVEL` stays 0 after a migration | A classical handshake from a client without a verified identity counts for 24 hours. Look at `status.handshakesByGroupClass`, which covers 10 minutes. |
 | `KEM-LEVEL` is 0 for a workload that never serves TLS | Valence has no server posture for it. The value does not mean that it uses a weak algorithm. |
 | `SIGNATURE-LEVEL` is 0 with an ML-DSA certificate | The CA or an issuer in the chain has a classical key, or the pod mounts a service account token that the cluster signs with RS256. See [Levels](../concepts/live-cbom.md#levels). |
 | A caller appears as a prefix, for example `10.244.1.0/24` | The address belongs to no pod that Valence knows. It is outside the cluster, it is the address of a node, or the pod is some seconds old. Pods with host networking and clients behind source address translation have the address of a node. |

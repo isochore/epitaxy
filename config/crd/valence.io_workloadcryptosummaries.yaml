@@ -211,8 +211,9 @@ spec:
                 description: OCI reference of the last published CBOM.
                 type: string
               minObservedKemQuantumLevel:
-                description: Lowest NIST quantum level of the key exchange of any
-                  connection. 0 means classical.
+                description: Lowest NIST quantum level of the accepted key exchanges.
+                  For a verified caller, only its newest connection counts. 0 means
+                  classical or unknown.
                 format: int32
                 type: integer
               minObservedPathMssBytes:

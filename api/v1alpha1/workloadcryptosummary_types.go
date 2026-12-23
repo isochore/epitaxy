@@ -52,7 +52,7 @@ type WorkloadReference struct {
 
 // WorkloadCryptoSummaryStatus is what the engine observed in its summary window.
 type WorkloadCryptoSummaryStatus struct {
-	// Lowest NIST quantum level of the key exchange of any connection. 0 means classical.
+	// Lowest NIST quantum level of the accepted key exchanges. For a verified caller, only its newest connection counts. 0 means classical or unknown.
 	MinObservedKemQuantumLevel int32 `json:"minObservedKemQuantumLevel"`
 	// Lowest NIST quantum level of the certificate signature of any connection.
 	MinObservedSignatureQuantumLevel int32 `json:"minObservedSignatureQuantumLevel"`

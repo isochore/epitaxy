@@ -538,7 +538,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `minObservedKemQuantumLevel` _integer_ | Lowest NIST quantum level of the key exchange of any connection. 0 means classical. |  |  |
+| `minObservedKemQuantumLevel` _integer_ | Lowest NIST quantum level of the accepted key exchanges. For a verified caller, only its newest connection counts. 0 means classical or unknown. |  |  |
 | `minObservedSignatureQuantumLevel` _integer_ | Lowest NIST quantum level of the certificate signature of any connection. |  |  |
 | `minObservedPathMssBytes` _integer_ | Smallest maximum segment size of the caller connections. |  |  |
 | `pskResumptionRatioBps` _integer_ | Share of resumed handshakes, in basis points. |  |  |
