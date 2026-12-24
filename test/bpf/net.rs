@@ -1692,7 +1692,7 @@ fn guard_multipath(env: &mut Env) -> T {
             return Ok(());
         }
     }
-    let mut run = |env: &mut Env, groups: &[&'static dyn SupportedKxGroup]| {
+    let run = |env: &mut Env, groups: &[&'static dyn SupportedKxGroup]| {
         let p = port();
         let l = listen_mptcp(p).ok_or("no MPTCP listener")?;
         let (scfg, ccfg) = (

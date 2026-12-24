@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -54,18 +55,19 @@ func commandLine() error {
 		{"valence-credential-agent", cargo("credential-agent", "valence-credential-agent")},
 		{"valence-probe", cargo("probe", "valence-probe")},
 	} {
-		var out bytes.Buffer
+		var out, errOut bytes.Buffer
 		cmd := exec.Command(c.args[0], c.args[1:]...)
-		cmd.Stdout, cmd.Stderr = &out, &out
+		cmd.Stdout, cmd.Stderr = &out, &errOut
 		// clap prints the current value of the variable of a flag.
 		cmd.Env = slices.DeleteFunc(os.Environ(), func(e string) bool {
 			k, _, _ := strings.Cut(e, "=")
 			return slices.Contains([]string{"NODE_NAME", "POD_NAME", "POD_NAMESPACE"}, k)
 		})
 		if err := cmd.Run(); err != nil {
-			return fmt.Errorf("%s --help: %w: %s", c.name, err, out.String())
+			return fmt.Errorf("%s --help: %w: %s", c.name, err, errOut.String())
 		}
-		help := out.String()
+		// clap prints to stdout. The Go flag packages print to stderr, where rustup also reports a download.
+		help := cmp.Or(out.String(), errOut.String())
 		// The flag package names the temporary binary of go run.
 		if strings.HasPrefix(help, "Usage of /") {
 			_, rest, _ := strings.Cut(help, "\n")
