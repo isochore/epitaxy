@@ -449,11 +449,29 @@ func failingCanary(t *testing.T, c *cluster) {
 		c.kubectl(t, "annotate", "-n", c.ns, "cryptomigrationpolicy/shop", rollout.AnnotationAcknowledgeTrip+"="+strconv.FormatInt(gen, 10), "--overwrite")
 		c.reaches(t, "shop", "the resume", time.Minute, func(p *v1alpha1.CryptoMigrationPolicy) bool { return p.Status.Breaker.State == rollout.Closed })
 	}
-	trip("LocalFuse")
+	fuses := func() int {
+		n := 0
+		logs := c.kubectl(t, "logs", "-n", system, "-l", "app.kubernetes.io/name=valence-credential-agent", "-c", "agent", "--tail=-1")
+		for line := range strings.Lines(logs) {
+			if strings.Contains(line, "local fuse tripped") && strings.Contains(line, c.ns) {
+				n++
+			}
+		}
+		return n
+	}
+	// The fuse and the cluster breaker see the same failures in the same second, and the first one gives the reason.
+	trip("LocalFuse", "ClusterBound", "EwmaBound", "AbsoluteCeiling")
+	open := fuses()
+	if open == 0 {
+		t.Error("no local fuse tripped")
+	}
 	// The fuse needs more prefixes than the cluster has nodes, so only the cluster breaker is left.
 	c.kubectl(t, "patch", "-n", c.ns, "cryptomigrationpolicy/shop", "--type=merge", "-p", `{"spec":{"rolloutStrategy":{"localEmergencyFuseDistinctPrefixes":1000}}}`)
 	acknowledge()
 	trip("ClusterBound", "EwmaBound", "AbsoluteCeiling")
+	if n := fuses(); n != open {
+		t.Errorf("%d local fuses tripped below their minimum of prefixes", n-open)
+	}
 	c.kubectl(t, "delete", "-n", c.ns, "daemonset/old", "--wait=true")
 	acknowledge()
 	c.reaches(t, "shop", "the terminal stage", 8*time.Minute, complete(rollout.PurePQCEnforced))
