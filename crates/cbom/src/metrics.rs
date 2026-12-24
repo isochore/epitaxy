@@ -26,6 +26,9 @@ use tokio::sync::watch;
 use crate::model::Downgrade;
 
 fn meter() -> opentelemetry::metrics::Meter {
+    // An instrument stays on the meter provider of its first use, and the tests run in parallel.
+    #[cfg(test)]
+    LazyLock::force(&tests::METRICS);
     global::meter("valence-cbom-engine")
 }
 
@@ -375,9 +378,11 @@ mod tests {
     use super::*;
     use crate::model::Mark;
 
-    #[tokio::test]
-    async fn prometheus_format_and_totals() {
-        let m = Metrics::install();
+    pub(super) static METRICS: LazyLock<Metrics> = LazyLock::new(Metrics::install);
+
+    #[test]
+    fn prometheus_format_and_totals() {
+        let m = &*METRICS;
         let d = Downgrade {
             namespace: "shop".into(),
             caller: "spiffe://c/ns/a/sa/b".into(),
@@ -399,7 +404,7 @@ mod tests {
         let mut t = Totals::default();
         let key = vec![
             ("namespace", "shop".to_owned()),
-            ("rule", "r".to_owned()),
+            ("rule", "metrics-test".to_owned()),
             ("action", "Warn".to_owned()),
         ];
         t.sunset(BTreeMap::from([(key.clone(), 3)]));
@@ -419,17 +424,16 @@ mod tests {
             text.contains("# TYPE valence_cbom_sunset_violations gauge"),
             "{text}"
         );
-        let s = text
-            .lines()
-            .find(|l| l.starts_with("valence_cbom_sunset_violations{"))
-            .unwrap();
-        assert!(s.ends_with(" 1"), "{s}");
+        let violations = |text: &str, n: &str| {
+            text.lines().any(|l| {
+                l.starts_with("valence_cbom_sunset_violations{")
+                    && l.contains(r#"rule="metrics-test""#)
+                    && l.ends_with(n)
+            })
+        };
+        assert!(violations(&text, " 1"), "{text}");
         t.sunset(BTreeMap::new());
-        let s = m.prometheus();
-        assert!(
-            s.lines()
-                .any(|l| l.starts_with("valence_cbom_sunset_violations{") && l.ends_with(" 0")),
-            "{s}"
-        );
+        let text = m.prometheus();
+        assert!(violations(&text, " 0"), "{text}");
     }
 }
