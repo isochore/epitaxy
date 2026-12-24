@@ -95,7 +95,9 @@ hack/e2e-images.sh localhost:5001 quickstart
 
 Then follow the [quickstart](docs/getting-started/quickstart.md#2-install-what-valence-needs) from step 2. It installs Valence, shows the inventory of a sample service and migrates the service.
 
-For your own cluster, you need Kubernetes 1.36 or later, cert-manager 1.22 and an OCI registry with HTTPS. Policies on a Gateway also need Envoy Gateway 1.10. The [installation guide](docs/getting-started/installation.md) has all requirements.
+For your own cluster, start with the [inventory-only installation](docs/getting-started/installation.md#inventory-only). It shows the classical callers and can't change a workload. It runs only the probe and the engine, and needs Kubernetes 1.33 or later.
+
+The full installation needs Kubernetes 1.36 or later, cert-manager 1.22 and an OCI registry with HTTPS. Policies on a Gateway also need Envoy Gateway 1.10. The [installation guide](docs/getting-started/installation.md) has all requirements.
 
 ## How it works
 

@@ -33,6 +33,7 @@ It works in four steps on each workload. You decide how far each workload goes.
 4. **Enforce.** A policy can reject classical handshakes, in Envoy or in the kernel. Before that, it waits for 24 hours in which each caller offered a hybrid group. See [Callers that cannot use a hybrid group](concepts/rollout.md#callers-that-cannot-use-a-hybrid-group). Valence also reports a connection that becomes weaker than before, and denies new uses of an algorithm after a date that you set. See [Sunset rules](guides/sunset-rules.md).
 
 You can use steps 1 and 2 without a policy. They change nothing in your workloads.
+For step 1 alone, there is a smaller [inventory-only installation](getting-started/installation.md#inventory-only). It needs no cert-manager and no registry, and you can change it to the full installation later.
 
 ## Service meshes
 
@@ -71,7 +72,7 @@ No release exists. You build the images from the source.
 
 | Feature | Status | Needs |
 | :--- | :--- | :--- |
-| Inventory of TLS, QUIC and SSH handshakes | On after the installation | Linux 5.15 |
+| Inventory of TLS, QUIC and SSH handshakes | On after the installation, also with `inventoryOnly` | Linux 5.15 |
 | Signed CBOM documents and `LiveCBOM` API | On after the installation | An OCI registry with HTTPS |
 | Hybrid key exchange on a Gateway listener or backend | Per policy | Envoy Gateway v1.10 |
 | Hybrid key exchange on native pods | Per policy | A TLS library that supports the group |

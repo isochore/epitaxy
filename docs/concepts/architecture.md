@@ -112,9 +112,9 @@ Kubernetes objects of the rollout, for example the canary Deployment and the rou
 
 | Requirement | Reason |
 | :--- | :--- |
-| Kubernetes 1.36 | The CSI driver receives service account tokens in the secrets field, which is stable since this version. |
+| Kubernetes 1.36 | The CSI driver receives service account tokens in the secrets field, which is stable since this version. An [inventory-only installation](../getting-started/installation.md#inventory-only) has no CSI driver and needs Kubernetes 1.33. |
 | Kubernetes 1.37 for some features | `PodCertificateRequest` and `ClusterTrustBundle` are stable there. |
 | Linux 5.15 with BTF and cgroup v2 | The eBPF programs use CO-RE and attach to the cgroup root. |
 | Gateway API v1.4, Envoy Gateway v1.10, Envoy 1.40 | Valence patches the listener through `EnvoyPatchPolicy` and delivers keys through an SDS reference. |
-| cert-manager v1.22 | It signs all certificates. The gate `MLDSAPrivateKeys` gives it ML-DSA keys. |
+| cert-manager v1.22 | It signs all certificates. The gate `MLDSAPrivateKeys` gives it ML-DSA keys. An inventory-only installation does not need it. |
 | On GKE: Standard clusters | Autopilot does not permit the privileges. With Dataplane V2, the programs of the probe run next to those of Cilium, but Google does not support custom eBPF programs there. |

@@ -16,8 +16,8 @@ Give it to the person who approves the installation.
 | Component | Linux privileges | Kubernetes privileges | A compromise gives |
 | :--- | :--- | :--- | :--- |
 | Probe | `CAP_BPF`, `CAP_NET_ADMIN`; read-only root; seccomp profile; no host PID, no host network; AppArmor `Unconfined`, SELinux type `spc_t` | Reads pods and policies. No Secrets | Metadata of the traffic on the node. With these capabilities, also the power to read and drop packets of the node |
-| Probe with deep discovery | Adds host PID, `CAP_PERFMON`, `CAP_SYS_PTRACE` | The same | All private keys and service account tokens on the node |
-| Probe with `inventoryOnly` | The same, but with the seccomp profile of the container runtime (`RuntimeDefault`) | The same | The same |
+| Probe with `inventoryOnly` | The same as the probe, but with the seccomp profile of the container runtime (`RuntimeDefault`) | The same | The same |
+| Probe with deep discovery | Adds host PID, `CAP_PERFMON`, `CAP_SYS_PTRACE` to the probe | The same | All private keys and service account tokens on the node |
 | Credential agent | Privileged container, because it mounts volumes into pods | Reads pods. No Secrets, cannot sign | All pods on the node, with their Secrets. Not other nodes |
 | CBOM engine | None | Reads workloads and certificates. Two Secrets by name: signing key, registry password | Forged CBOM documents |
 | Operator | None | Changes Deployments, Services, HTTPRoutes, pods, webhooks. Reads EndpointSlices. Creates `CertificateRequest`. Secrets in `valence-system` only | The cluster: it can patch Deployments in every namespace. It also signs certificates for the pods of each policy |
