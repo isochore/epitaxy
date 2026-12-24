@@ -85,7 +85,7 @@ func recordHeld(ctx context.Context, p *v1alpha1.CryptoMigrationPolicy) {
 // +kubebuilder:rbac:groups=gateway.envoyproxy.io,resources=envoypatchpolicies,verbs=get;list;watch;create;patch
 // +kubebuilder:rbac:groups=gateway.envoyproxy.io,resources=clienttrafficpolicies,verbs=get;list;watch
 // +kubebuilder:rbac:groups=cert-manager.io,resources=certificaterequests,verbs=get;list;watch;create;delete
-// +kubebuilder:rbac:groups=certificates.k8s.io,resources=clustertrustbundles,verbs=get;list;watch;create;patch;delete
+// +kubebuilder:rbac:groups=certificates.k8s.io,resources=clustertrustbundles,verbs=get;list;create;patch;delete
 // +kubebuilder:rbac:groups=certificates.k8s.io,resources=signers,resourceNames=valence.yukiku.me/workload,verbs=attest
 // +kubebuilder:rbac:groups="",namespace=valence-system,resources=secrets,verbs=get;list;watch;create;patch;delete
 

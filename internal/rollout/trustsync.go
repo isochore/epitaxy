@@ -148,8 +148,9 @@ func (r *Reconciler) trustCallers(ctx context.Context, t *target) (callers []str
 
 // unsynced returns the callers without one of the three kinds of trust evidence.
 func (r *Reconciler) unsynced(ctx context.Context, p *v1alpha1.CryptoMigrationPolicy, callers []string, anchors []byte) ([]string, error) {
+	// A live read: the cache may not hold the bundle that this reconcile applied.
 	var bundles certificatesv1.ClusterTrustBundleList
-	if err := r.Client.List(ctx, &bundles); err != nil {
+	if err := r.APIReader.List(ctx, &bundles); err != nil {
 		return nil, fmt.Errorf("list ClusterTrustBundles: %w", err)
 	}
 	external, err := metav1.LabelSelectorAsSelector(p.Spec.CredentialBindings.TrustBundleSelector)

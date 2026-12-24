@@ -17,6 +17,7 @@ import (
 	"github.com/go-logr/logr"
 	"go.opentelemetry.io/otel"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	certificatesv1 "k8s.io/api/certificates/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -26,6 +27,7 @@ import (
 	clocktesting "k8s.io/utils/clock/testing"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/config"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
@@ -185,6 +187,12 @@ func startOperator(t *testing.T, gates featuregate.Gates) *op {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A cached read directly after a write misses the write.
+	opts := operator.Cache()
+	opts.ByObject[&certificatesv1.ClusterTrustBundle{}] = cache.ByObject{Transform: func(o any) (any, error) {
+		time.Sleep(time.Second)
+		return o, nil
+	}}
 	mgr, err := ctrl.NewManager(env.Operator, ctrl.Options{
 		Scheme:                        scheme,
 		Metrics:                       metricsserver.Options{BindAddress: "0"},
@@ -196,7 +204,7 @@ func startOperator(t *testing.T, gates featuregate.Gates) *op {
 		RenewDeadline:                 ptr.To(2 * time.Second),
 		RetryPeriod:                   ptr.To(200 * time.Millisecond),
 		Controller:                    config.Controller{SkipNameValidation: ptr.To(true)},
-		Cache:                         operator.Cache(),
+		Cache:                         opts,
 	})
 	if err != nil {
 		t.Fatal(err)

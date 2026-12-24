@@ -69,7 +69,7 @@ valence-operator rbac cluster create,delete,get,list,watch certificaterequests.c
 valence-operator rbac cluster get,list,watch podcertificaterequests.certificates.k8s.io
 valence-operator rbac cluster update podcertificaterequests/status.certificates.k8s.io
 valence-operator rbac cluster attest,sign signers.certificates.k8s.io/valence.yukiku.me/workload
-valence-operator rbac cluster create,delete,get,list,patch,watch clustertrustbundles.certificates.k8s.io
+valence-operator rbac cluster create,delete,get,list,patch clustertrustbundles.certificates.k8s.io
 valence-operator rbac cluster get,list,watch namespaces
 valence-operator rbac cluster get,list,patch,watch pods
 valence-operator rbac cluster create,get,list,patch,watch services

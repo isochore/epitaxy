@@ -134,7 +134,6 @@ rules:
   - get
   - list
   - patch
-  - watch
 - apiGroups:
   - certificates.k8s.io
   resources:
