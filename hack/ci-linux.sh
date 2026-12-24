@@ -26,7 +26,15 @@ apt-get update -q
 # shellcheck disable=SC2086
 apt-get install -y -q --no-install-recommends $PKGS >/dev/null
 rust=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
-curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y -q --profile minimal --default-toolchain "$rust"
+case $(uname -m) in
+x86_64) sum=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13 ;;
+aarch64) sum=62688ed6e38d7331725d3d7d6029811188350be85d74f07f6edf22929a8a9125 ;;
+esac
+curl --proto '=https' --tlsv1.2 -fsSLo /tmp/rustup-init \
+	"https://static.rust-lang.org/rustup/archive/1.29.4/$(uname -m)-unknown-linux-gnu/rustup-init"
+echo "$sum  /tmp/rustup-init" | sha256sum -c -
+chmod +x /tmp/rustup-init
+/tmp/rustup-init -y -q --profile minimal --default-toolchain "$rust"
 export PATH="$HOME/.cargo/bin:$PATH"
 # The packaged Go is older than go.mod asks for; this lets it fetch the right toolchain.
 export GOTOOLCHAIN=auto
