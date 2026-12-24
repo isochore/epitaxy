@@ -248,7 +248,8 @@ echo "the new leader flags the X25519MLKEM768 to X25519 downgrade against the re
 # No probe reports payments-api now, so a new leader knows its callers only from the status.
 metrics "$new" | grep '^valence_cbom_summary_writes_total{.*result="ok"'
 restored=$(kubectl -n payments get wcs deployment-payments-api -o json | jq -c .status.callerEvidence)
-[ "$restored" = "$evidence" ] || { echo "caller evidence $evidence became $restored" >&2; exit 1; }
+# Only `until` moves, because the new leader continues to observe the nodes.
+jq -en --argjson old "$evidence" --argjson new "$restored" '($new | del(.until)) == ($old | del(.until)) and $new.until >= $old.until' >/dev/null || { echo "caller evidence $evidence became $restored" >&2; exit 1; }
 echo "the new leader keeps the caller evidence $restored"
 
 step "a raised mark survives a crash of the leader"
