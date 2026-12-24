@@ -16,7 +16,7 @@ use kube::runtime::watcher::{self, Event};
 use serde::Deserialize;
 use tokio_stream::StreamExt;
 
-use crate::cluster::{Cluster, DEFAULT_ALERT_CAP, DEFAULT_HANDSHAKE_CAP, Pod, Policy};
+use crate::cluster::{Cluster, DEFAULT_ALERT_CAP, DEFAULT_HANDSHAKE_CAP, MIRROR, Pod, Policy};
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -224,12 +224,15 @@ fn cert_mounts(p: &KPod) -> Vec<(String, Vec<String>)> {
 }
 
 /// The UID in the cgroup path of a pod. For a static pod the kubelet uses the hash of its
-/// manifest, which the mirror pod carries in an annotation.
+/// manifest, which the mirror pod carries in an annotation. Everyone can set this annotation. The
+/// UIDs of the API server have dashes and a hash has none, so it cannot name an ordinary pod.
 pub fn cgroup_uid(p: &KPod) -> Option<String> {
     let m = &p.metadata;
     m.annotations
         .as_ref()
-        .and_then(|a| a.get("kubernetes.io/config.mirror").cloned())
+        .and_then(|a| a.get(MIRROR))
+        .filter(|uid| !uid.contains('-'))
+        .cloned()
         .or_else(|| m.uid.clone())
 }
 
@@ -381,6 +384,16 @@ mod tests {
             pod(&mirror).map(|p| p.uid),
             Some("0123456789abcdef0123456789abcdef".into()),
             "static pod"
+        );
+        let mut fake = mirror;
+        fake.metadata.annotations = Some(std::collections::BTreeMap::from([(
+            MIRROR.into(),
+            "7b2a44a5-0c1e-4c0e-9d1f-3f0f5e2f9a10".into(),
+        )]));
+        assert_eq!(
+            pod(&fake).map(|p| p.uid),
+            Some("api-uid".into()),
+            "the annotation names an ordinary pod"
         );
     }
 
