@@ -113,7 +113,7 @@ Each feature runs once with a partner that uses another TLS library.
 
 OpenSSL 3.5 as a server gives no ML-DSA certificate to a client that sends the `signature_algorithms_cert` extension, when an ML-DSA CA signed the certificate. Go 1.27 clients send it, so they get `server alert 40` from OpenSSL, nginx and HAProxy. An ML-DSA certificate from an ECDSA CA works.
 
-Envoy as an upstream client offers only classical groups by default. List `X25519MLKEM768` in `ecdh_curves` of the upstream TLS context. It offers no ML-DSA signature scheme.
+Envoy as an upstream client uses at most TLS 1.2 by default, so it cannot negotiate a hybrid group. Set `tls_maximum_protocol_version: TLSv1_3` in the upstream TLS context. It then offers `X25519MLKEM768` without a list in `ecdh_curves`. Envoy Gateway v1.10 sets this maximum for a `BackendTLSPolicy`. Envoy offers no ML-DSA signature scheme.
 
 OpenSSL servers with an ECDSA and an ML-DSA certificate follow the signature preference of the client. A client that lists ECDSA first, such as rustls, gets the ECDSA certificate.
 
