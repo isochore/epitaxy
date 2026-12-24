@@ -139,7 +139,7 @@ The [architecture](docs/concepts/architecture.md) page shows all connections, an
 | Operations | [Monitoring](docs/operations/monitoring.md), [runbooks](docs/operations/runbooks.md), [troubleshooting](docs/operations/troubleshooting.md) |
 | Reference | [API](docs/reference/api.md), [Helm values](docs/reference/helm-values.md), [metrics](docs/reference/metrics.md), [tested TLS libraries](docs/reference/interoperability.md) |
 
-The [documentation index](docs/README.md) lists all pages and gives a reading path for each role.
+The [documentation index](docs/README.md) lists all pages and gives a reading path for each role. The same pages are on the [website](https://isochore.github.io/valence/).
 
 ## Contributing
 

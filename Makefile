@@ -426,3 +426,19 @@ test-inventory-kind: e2e-images
 			hack/e2e-images.sh $(E2E_REGISTRY) $(E2E_TAG); \
 			go test -tags e2e -run TestInventoryOnly -count=1 -timeout 40m -v ./test/e2e; \
 		done'
+
+# The website of docs/ in website/dist. The build fails for a broken link or anchor.
+WEBSITE_MODULES := website/node_modules/.package-lock.json
+website website-dev: export ASTRO_TELEMETRY_DISABLED = 1
+
+.PHONY: website
+website: $(WEBSITE_MODULES)
+	npm --prefix website test
+	npm --prefix website run build
+
+.PHONY: website-dev
+website-dev: $(WEBSITE_MODULES)
+	npm --prefix website run dev
+
+$(WEBSITE_MODULES): website/package.json website/package-lock.json
+	npm --prefix website ci --ignore-scripts

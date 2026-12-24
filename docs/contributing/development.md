@@ -14,6 +14,7 @@ You can build and run the unit tests on macOS or Linux.
 | C compiler | C11 | `make test` compiles `bpf/abi.h` for the host. |
 | Helm | 3 or 4 | `make test` and `make test-chart` render the chart. |
 | GNU make and git | Any | The make 3.81 of macOS works. |
+| Node.js | 24 or later | Only for the website. |
 | Lima | 2.0 or later | macOS only. The VM needs Apple M3 or later and macOS 15 or later for nested virtualization. |
 
 The Go development tools are pinned in `hack/tools/go.mod` and run with `go tool -modfile=hack/tools/go.mod <tool>`.
@@ -60,6 +61,8 @@ Keep protoc-gen-go at the version of `google.golang.org/protobuf` in the root `g
 | `make e2e-images` | Build the images of `make e2e` with the registry `E2E_REGISTRY` and the tag `E2E_TAG` in their names. |
 | `make e2e-down` | Delete the cluster and the registry of `make e2e`. |
 | `make test-inventory-kind` | Build all images, install the chart with `inventoryOnly=true` in the kind cluster `INVENTORY_KIND_CLUSTER` (default `valence-inventory-e2e`), first on Kubernetes 1.33 and then on 1.37, where the test changes to the full installation. It deletes the cluster. Do not run it at the same time as `make e2e`, because both registries use the port `E2E_REGISTRY_PORT`. |
+| `make website` | Build the website of `docs/` in `website/dist`, and fail for a broken link or anchor. |
+| `make website-dev` | Serve the website on a local port, and load a page again when its file in `docs/` changes. |
 | `make lima-up` | Create or start the VM `valence-dev`. |
 | `make lima-shell` | Open a shell in the VM, in the repository directory. |
 | `make lima-down` | Stop the VM. |
@@ -89,6 +92,8 @@ Keep protoc-gen-go at the version of `google.golang.org/protobuf` in the root `g
 | `make bench` | Measure the performance targets and write `test/bench/results.json`. It needs an idle machine. `BENCH="parse datapath"` selects parts. |
 
 `test/README.md` lists the behaviours that the suites prove, with the test and the command of each.
+
+`website/` makes the site <https://isochore.github.io/valence/> from `docs/` with Astro Starlight. The sidebar comes from `docs/README.md`, so add each new page to a table there.
 
 `make test` downloads kube-apiserver and etcd 1.37.0 into `bin/` for envtest.
 The operator suites need 1.37, because `certificates.k8s.io/v1` ClusterTrustBundle is GA there.
