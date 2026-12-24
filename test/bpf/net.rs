@@ -1602,10 +1602,15 @@ fn guard_reordered(env: &mut Env) -> T {
 /// A client that closes its direction early can still read data that the server sends with its
 /// first flight, so the guard stays until the ServerHello.
 fn guard_half_closed(env: &mut Env) -> T {
+    half_closed(env, &[aws::kx_group::X25519], Outcome::VALENCE_OUT_BLOCKED)?;
+    half_closed(env, &[], Outcome::VALENCE_OUT_ABORT_CLOSE)
+}
+
+fn half_closed(env: &mut Env, groups: &[&'static dyn SupportedKxGroup], want: Outcome) -> T {
     let (c, _) = rustls_pair(
         env,
         server_cfg(env, &[], false),
-        client_cfg(env, &[aws::kx_group::X25519], "ca.pem", None),
+        client_cfg(env, groups, "ca.pem", None),
         ADDR_S,
         port(),
         vec![],
@@ -1640,7 +1645,7 @@ fn guard_half_closed(env: &mut Env) -> T {
         let (_, ss) = env.summaries(p);
         eq!(
             ss.iter().map(|s| s.outcome).collect::<Vec<_>>(),
-            vec![out(Outcome::VALENCE_OUT_BLOCKED)]
+            vec![out(want)]
         );
         Ok(())
     })

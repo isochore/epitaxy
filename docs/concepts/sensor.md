@@ -109,6 +109,7 @@ The guard has these limits:
 - With STARTTLS, the ServerHello must start a TCP segment. A client that does not read the text before STARTTLS can make the server join the text and the ServerHello in one segment. The guard then sees only text. For a port with STARTTLS, also set the groups in the configuration of the server.
 - A plaintext response with a recorded ServerHello at the start of a TCP segment looks like TLS, so the guard judges it.
 - With Multipath TCP, the socket of the server ends after its own timeout and not after the times above. The guard does not cover a TCP connection that the server adds.
+- When the kernel cannot allocate the storage for a connection, the guard does not cover that connection. The metric `valence.probe.parser_events` counts it with the reason `storage_create_failed`.
 
 ## Bounds
 

@@ -977,7 +977,7 @@ int valence_sockops(struct bpf_sock_ops *skops)
 			vl_close(conn);
 	}
 	/* A server can still send its ServerHello and data after a FIN, so the guard stays to the end. */
-	if (skops->op == BPF_SOCK_OPS_STATE_CB && skops->args[1] == BPF_TCP_CLOSE && conn->guard &&
+	if (skops->op == BPF_SOCK_OPS_STATE_CB && skops->args[1] == BPF_TCP_CLOSE &&
 	    conn->state != VALENCE_ST_BLOCKED)
 		vl_close(conn);
 	vl_sockops_pkt(skops, &p);
