@@ -37,7 +37,7 @@ pub const PAYLOAD_IN_TOTO: &str = "application/vnd.in-toto+json";
 pub const PREDICATE_CYCLONEDX: &str = "https://cyclonedx.org/bom";
 /// The key hint of the bundle on its referrer manifest. A referrers list shows the annotations,
 /// so one request tells whether a key signed an artifact.
-const ANNOTATION_KEY: &str = "io.valence.cbom.signing-key";
+const ANNOTATION_KEY: &str = "me.yukiku.valence.cbom.signing-key";
 
 /// Bounds on registry answers: the registry is outside the trust boundary.
 const MAX_RESPONSE: usize = 8 << 20;
