@@ -1579,6 +1579,22 @@ fn summary_retry(r: &mut Rig) -> T {
     Ok(())
 }
 
+/// The hook of the other direction, on another CPU, read the pending event before the first hook
+/// cleared it.
+fn summary_once(r: &mut Rig) -> T {
+    r.reset(true);
+    r.hello(&alert(2, 40));
+    let s = one_summary(r)?;
+    eq!(s.flags & f(Flag::VALENCE_F_EMITTED), 0);
+    let mut c = r.conn();
+    eq!(c.event_pending, 0);
+    c.event_pending = 1;
+    r.set_conn(&c);
+    r.s2c(100, &[]);
+    eq!(r.summaries().len(), 0);
+    Ok(())
+}
+
 impl Rig {
     fn reset_keep_events(&mut self, client: bool) {
         self.client = client;
@@ -2381,6 +2397,7 @@ fn main() {
         ("outcome/alert_and_finished_sizes", alert_and_finished_sizes),
         ("outcome/tls12", outcomes12),
         ("outcome/summary_retry", summary_retry),
+        ("outcome/summary_once", summary_once),
         ("capture/ranges", capture_ranges),
         ("capture/caps", capture_caps),
         ("capture/ssh", ssh_capture),

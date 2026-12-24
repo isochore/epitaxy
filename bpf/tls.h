@@ -112,6 +112,8 @@ static __always_inline int vl_decide(struct valence_conn *conn, __u8 outcome, __
 	conn->alert_desc = desc;
 	conn->state = outcome == VALENCE_OUT_BLOCKED ? VALENCE_ST_BLOCKED : VALENCE_ST_DECIDED;
 	conn->outcome_ns = vl_now();
+	/* A barrier: another CPU that sees the pending event also sees the outcome. */
+	vl_set(conn, 0);
 	conn->event_pending = 1;
 	return 1;
 }

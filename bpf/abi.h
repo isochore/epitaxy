@@ -32,7 +32,9 @@ enum valence_flag {
 	VALENCE_F_FIN_C2S = 1 << 9, VALENCE_F_FIN_S2C = 1 << 10, VALENCE_F_DESYNC = 1 << 11,
 	VALENCE_F_STREAM_LIMIT = 1 << 12, VALENCE_F_STEP_LIMIT = 1 << 13, VALENCE_F_MALFORMED = 1 << 14,
 	VALENCE_F_CAPTURE_TRUNC = 1 << 15, VALENCE_F_GROUP_UNKNOWN = 1 << 16, VALENCE_F_STRICT = 1 << 17,
-	VALENCE_F_DECIDED = 1 << 18 };  /* the hook that sets VALENCE_F_DECIDED first owns the outcome */
+	/* The hook that sets one of these flags first owns the outcome, or the summary. A summary
+	 * never has VALENCE_F_EMITTED. */
+	VALENCE_F_DECIDED = 1 << 18, VALENCE_F_EMITTED = 1 << 19 };
 enum valence_cursor_flag { VALENCE_CUR_SYNCED = 0x01, VALENCE_CUR_DESYNC = 0x02,
 	VALENCE_CUR_HS_FEED = 0x04,  /* the current record feeds the ServerHello parser */
 	VALENCE_CUR_CAP_DONE = 0x10 };

@@ -227,6 +227,12 @@ VL_GLOBAL int vl_emit(struct valence_conn *conn, struct vl_pkt *p)
 		vl_cnt(VALENCE_CNT_RB_DROP_EVENTS);
 		return 1;
 	}
+	/* The hooks of both directions can see the pending event at once. The claim comes after the
+	 * reservation, so a full ring buffer leaves the event for the next hook. */
+	if (!conn->head_lost && vl_fetch_or(&conn->flags, VALENCE_F_EMITTED) & VALENCE_F_EMITTED) {
+		bpf_ringbuf_discard(s, BPF_RB_NO_WAKEUP);
+		return 1;
+	}
 	vl_hdr(&s->hdr, VALENCE_EV_CONN_SUMMARY, sizeof(*s));
 	s->sock_cookie = p->cookie;
 	s->cgroup_id = conn->cgroup_id;
@@ -238,7 +244,7 @@ VL_GLOBAL int vl_emit(struct valence_conn *conn, struct vl_pkt *p)
 	s2c = vl_dir_bytes(&conn->dir[VALENCE_DIR_S2C]);
 	s->bytes_c2s = vl_swapped(conn) ? s2c : c2s;
 	s->bytes_s2c = vl_swapped(conn) ? c2s : s2c;
-	s->flags = conn->head_lost ? VALENCE_F_HEAD_LOST : conn->flags;
+	s->flags = conn->head_lost ? VALENCE_F_HEAD_LOST : conn->flags & ~VALENCE_F_EMITTED;
 	s->mss_cache = p->mss;
 	s->local_port = p->local_port;
 	s->remote_port = p->remote_port;
