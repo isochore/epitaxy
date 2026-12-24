@@ -12,7 +12,7 @@ base:
 
 vmType: vz
 cpus: 8
-memory: 20GiB
+memory: 12GiB
 disk: 100GiB
 mountType: virtiofs
 # The kernel matrix runs nested VMs. This needs Apple M3 or later and macOS 15 or later.

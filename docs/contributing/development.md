@@ -107,7 +107,7 @@ On Linux, run them directly on the host.
 
 `make lima-up` creates the VM from `hack/lima/dev.yaml`:
 
-- Ubuntu 26.04, the `vz` driver, 8 CPUs, 20 GiB memory, 100 GiB disk and nested virtualization.
+- Ubuntu 26.04, the `vz` driver, 8 CPUs, 12 GiB memory, 100 GiB disk and nested virtualization.
 - The repository is mounted writable at the same path as on the host.
 - Go and Rust come from the versions in `go.mod` and `rust-toolchain.toml` when the VM is created.
 - The provisioning installs clang and LLVM with the BPF target, the libelf and zlib development files, and bpftool.
