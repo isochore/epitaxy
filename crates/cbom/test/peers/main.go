@@ -111,7 +111,7 @@ func dial() (*grpc.ClientConn, error) {
 		return nil, err
 	}
 	// Only the leader listens, so a call waits until a connection reaches it.
-	return grpc.NewClient(*addr, grpc.WithDefaultCallOptions(grpc.WaitForReady(true)), grpc.WithTransportCredentials(credentials.NewTLS(conf)), grpc.WithPerRPCCredentials(channel.TokenFile(*token)))
+	return grpc.NewClient(*addr, channel.RedialEngine(), grpc.WithDefaultCallOptions(grpc.WaitForReady(true)), grpc.WithTransportCredentials(credentials.NewTLS(conf)), grpc.WithPerRPCCredentials(channel.TokenFile(*token)))
 }
 
 func flows(gen uint64) []*agilityv1.FlowCryptoSummary {
@@ -214,7 +214,7 @@ func otlp(ctx context.Context) error {
 		}
 		conf.Certificates = []tls.Certificate{c}
 	}
-	conn, err := grpc.NewClient(engineName+":4317", grpc.WithDefaultCallOptions(grpc.WaitForReady(!*noCert)), grpc.WithTransportCredentials(credentials.NewTLS(conf)))
+	conn, err := grpc.NewClient(engineName+":4317", channel.RedialEngine(), grpc.WithDefaultCallOptions(grpc.WaitForReady(!*noCert)), grpc.WithTransportCredentials(credentials.NewTLS(conf)))
 	if err != nil {
 		return err
 	}

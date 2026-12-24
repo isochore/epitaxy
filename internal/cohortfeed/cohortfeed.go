@@ -18,7 +18,7 @@ const Audience = "valence-cbom-engine"
 
 const (
 	minBackoff = 500 * time.Millisecond
-	maxBackoff = 30 * time.Second
+	maxBackoff = 5 * time.Second
 )
 
 // Client watches the cohort slices of policies on one connection to the engine Service.

@@ -21,6 +21,7 @@ cleanup() {
 	if [ $status -ne 0 ]; then
 		kubectl -n valence-system get pods -o wide || true
 		kubectl -n valence-system logs -l app.kubernetes.io/name=valence-cbom-engine --tail=60 --prefix || true
+		kubectl -n envoy-gateway-system logs -l app=envoy-sim --tail=20 --prefix || true
 		kubectl get wcs -A -o yaml | head -150 || true
 	fi
 	[ -n "${VALENCE_KEEP_KIND:-}" ] || kind delete cluster --name $cluster --kubeconfig "$KUBECONFIG" >/dev/null 2>&1 || true

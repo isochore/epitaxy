@@ -152,7 +152,7 @@ func New(mgr ctrl.Manager, o Options) (*Operator, error) {
 			return nil, err
 		}
 		conn, err := grpc.NewClient(o.EngineAddr, grpc.WithTransportCredentials(credentials.NewTLS(tlsConf)),
-			grpc.WithPerRPCCredentials(channel.TokenFile(o.EngineTokenFile)),
+			grpc.WithPerRPCCredentials(channel.TokenFile(o.EngineTokenFile)), channel.RedialEngine(),
 			// The client only receives, so nothing else finds an engine node that disappeared.
 			grpc.WithKeepaliveParams(keepalive.ClientParameters{Time: 20 * time.Second, Timeout: 10 * time.Second}))
 		if err != nil {
