@@ -735,6 +735,19 @@ static __always_inline int vl_past_preamble(struct bpf_tcp_sock *tp)
 	return tp && (tp->bytes_received > VALENCE_PREAMBLE_MAX || tp->bytes_acked > VALENCE_PREAMBLE_MAX);
 }
 
+/* The socket received or sent the first byte of the segment before. A late copy of the ClientHello can
+ * arrive, or leave, after the report of its connection. */
+static __always_inline int vl_sent_before(const struct bpf_tcp_sock *tp, const struct vl_pkt *p)
+{
+	__u32 next = tp->rcv_nxt;
+
+	/* The barrier keeps clang from one load at a selected, so variable, offset. */
+	VL_BARRIER(next);
+	if (p->egress)
+		next = tp->snd_nxt;
+	return (__s32)(p->seq - next) < 0;
+}
+
 /* The first data segment that arrives on a server socket is not the first of the stream. On a path
  * that drops large packets without an ICMP error, this is all that a server sees of a client whose
  * ClientHello needs two segments. */
@@ -824,21 +837,25 @@ static __always_inline void vl_early(struct __sk_buff *skb, struct vl_pkt *p)
 	vl_conn_skb(skb, conn, p);
 }
 
-/* Moves the state of vl_early() to the new socket. */
-static __always_inline struct valence_conn *vl_adopt(struct bpf_sock *sk, const struct vl_pkt *p)
+/* Moves the state of vl_early() to the new socket. When two packets race for the new socket, the kernel
+ * runs the hook for one ClientHello on the listener and then on the socket. A ClientHello with another
+ * sequence number is of a later connection between the same ports. */
+static __always_inline struct valence_conn *vl_adopt(struct bpf_sock *sk, const struct vl_pkt *p, int kind)
 {
-	struct valence_conn *early, *conn;
+	struct valence_conn *early, *conn = 0;
 	struct vl_tuple t;
 
 	vl_tuple(&t, p);
 	early = bpf_map_lookup_elem(&early_conns, &t);
 	if (!early)
 		return 0;
-	conn = bpf_sk_storage_get(&conn_store, sk, early, BPF_SK_STORAGE_GET_F_CREATE);
-	if (!conn)
-		conn = bpf_sk_storage_get(&conn_store, sk, 0, 0);
-	if (!conn)
-		vl_cnt(VALENCE_CNT_STORAGE_CREATE_FAILED);
+	if (kind < VL_MATCH_TLS || early->dir[VALENCE_DIR_C2S].isn == p->seq) {
+		conn = bpf_sk_storage_get(&conn_store, sk, early, BPF_SK_STORAGE_GET_F_CREATE);
+		if (!conn)
+			conn = bpf_sk_storage_get(&conn_store, sk, 0, 0);
+		if (!conn)
+			vl_cnt(VALENCE_CNT_STORAGE_CREATE_FAILED);
+	}
 	bpf_map_delete_elem(&early_conns, &t);
 	return conn;
 }
@@ -926,11 +943,13 @@ static __always_inline int vl_skb(struct __sk_buff *skb, __u8 egress)
 		if (bpf_map_lookup_elem(&cgroup_skip, &cg))
 			return 1;
 		lost = vl_head_lost(tp, &p);
-		kind = vl_match(skb, &p);
-		if (!lost && kind < VL_MATCH_TLS) {
-			conn = vl_adopt(sk, &p);
+		kind = vl_sent_before(tp, &p) ? VL_MATCH_NONE : vl_match(skb, &p);
+		if (!lost) {
+			conn = vl_adopt(sk, &p, kind);
 			if (conn)
 				goto tracked;
+		}
+		if (!lost && kind < VL_MATCH_TLS) {
 			/* early_conns lost the entry. After a FIN of the client, the state is gone
 			 * because the connection has its report. */
 			if (egress && kind == VL_MATCH_SERVER_HELLO &&

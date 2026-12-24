@@ -10,7 +10,7 @@
 
 #![allow(unsafe_code)]
 
-use libbpf_rs::{MapCore, MapHandle};
+use libbpf_rs::{MapCore, MapFlags, MapHandle};
 use probe::abi::{self, ConnSummary, Counter, Flag, Outcome};
 use probe::{Counters, Event, Events, Options, Probe};
 use rustls::crypto::{CryptoProvider, SupportedKxGroup, aws_lc_rs as aws};
@@ -1316,6 +1316,110 @@ fn netem(env: &mut Env) -> T {
     Ok(())
 }
 
+/// A copy of the ClientHello that arrives, or leaves, after the report starts no second connection.
+fn late_client_hello(env: &mut Env) -> T {
+    sh(&format!(
+        "ip netns exec {NS_C} ethtool -K {IF_C} tx off >/dev/null"
+    ))?;
+    let p = port();
+    let l = listen(NS_S, ADDR_S, p);
+    let (scfg, ccfg) = (
+        server_cfg(env, &[], false),
+        client_cfg(env, &[], "ca.pem", None),
+    );
+    let srv = in_ns(NS_S, move || {
+        let (mut s, _) = l.accept().expect("accept");
+        let mut conn = ServerConnection::new(scfg).expect("server conn");
+        let mut tls = rustls::Stream::new(&mut conn, &mut s);
+        tls.read_exact(&mut [0; REQUEST.len()]).expect("request");
+        tls.write_all(b"pong\n").expect("answer");
+        s.read_to_end(&mut Vec::new()).expect("read to FIN");
+    });
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    let cli = in_ns(NS_C, move || {
+        let wire = packet_socket();
+        let mut s = TcpStream::connect(sa(ADDR_S, p)).expect("connect");
+        let name = ServerName::try_from("server.test").expect("name");
+        let mut conn = ClientConnection::new(ccfg, name).expect("client conn");
+        let mut tls = rustls::Stream::new(&mut conn, &mut s);
+        tls.write_all(REQUEST).expect("request");
+        tls.read_exact(&mut [0; 5]).expect("answer");
+        let mut frame = [0u8; 65536];
+        let hello = loop {
+            let n = (&wire)
+                .read(&mut frame)
+                .expect("a frame with the ClientHello");
+            let port = frame[36..38] == p.to_be_bytes();
+            let data = 34 + usize::from(frame[46] >> 4) * 4;
+            if port && n > data + 5 && frame[data] == 22 && frame[data + 5] == 1 {
+                break &frame[..n];
+            }
+        };
+        wait.recv().expect("the report");
+        (&wire).write_all(hello).expect("send the copy");
+        thread::sleep(Duration::from_millis(100));
+    });
+    let reported = env.pair(p);
+    go.send(()).expect("client");
+    cli.join().expect("client");
+    srv.join().expect("server");
+    reported?;
+    env.poll();
+    env.pair(p)?;
+
+    // The client closes, and its kernel sends the ClientHello again until the server resets.
+    let p = port();
+    let l = listen(NS_S, ADDR_S, p);
+    let s = in_ns(NS_C, move || {
+        TcpStream::connect(sa(ADDR_S, p)).expect("connect")
+    });
+    let mut s = s.join().expect("client");
+    let mut hello = Vec::new();
+    ClientConnection::new(
+        client_cfg(env, &[], "ca.pem", None),
+        ServerName::try_from("server.test").expect("name"),
+    )
+    .expect("client conn")
+    .write_tls(&mut hello)
+    .expect("hello");
+    sh(&format!(
+        "ip netns exec {NS_S} tc qdisc replace dev {IF_S} root netem loss 100%"
+    ))?;
+    s.write_all(&hello).expect("write");
+    drop(s);
+    thread::sleep(Duration::from_millis(500));
+    sh(&format!(
+        "ip netns exec {NS_S} tc qdisc del dev {IF_S} root"
+    ))?;
+    drop(l);
+    thread::sleep(Duration::from_millis(100));
+    env.poll();
+    eq!(env.summaries(p).0.len(), 1);
+    Ok(())
+}
+
+/// Reads and writes the Ethernet frames of the client interface.
+fn packet_socket() -> File {
+    let proto = (libc::ETH_P_ALL as u16).to_be();
+    let ifname = std::ffi::CString::new(IF_C).expect("name");
+    // SAFETY: a new socket, and bind with a valid address.
+    unsafe {
+        let fd = libc::socket(libc::AF_PACKET, libc::SOCK_RAW, proto.into());
+        assert!(fd >= 0, "packet socket: {}", io::Error::last_os_error());
+        let mut a: libc::sockaddr_ll = std::mem::zeroed();
+        a.sll_family = libc::AF_PACKET as u16;
+        a.sll_protocol = proto;
+        a.sll_ifindex = libc::if_nametoindex(ifname.as_ptr()) as i32;
+        let r = libc::bind(
+            fd,
+            (&raw const a).cast(),
+            size_of::<libc::sockaddr_ll>() as u32,
+        );
+        assert_eq!(r, 0, "bind: {}", io::Error::last_os_error());
+        File::from_raw_fd(fd)
+    }
+}
+
 fn kernel_guard(env: &mut Env) -> T {
     let before = env.counters();
     let p = port();
@@ -1869,6 +1973,58 @@ fn hello_on_listener(env: &mut Env) -> T {
     Ok(())
 }
 
+/// The hook can see one ClientHello on the listener and then on the new socket. The state from the
+/// listener continues, but not the state of an earlier connection between the same ports.
+fn hello_after_listener(env: &mut Env) -> T {
+    let path = format!("{PINS}/maps/abi-{}/early_conns", abi::VERSION);
+    for same in [true, false] {
+        let p = port();
+        let l = listen(NS_S, ADDR_S, p);
+        let scfg = server_cfg(env, &[], false);
+        let srv = in_ns(NS_S, move || rustls_server(l, scfg));
+        let ccfg = client_cfg(env, &[], "ca.pem", None);
+        let map = MapHandle::from_pinned_path(&path).expect("early_conns");
+        let cli = in_ns(NS_C, move || {
+            let wire = packet_socket();
+            let s = TcpStream::connect(sa(ADDR_S, p)).expect("connect");
+            let mut frame = [0u8; 2048];
+            while (&wire).read(&mut frame).expect("SYN") < 54
+                || frame[36..38] != p.to_be_bytes()
+                || frame[47] != 2
+            {}
+            let syn = u32::from_be_bytes(frame[38..42].try_into().expect("sequence"));
+            let mut early = abi::Conn {
+                role: 2,
+                transport: 1,
+                state: abi::ConnState::VALENCE_ST_HANDSHAKE.0 as u8,
+                early: 1,
+                start_ns: 1,
+                ..abi::Conn::default()
+            };
+            early.sh.need = 4;
+            early.dir[0].isn = syn.wrapping_add(if same { 1 } else { 9 });
+            early.dir[0].next_seq = early.dir[0].isn;
+            early.dir[0].flags = 1;
+            let mut key = [0u8; 40];
+            key[..4].copy_from_slice(&[10, 231, 0, 1]);
+            key[16..20].copy_from_slice(&[10, 231, 0, 2]);
+            let from = s.local_addr().expect("address").port();
+            key[32..].copy_from_slice(&(u64::from(p) << 16 | u64::from(from)).to_ne_bytes());
+            map.update(&key, abi::bytes(&early), MapFlags::ANY)
+                .expect("early state");
+            let r = client_tls(s, ccfg, &[]);
+            let left = map.lookup(&key, MapFlags::ANY).expect("early_conns");
+            (r, left.is_some())
+        });
+        let ((c, left), s) = (cli.join().expect("client"), srv.join().expect("server"));
+        check!(c.err.is_none() && s.err.is_none());
+        check!(!left);
+        expect_pair(env, p, &OK13)?;
+        eq!(env.pair(p)?.1.sock_cookie >> 63 == 1, same);
+    }
+    Ok(())
+}
+
 fn tcp_option(fd: i32, option: libc::c_int, value: libc::c_int) {
     // SAFETY: setsockopt with an int value.
     let r = unsafe {
@@ -2260,6 +2416,7 @@ fn main() {
         ("segments/client_hello", client_hello_segments),
         ("segments/offloads", offloads),
         ("segments/netem", netem),
+        ("segments/late_client_hello", late_client_hello),
         ("guard/strict_server", kernel_guard),
         ("guard/client_shapes", guard_client_shapes),
         ("guard/reordered", guard_reordered),
@@ -2267,6 +2424,7 @@ fn main() {
         ("guard/multipath", guard_multipath),
         ("guard/plaintext", guard_plaintext),
         ("tcp/hello_on_listener", hello_on_listener),
+        ("tcp/hello_after_listener", hello_after_listener),
         ("tls13/starttls_preamble", starttls_preamble),
         ("ssh/capture", ssh_capture),
         ("quic/sampling", quic_sampling),
