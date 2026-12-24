@@ -6,6 +6,6 @@ COPY go.mod go.sum ./
 COPY test/probe/peer test/probe/peer
 RUN CGO_ENABLED=0 go build -trimpath -o /peer ./test/probe/peer
 
-FROM gcr.io/distroless/static-debian13@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+FROM gcr.io/distroless/static-debian13@sha256:4c2cd1dee442c9a99924a378c7c126fac8fef14771579ef567c3f2bdd7a5122a
 COPY --from=build /peer /usr/bin/peer
 ENTRYPOINT ["/usr/bin/peer"]

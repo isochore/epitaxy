@@ -40,7 +40,7 @@ spec:
       serviceAccountName: app
       containers:
       - name: app
-        image: docker.io/library/busybox:1.37.0
+        image: docker.io/library/busybox:1.38.0
         command: ["sleep", "86400"]
 ---
 # Its own volume with the shortest lifetime that the API allows, for the renewal test.
@@ -60,7 +60,7 @@ spec:
       serviceAccountName: app
       containers:
       - name: app
-        image: docker.io/library/busybox:1.37.0
+        image: docker.io/library/busybox:1.38.0
         command: ["sleep", "86400"]
         volumeMounts:
         - {name: creds, mountPath: /creds}
@@ -84,7 +84,7 @@ metadata:
 spec:
   containers:
   - name: app
-    image: docker.io/library/busybox:1.37.0
+    image: docker.io/library/busybox:1.38.0
     command: ["sleep", "86400"]
     volumeMounts:
     - {name: creds, mountPath: /creds}
@@ -106,7 +106,7 @@ metadata:
 spec:
   containers:
   - name: app
-    image: docker.io/library/busybox:1.37.0
+    image: docker.io/library/busybox:1.38.0
     command: ["sleep", "86400"]
     volumeMounts:
     - {name: trust, mountPath: /trust}

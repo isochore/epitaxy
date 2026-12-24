@@ -529,13 +529,13 @@ func kindScaledToZero(t *testing.T, k *kind) {
 	})
 	for _, ns := range []string{"kube-system", "default"} {
 		start := time.Now()
-		k.run("-n", ns, "run", "zero-"+ns, "--image=docker.io/library/busybox:1.37.0", "--restart=Never", "--command", "--", "true")
+		k.run("-n", ns, "run", "zero-"+ns, "--image=docker.io/library/busybox:1.38.0", "--restart=Never", "--command", "--", "true")
 		t.Logf("pod in %s created in %s with the operator scaled to zero", ns, time.Since(start).Round(time.Millisecond))
 		k.run("-n", ns, "delete", "pod", "zero-"+ns, "--wait=false")
 	}
 	// The operator Deployment stays writable, so it can come back.
 	k.run("-n", "valence-system", "annotate", "deployment", "valence-operator", "valence.test/touched=yes", "--overwrite")
-	if out, err := k.try("-n", "default", "create", "deployment", "zero", "--image=docker.io/library/busybox:1.37.0"); err == nil {
+	if out, err := k.try("-n", "default", "create", "deployment", "zero", "--image=docker.io/library/busybox:1.38.0"); err == nil {
 		t.Errorf("failurePolicy Fail: a Deployment outside the protected namespaces must wait for the operator, got %s", out)
 	} else {
 		t.Logf("failurePolicy Fail, Deployment in default: %s", strings.TrimSpace(out))

@@ -47,7 +47,7 @@ ABI_TU = printf '%s\n' 'typedef unsigned char __u8;' 'typedef unsigned short __u
 CSI_SPEC_VERSION := v1.14.0
 AGENT_IMAGE := valence-credential-agent:dev
 AGENT_KIND_CLUSTER := credential-agent
-BUSYBOX_IMAGE := docker.io/library/busybox:1.37.0
+BUSYBOX_IMAGE := docker.io/library/busybox:1.38.0
 CERT_MANAGER_VERSION := v1.22.0
 AGENT_SOURCES := Cargo.toml Cargo.lock rust-toolchain.toml api/registry/registry.json proto crates
 

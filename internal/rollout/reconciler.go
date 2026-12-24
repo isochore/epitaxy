@@ -145,7 +145,7 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&discoveryv1.EndpointSlice{}, toPolicies).
 		Watches(&corev1.Pod{}, toPolicies, builder.WithPredicates(predicate.Or(predicate.LabelChangedPredicate{}, nodeChanged{}))).
 		WatchesRawSource(source.Channel(r.Events, &handler.EnqueueRequestForObject{}))
-	if restMapped(mgr, gwapiv1.SchemeGroupVersion.WithKind("Gateway")) {
+	if restMapped(mgr, schema.GroupVersionKind{Group: gwapiv1.GroupName, Version: "v1", Kind: "Gateway"}) {
 		b = b.Watches(&gwapiv1.Gateway{}, toPolicies).Watches(&gwapiv1.HTTPRoute{}, toPolicies)
 	}
 	if gvk := (schema.GroupVersionKind{Group: "gateway.envoyproxy.io", Version: "v1alpha1", Kind: "EnvoyPatchPolicy"}); restMapped(mgr, gvk) {

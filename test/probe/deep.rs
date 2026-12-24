@@ -566,7 +566,7 @@ fn hostile(script: &str) -> Container {
         "/vol:exec",
         "--tmpfs",
         "/other",
-        "busybox:1.37.0",
+        "busybox:1.38.0",
         "sleep",
         "600",
     ]);
