@@ -43,6 +43,19 @@ fn kubectl(args: &[&str]) -> String {
     run(Command::new("kubectl").args(args))
 }
 
+/// A pod is Ready when its container started, which can be before its script printed a line.
+async fn wait_logs(pod: &str, want: &[&str]) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let logs = kubectl(&["-n", NS, "logs", pod]);
+        if want.iter().all(|w| logs.contains(w)) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "{want:?} not in {logs}");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
 fn apply(yaml: &str) {
     use std::io::Write;
     let mut child = Command::new("kubectl")
@@ -273,15 +286,16 @@ async fn kubelet_mounts_rotates_and_cleans_up_volumes() {
         "--for=condition=Ready",
         "--timeout=180s",
     ]);
-    let logs = kubectl(&["-n", NS, "logs", "web-0"]);
-    for want in [
-        "/certs/tls.crt 444 2000",
-        "/certs/tls.key 440 2000",
-        "/certs/ca.crt 444 2000",
-    ] {
-        assert!(logs.contains(want), "{want} not in {logs}");
-    }
-    assert!(kubectl(&["-n", NS, "logs", "gw-0"]).contains("socket-ok"));
+    wait_logs(
+        "web-0",
+        &[
+            "/certs/tls.crt 444 2000",
+            "/certs/tls.key 440 2000",
+            "/certs/ca.crt 444 2000",
+        ],
+    )
+    .await;
+    wait_logs("gw-0", &["socket-ok"]).await;
 
     let pid = run(Command::new("docker").args(["inspect", "-f", "{{.State.Pid}}", &node]));
     let root = PathBuf::from(format!("/proc/{}/root", pid.trim()));
