@@ -88,10 +88,12 @@ rules:
   resources: [leases]
   resourceNames: [valence-cbom-engine]
   verbs: [get, update]
+{{- if .Values.cbom.ociRepository }}
 - apiGroups: [""]
   resources: [secrets]
   resourceNames: [valence-cbom-signing, valence-cbom-registry]
   verbs: [get]
+{{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

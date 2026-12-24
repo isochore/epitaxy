@@ -7,6 +7,9 @@
     "global": {
       "type": "object"
     },
+    "inventoryOnly": {
+      "type": "boolean"
+    },
     "image": {
       "type": "object",
       "additionalProperties": false,
@@ -122,7 +125,7 @@
       "properties": {
         "ociRepository": {
           "type": "string",
-          "pattern": "^[A-Za-z0-9.-]+(:[0-9]+)?(/[a-z0-9]+([._-]+[a-z0-9]+)*)+$",
+          "pattern": "^([A-Za-z0-9.-]+(:[0-9]+)?(/[a-z0-9]+([._-]+[a-z0-9]+)*)+)?$",
           "description": "host[:port]/path without a scheme and without a tag."
         },
         "registryCAConfigMap": {

@@ -1,26 +1,45 @@
 {{- /* SPDX-License-Identifier: Apache-2.0 */ -}}
+{{- $install := "pre-install,pre-upgrade" }}
+{{- $jobs := list }}
+{{- if .Values.cbom.ociRepository }}
+{{- $jobs = append $jobs (dict "name" "valence-signing-key" "command" "create-signing-key" "hook" $install "retries" 2
+  "rule" (dict "resources" (list "secrets") "resourceNames" (list "valence-cbom-signing") "verbs" (list "get"))) }}
+{{- end }}
+{{- if .Values.inventoryOnly }}
+{{- $jobs = append $jobs (dict "name" "valence-engine-certificate" "command" "create-engine-certificate" "hook" $install "retries" 2
+  "rule" (dict "resources" (list "secrets" "configmaps") "resourceNames" (list "valence-cbom-engine-tls" "valence-cbom-engine-ca") "verbs" (list "get" "update"))) }}
+{{- else }}
+{{- $jobs = append $jobs (dict "name" "valence-probe" "command" "check-uninstall" "hook" "pre-delete" "retries" 0) }}
+{{- end }}
+{{- range $jobs }}
+{{- if .rule }}
+---
+{{- if eq .command "create-signing-key" }}
 # Creates the CBOM signing key when Secret valence-cbom-signing does not exist, so the private
 # key is never in the values or in the release Secret. Create the Secret with key key.pem first to
 # use your own key. An uninstall keeps the key, because it verifies the published documents.
+{{- else }}
+# Creates the serving certificate of the engine, which cert-manager does in a full installation.
+{{- end }}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: valence-signing-key
-  namespace: {{ .Release.Namespace }}
-  labels: {{- include "valence.labels" . | nindent 4 }}
+  name: {{ .name }}
+  namespace: {{ $.Release.Namespace }}
+  labels: {{- include "valence.labels" $ | nindent 4 }}
   annotations:
-    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook: {{ .hook }}
     helm.sh/hook-weight: "-10"
     helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: valence-signing-key
-  namespace: {{ .Release.Namespace }}
-  labels: {{- include "valence.labels" . | nindent 4 }}
+  name: {{ .name }}
+  namespace: {{ $.Release.Namespace }}
+  labels: {{- include "valence.labels" $ | nindent 4 }}
   annotations:
-    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook: {{ .hook }}
     helm.sh/hook-weight: "-10"
     helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
 rules:
@@ -28,26 +47,24 @@ rules:
   resources: [secrets, configmaps]
   verbs: [create]
 - apiGroups: [""]
-  resources: [secrets]
-  resourceNames: [valence-cbom-signing]
-  verbs: [get]
+  resources: {{ toJson .rule.resources }}
+  resourceNames: {{ toJson .rule.resourceNames }}
+  verbs: {{ toJson .rule.verbs }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: valence-signing-key
-  namespace: {{ .Release.Namespace }}
-  labels: {{- include "valence.labels" . | nindent 4 }}
+  name: {{ .name }}
+  namespace: {{ $.Release.Namespace }}
+  labels: {{- include "valence.labels" $ | nindent 4 }}
   annotations:
-    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook: {{ .hook }}
     helm.sh/hook-weight: "-10"
     helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
-roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: valence-signing-key}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ .name }}}
 subjects:
-- {kind: ServiceAccount, name: valence-signing-key, namespace: {{ .Release.Namespace }}}
-{{- range list
-  (dict "name" "valence-signing-key" "command" "create-signing-key" "hook" "pre-install,pre-upgrade" "retries" 2)
-  (dict "name" "valence-probe" "command" "check-uninstall" "hook" "pre-delete" "retries" 0) }}
+- {kind: ServiceAccount, name: {{ .name }}, namespace: {{ $.Release.Namespace }}}
+{{- end }}
 ---
 {{- if eq .command "check-uninstall" }}
 # Stops the uninstall while a policy or a csi.valence.yukiku.me volume is in use: without the operator

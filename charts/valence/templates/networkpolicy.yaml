@@ -23,6 +23,12 @@
       (dict "ports" (list 4317))))
   "valence-credential-agent" (dict "to" (list "valence-operator") "ingress" list)
   "valence-probe" (dict "to" (list "valence-cbom-engine") "ingress" list) }}
+{{- if .Values.inventoryOnly }}
+{{- $registry := ternary (list $registry) list (ne .Values.cbom.ociRepository "") }}
+{{- $pods = dict
+  "valence-cbom-engine" (dict "ports" $registry "ingress" (list (dict "from" "valence-probe" "ports" (list 8443))))
+  "valence-probe" (get $pods "valence-probe") }}
+{{- end }}
 {{- if .Values.deepDiscovery.enabled }}
 {{- $_ := set $pods "valence-probe-deep" (dict "to" (list "valence-cbom-engine") "ingress" list) }}
 {{- $engine := get $pods "valence-cbom-engine" }}

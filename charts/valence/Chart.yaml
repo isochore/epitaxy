@@ -5,8 +5,8 @@ description: Finds the clients that still need classical TLS, and enforces post-
 type: application
 version: 0.1.0
 appVersion: 0.1.0
-# CSI drivers get their service account tokens as secrets from Kubernetes 1.36.
-kubeVersion: ">=1.36.0-0"
+# For inventoryOnly=true. The templates check the higher minimum of the full installation.
+kubeVersion: ">=1.33.0-0"
 home: https://github.com/isoyuki/valence
 sources:
 - https://github.com/isoyuki/valence

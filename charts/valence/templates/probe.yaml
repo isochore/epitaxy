@@ -57,6 +57,9 @@ spec:
         imagePullPolicy: {{ .Values.image.pullPolicy }}
         args:
         - --envoy-gateway-namespace={{ .Values.envoyGatewayNamespace }}
+        {{- if .Values.inventoryOnly }}
+        - --agent-socket=
+        {{- end }}
         {{- with .Values.protectedNamespaces }}
         - --protected-namespaces={{ join "," . }}
         {{- end }}
@@ -83,11 +86,16 @@ spec:
           capabilities:
             drop: [ALL]
             add: [BPF, NET_ADMIN]
-          # The credential agent of the node installs the profile. Until then the kubelet
-          # reports CreateContainerError with the missing path and tries again.
           seccompProfile:
+            {{- if .Values.inventoryOnly }}
+            # It permits bpf() to a container with CAP_BPF.
+            type: RuntimeDefault
+            {{- else }}
+            # The credential agent of the node installs the profile. Until then the kubelet
+            # reports CreateContainerError with the missing path and tries again.
             type: Localhost
             localhostProfile: valence-probe.json
+            {{- end }}
           # The default AppArmor profile denies writes to bpffs, and container_t may not load BPF
           # programs. The seccomp profile and the two capabilities confine the probe.
           appArmorProfile:
@@ -97,20 +105,26 @@ spec:
         volumeMounts:
         - {name: cgroup, mountPath: /host/sys/fs/cgroup, readOnly: true}
         - {name: bpffs, mountPath: /sys/fs/bpf}
+        - {name: engine-token, mountPath: /var/run/secrets/valence/engine, readOnly: true}
+        {{- if not .Values.inventoryOnly }}
         # A socket on a read-only mount still accepts connections.
         - {name: run, mountPath: /var/run/valence, readOnly: true}
-        - {name: engine-token, mountPath: /var/run/secrets/valence/engine, readOnly: true}
         - {name: agent-token, mountPath: /var/run/secrets/valence/agent, readOnly: true}
+        {{- end }}
         - {name: ca, mountPath: /etc/valence/ca, readOnly: true}
       volumes:
       - name: cgroup
         hostPath: {path: /sys/fs/cgroup, type: Directory}
       - name: bpffs
         hostPath: {path: /sys/fs/bpf, type: Directory}
-      - name: run
-        hostPath: {path: /var/run/valence, type: DirectoryOrCreate}
       - name: engine-token
         {{- include "valence.tokenVolume" "valence-cbom-engine" | nindent 8 }}
+      {{- if .Values.inventoryOnly }}
+      - name: ca
+        configMap: {name: valence-cbom-engine-ca}
+      {{- else }}
+      - name: run
+        hostPath: {path: /var/run/valence, type: DirectoryOrCreate}
       - name: agent-token
         {{- include "valence.tokenVolume" "valence-credential-agent" | nindent 8 }}
       # Only the CA certificate. The node has this Secret already for the agent, and the Secret of
@@ -120,6 +134,7 @@ spec:
           secretName: valence-credential-agent-tls
           items:
           - {key: ca.crt, path: ca.crt}
+      {{- end }}
 {{- if .Values.deepDiscovery.enabled }}
 ---
 # Deep discovery reads /proc/<pid>/root and the memory maps of every process on the node, so it

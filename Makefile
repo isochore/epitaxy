@@ -204,7 +204,7 @@ agent-kind-down:
 # The CustomResourceDefinitions and the cert-manager objects have no schema there; make e2e applies them.
 .PHONY: test-chart
 test-chart:
-	@set -e; for v in --set=cbom.ociRepository=registry.example.com/valence --values=charts/valence/testdata/every-option.yaml; do \
+	@set -e; for v in --set=cbom.ociRepository=registry.example.com/valence --values=charts/valence/testdata/every-option.yaml --set=inventoryOnly=true; do \
 		helm lint --strict --namespace valence-system charts/valence $$v; \
 		helm template valence charts/valence --namespace valence-system $$v \
 			| $(GO_TOOL) kubeconform -strict -summary -kubernetes-version $(ENVTEST_K8S_VERSION) -skip CustomResourceDefinition,Certificate,Issuer; \

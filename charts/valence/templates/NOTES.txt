@@ -1,5 +1,27 @@
 Valence {{ .Chart.AppVersion }} runs in namespace {{ .Release.Namespace }}.
 
+{{ if .Values.inventoryOnly -}}
+This is the inventory only: no policies, no credential agent and no LiveCBOM API.
+
+Look at the inventory after the first TLS connections. The probe reports every 30 seconds:
+
+  kubectl get workloadcryptosummaries -A
+
+{{ if .Values.cbom.ociRepository -}}
+The CBOM documents go to {{ .Values.cbom.ociRepository }}/{{ .Values.clusterName }}.
+Verify one with the public key in ConfigMap valence-cbom-signing-pub:
+
+  kubectl -n {{ .Release.Namespace }} get configmap valence-cbom-signing-pub -o jsonpath='{.data.cosign\.pub}' > cosign.pub
+  echo '{"mediaType":"application/vnd.dev.sigstore.trustedroot+json;version=0.1"}' > trusted-root.json
+  cosign verify-attestation --key cosign.pub --type cyclonedx --trusted-root trusted-root.json \
+    --rekor-threshold 0 --timestamp-threshold 0 <latestCbomOciUri>
+
+{{ end -}}
+For policies, install cert-manager and change to the full installation:
+
+  helm upgrade {{ .Release.Name }} <chart> --namespace {{ .Release.Namespace }} --reuse-values \
+    --set inventoryOnly=false{{ if not .Values.cbom.ociRepository }} --set cbom.ociRepository=<host/path>{{ end }}
+{{- else -}}
 The API server of the LiveCBOM documents starts after the operator issued its certificate. Wait for it:
 
   kubectl wait --for=create apiservice/v1alpha1.agility.valence.yukiku.me --timeout=5m
@@ -28,3 +50,4 @@ volume in the EnvoyProxy object of the Gateway. The mode EnvoySds also needs ena
 Before you uninstall: delete every CryptoMigrationPolicy, remove the csi.valence.yukiku.me volume from your
 EnvoyProxy objects, and restart the pods that still have the volume. The uninstall stops when one
 is left, and prints the command that keeps the release. It keeps the CRDs and the signing key.
+{{- end }}

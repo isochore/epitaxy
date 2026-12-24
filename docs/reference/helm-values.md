@@ -8,6 +8,7 @@ The chart `charts/valence` takes these values. `values.schema.json` rejects unkn
 
 | Key | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
+| `inventoryOnly` | boolean | `false` | Install only the probe and the CBOM engine: the WorkloadCryptoSummary objects show which workload and which client negotiate which groups. It needs no cert-manager and no registry, and Kubernetes 1.33. It has no policies, no credential agent, no operator and no LiveCBOM API. |
 | `imagePullSecrets` | array | `[]` |  |
 | `clusterName` | string | `"default"` | Component of the CBOM repository path and of the CBOM documents. |
 | `trustDomain` | string | `"cluster.local"` | SPIFFE trust domain of workload identities. |
@@ -41,7 +42,7 @@ The chart `charts/valence` takes these values. `values.schema.json` rejects unkn
 
 | Key | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `cbom.ociRepository` | string | `""` | Required: host[:port]/path of the OCI repositories for the signed CBOM documents. Push credentials: Secret valence-cbom-registry (kubernetes.io/dockerconfigjson). Pull credentials: Secret valence-cbom-registry-pull. Both are optional. To rotate the signing key: add the new public key to ConfigMap valence-cbom-signing-pub, replace key.pem in Secret valence-cbom-signing, and remove the old public key when the engine metric valence_cbom_attestations{signing_key="other"} is 0. |
+| `cbom.ociRepository` | string | `""` | host[:port]/path of the OCI repositories for the signed CBOM documents. Required, except with inventoryOnly: there, empty publishes no documents. Push credentials: Secret valence-cbom-registry (kubernetes.io/dockerconfigjson). Pull credentials: Secret valence-cbom-registry-pull. Both are optional. To rotate the signing key: add the new public key to ConfigMap valence-cbom-signing-pub, replace key.pem in Secret valence-cbom-signing, and remove the old public key when the engine metric valence_cbom_attestations{signing_key="other"} is 0. |
 | `cbom.registryCAConfigMap` | string | `""` | ConfigMap in valence-system with key ca.crt, when a private CA signed the registry certificate. |
 | `cbom.debounce` | string | `"60s"` | A changed posture is published after it is stable for this time. |
 

@@ -1,4 +1,5 @@
 {{- /* SPDX-License-Identifier: Apache-2.0 */ -}}
+{{- if not .Values.inventoryOnly }}
 {{- $name := "valence-operator" }}
 apiVersion: v1
 kind: ServiceAccount
@@ -154,4 +155,5 @@ spec:
   selector:
     matchLabels:
       app.kubernetes.io/name: {{ $name }}
+{{- end }}
 {{- end }}

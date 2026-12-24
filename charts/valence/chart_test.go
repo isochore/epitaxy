@@ -26,11 +26,13 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/yaml"
+	"k8s.io/utils/ptr"
 )
 
 var configs = map[string][]string{
-	"minimal":      {"--set=cbom.ociRepository=registry.example.com/valence"},
-	"every option": {"--values=testdata/every-option.yaml"},
+	"minimal":        {"--set=cbom.ociRepository=registry.example.com/valence"},
+	"every option":   {"--values=testdata/every-option.yaml"},
+	"inventory only": {"--set=inventoryOnly=true"},
 }
 
 func helm(args ...string) ([]byte, error) {
@@ -98,6 +100,7 @@ func TestPrivileges(t *testing.T) {
 		args  []string
 	}{
 		"default":        {[]string{"privileges.txt"}, configs["minimal"]},
+		"inventory only": {[]string{"privileges-inventory-only.txt"}, configs["inventory only"]},
 		"deep discovery": {[]string{"privileges.txt", "privileges-deep-discovery.txt"}, append(slices.Clone(configs["minimal"]), "--set=deepDiscovery.enabled=true")},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -198,8 +201,8 @@ func podPrivileges(s corev1.PodSpec) []string {
 				add(true, "%s CAP_%s", c.Name, cp)
 			}
 		}
-		if p := sc.SeccompProfile; p != nil && p.LocalhostProfile != nil {
-			add(true, "%s seccomp %s", c.Name, *p.LocalhostProfile)
+		if p := sc.SeccompProfile; p != nil {
+			add(true, "%s seccomp %s", c.Name, ptr.Deref(p.LocalhostProfile, string(p.Type)))
 		}
 		if p := sc.AppArmorProfile; p != nil {
 			add(true, "%s apparmor %s", c.Name, p.Type)
@@ -320,8 +323,8 @@ func TestPods(t *testing.T) {
 				}
 			}
 			pods := podTemplates(t, objs)
-			if want := map[string]int{"minimal": 7, "every option": 8}[name]; len(pods) != want {
-				t.Fatalf("%d pod templates, want %d: the five components, two hooks and deep discovery when it is on", len(pods), want)
+			if want := map[string]int{"minimal": 7, "every option": 8, "inventory only": 3}[name]; len(pods) != want {
+				t.Fatalf("%d pod templates, want %d: the five components, two hooks and deep discovery when it is on; inventory only has the probe, the engine and one hook", len(pods), want)
 			}
 			for name, s := range pods {
 				hook := s.RestartPolicy == corev1.RestartPolicyNever
@@ -341,13 +344,41 @@ func TestPods(t *testing.T) {
 	}
 }
 
+// Without the operator nothing answers a webhook or acts on a policy, so neither may exist.
+func TestInventoryOnly(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		jobs string
+	}{
+		{configs["inventory only"], "Job/valence-create-engine-certificate"},
+		{append(slices.Clone(configs["minimal"]), configs["inventory only"]...), "Job/valence-create-engine-certificate Job/valence-create-signing-key"},
+	} {
+		var got []string
+		for _, u := range render(t, tc.args...) {
+			switch k := u.GetKind(); k {
+			case "ServiceAccount", "ClusterRole", "ClusterRoleBinding", "Role", "RoleBinding", "NetworkPolicy", "PriorityClass", "PodDisruptionBudget":
+			default:
+				got = append(got, k+"/"+u.GetName())
+			}
+		}
+		slices.Sort(got)
+		want := "CustomResourceDefinition/workloadcryptosummaries.valence.yukiku.me DaemonSet/valence-probe Deployment/valence-cbom-engine " + tc.jobs + " Service/valence-cbom-engine"
+		if s := strings.Join(got, " "); s != want {
+			t.Errorf("%v renders\n%s\nwant\n%s", tc.args, s, want)
+		}
+	}
+}
+
 func TestRejectedValues(t *testing.T) {
 	repo := configs["minimal"][0]
 	for name, tc := range map[string]struct {
 		args []string
 		want string
 	}{
-		"no repository":     {nil, "ociRepository"},
+		"no repository":     {nil, "set cbom.ociRepository"},
+		"bad repository":    {[]string{"--set=cbom.ociRepository=https://registry.example.com"}, "/cbom/ociRepository"},
+		"old Kubernetes":    {[]string{repo, "--kube-version=1.35.8"}, "needs Kubernetes 1.36"},
+		"deep inventory":    {[]string{"--set=inventoryOnly=true", "--set=deepDiscovery.enabled=true"}, "deepDiscovery"},
 		"latest":            {[]string{repo, "--set=image.tag=latest"}, "/image/tag"},
 		"unknown value":     {[]string{repo, "--set=operator.replica=3"}, "replica"},
 		"unknown gate":      {[]string{repo, "--set=featureGates.Nope=true"}, "Nope"},

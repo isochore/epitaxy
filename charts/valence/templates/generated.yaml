@@ -1,6 +1,7 @@
 {{- /* SPDX-License-Identifier: Apache-2.0
 make generate copies files/ from config/: the CRDs, the operator RBAC, the CSIDriver and the
-admission policy that guards the break-glass annotation. */ -}}
+admission policy that guards the break-glass annotation. An inventory-only installation needs only
+the CRD of its result, so a policy that nothing acts on is refused. */ -}}
 {{- include "valence.checks" . -}}
 {{- $labels := include "valence.labels" . | fromYaml -}}
 {{- range $path, $content := .Files.Glob "files/*.yaml" }}
@@ -8,7 +9,8 @@ admission policy that guards the break-glass annotation. */ -}}
 {{- $o := fromYaml $doc }}
 {{- if $o }}
 {{- $crd := eq $o.kind "CustomResourceDefinition" }}
-{{- if or (not $crd) $.Values.crds.install }}
+{{- $wanted := or (not $.Values.inventoryOnly) (eq $o.metadata.name "workloadcryptosummaries.valence.yukiku.me") }}
+{{- if and $wanted (or (not $crd) $.Values.crds.install) }}
 {{- $_ := set $o.metadata "labels" (merge $labels ($o.metadata.labels | default dict)) }}
 {{- if $crd }}
 {{- $_ := set $o.metadata "annotations" (merge (dict "helm.sh/resource-policy" "keep") ($o.metadata.annotations | default dict)) }}

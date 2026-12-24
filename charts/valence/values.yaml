@@ -1,5 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
-# The release namespace must be valence-system, and cert-manager must run in the cluster.
+# The release namespace must be valence-system. Without inventoryOnly, cert-manager must run in the
+# cluster, and the cluster needs Kubernetes 1.36.
+
+# Install only the probe and the CBOM engine: the WorkloadCryptoSummary objects show which workload and
+# which client negotiate which groups. It needs no cert-manager and no registry, and Kubernetes 1.33.
+# It has no policies, no credential agent, no operator and no LiveCBOM API.
+inventoryOnly: false
 
 image:
   registry: ghcr.io/isoyuki
@@ -37,7 +43,8 @@ internalPKI:
   algorithm: ECDSA-P256
 
 cbom:
-  # Required: host[:port]/path of the OCI repositories for the signed CBOM documents.
+  # host[:port]/path of the OCI repositories for the signed CBOM documents. Required, except with
+  # inventoryOnly: there, empty publishes no documents.
   # Push credentials: Secret valence-cbom-registry (kubernetes.io/dockerconfigjson).
   # Pull credentials: Secret valence-cbom-registry-pull. Both are optional.
   # To rotate the signing key: add the new public key to ConfigMap valence-cbom-signing-pub, replace

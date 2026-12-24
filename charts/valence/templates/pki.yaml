@@ -1,4 +1,5 @@
 {{- /* SPDX-License-Identifier: Apache-2.0 */ -}}
+{{- if not .Values.inventoryOnly }}
 {{- $ca := include "valence.internalCA" . }}
 # The internal CA. The operator also signs the webhook, API server and Envoy telemetry
 # certificates with it, through its issuer.
@@ -69,4 +70,5 @@ spec:
     name: {{ $ca }}
     kind: Issuer
     group: cert-manager.io
+{{- end }}
 {{- end }}

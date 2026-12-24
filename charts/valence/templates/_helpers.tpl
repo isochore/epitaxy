@@ -6,6 +6,22 @@ protected namespace list depend on them. */}}
 {{- if ne .Release.Namespace "valence-system" -}}
 {{- fail "install the chart in namespace valence-system: helm install valence <chart> --namespace valence-system --create-namespace" -}}
 {{- end -}}
+{{- if .Values.inventoryOnly -}}
+{{- if .Values.deepDiscovery.enabled -}}
+{{- fail "deepDiscovery needs the credential agent, which inventoryOnly=true does not install: disable one of the two" -}}
+{{- end -}}
+{{- if and .Release.IsUpgrade (lookup "apps/v1" "DaemonSet" .Release.Namespace "valence-credential-agent") -}}
+{{- fail "a full installation cannot change to inventoryOnly=true, because policies and csi.valence.yukiku.me volumes can be in use: run helm uninstall, which checks that, and install again" -}}
+{{- end -}}
+{{- else -}}
+{{- if not (semverCompare ">=1.36.0-0" .Capabilities.KubeVersion.Version) -}}
+{{- /* CSI drivers get their service account tokens as secrets from Kubernetes 1.36. */ -}}
+{{- fail (printf "the full installation needs Kubernetes 1.36 or later, and this cluster has %s: set inventoryOnly=true for the inventory without policies" .Capabilities.KubeVersion.Version) -}}
+{{- end -}}
+{{- if not .Values.cbom.ociRepository -}}
+{{- fail "set cbom.ociRepository to host[:port]/path of an OCI registry, or inventoryOnly=true for the inventory without a registry" -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 
 {{- define "valence.labels" -}}

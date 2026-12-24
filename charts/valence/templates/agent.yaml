@@ -1,4 +1,5 @@
 {{- /* SPDX-License-Identifier: Apache-2.0 */ -}}
+{{- if not .Values.inventoryOnly }}
 {{- $name := "valence-credential-agent" }}
 {{- $kubelet := .Values.agent.kubeletDir }}
 apiVersion: v1
@@ -114,3 +115,4 @@ spec:
         {{- include "valence.tokenVolume" "valence-operator" | nindent 8 }}
       - name: tls
         secret: {secretName: {{ $name }}-tls}
+{{- end }}

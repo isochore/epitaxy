@@ -24,6 +24,7 @@ valence-credential-agent agent hostPath /var/lib/valence/agent rw
 valence-credential-agent agent hostPath /var/run/valence rw
 valence-credential-agent agent secret valence-credential-agent-tls ro
 valence-credential-agent registrar not-restricted
+valence-credential-agent registrar seccomp RuntimeDefault
 valence-credential-agent registrar hostPath /var/lib/kubelet/plugins/csi.valence.yukiku.me rw
 valence-credential-agent registrar hostPath /var/lib/kubelet/plugins_registry rw
 valence-credential-agent rbac cluster create tokenreviews.authentication.k8s.io
