@@ -1206,7 +1206,16 @@ fn render(
                 out.insert(name.clone(), sds::validation_context(&name, &trust));
             }
             let stek = ["stek", "stek-canary"].map(|s| key.resource(s));
-            if let Some(ring) = d.and_then(|d| d.stek_ring.as_ref()) {
+            if !s.bindings.contains_key(&v.spec.pod_uid) {
+                // The author of a pod chooses the policy of the volume, so the name gives no
+                // right to the shared keys. A pod that had a binding keeps its last keys: without
+                // them, an Envoy that restarts in the pod would wait without an end.
+                let old = tx.borrow();
+                out.extend(stek.into_iter().filter_map(|n| {
+                    let keys = old.secrets.get(&n)?.clone();
+                    Some((n, keys))
+                }));
+            } else if let Some(ring) = d.and_then(|d| d.stek_ring.as_ref()) {
                 let keys = stek::keys(ring, &v.spec.pod_uid, SystemTime::now());
                 if !keys.is_empty() {
                     let canary: Vec<_> = keys.iter().map(|k| stek::canary_key(k)).collect();

@@ -237,7 +237,8 @@ At a connection, the agent reports its fences in the hello. A stored fence with 
 - The operator binds each stream to a node by the token of the agent pod, and closes the stream when the token expires.
 - A message enters the queue of the stream in the critical section that changes the state. One writer sends the queue. An old message can therefore never follow a new one.
 - After the hello, the bindings come before the directives. An agent requests no certificate without a binding, and a directive waits for certificates.
-- The bindings are a full state and replace the previous ones. A removed binding stops the renewal, and the volume keeps its credentials until the pod stops.
+- The bindings are a full state and replace the previous ones. A removed binding stops the renewal, and the volume keeps its credentials and its last ticket keys until the pod stops.
+- The author of a pod chooses the policy in the volume. An SDS volume therefore gets ticket keys only with a current binding, as certificates do. Without it, the resource does not exist, and Envoy waits for it on the open stream.
 - An agent that loses the stream keeps its bindings and continues to serve.
 
 A node can request certificates only for its own pods, selected by exactly one policy, outside the protected namespaces.

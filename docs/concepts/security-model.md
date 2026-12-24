@@ -28,6 +28,7 @@ On a node with SELinux, a `csi.valence.yukiku.me` volume gets the label of its p
 The kubelet sets this label only on a volume without `readOnly: true`. The volume that the webhook adds has read-only mounts instead. Do the same in your own manifests: with `readOnly: true` on the volume, each container that reaches the directory can read the key.
 
 A pod can change the content of its own `csi.valence.yukiku.me` volume. The agent follows no link in the volume and does not read the files back. A pod can damage its own credentials or delay their renewal, but not those of another pod.
+The agent gives certificates and session ticket keys only to a pod that the operator bound to the policy. A volume that names a policy is not sufficient.
 
 The chart tests compare the rendered privileges with two lists: [`privileges.txt`](../../charts/valence/testdata/privileges.txt) for the default installation and [`privileges-deep-discovery.txt`](../../charts/valence/testdata/privileges-deep-discovery.txt) with deep discovery.
 A change in a later version is visible in the difference of these files.

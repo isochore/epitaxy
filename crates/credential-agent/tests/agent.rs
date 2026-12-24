@@ -789,6 +789,97 @@ fn delegate(dir: &Path) -> Option<std::fs::File> {
     }
 }
 
+/// The author of a pod chooses the policy in the volume. Only a binding from the operator gives the
+/// pod the ticket keys of that policy.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "mounts tmpfs: run as root on Linux"]
+async fn ticket_keys_need_a_binding() {
+    let dir = tempfile::tempdir().unwrap();
+    let op = FakeOperator::start(dir.path(), "127.0.0.1:0").await;
+    let node = Node::start(dir.path(), &op, Duration::from_secs(20)).await;
+    op.wait_hellos(1).await;
+    let names = ["stek", "stek-canary"].map(|s| format!("valence/{NS}/{POLICY}/{s}"));
+    let nothing = async |w: &mut SdsWatch| {
+        let r = tokio::time::timeout(Duration::from_millis(500), w.next()).await;
+        assert!(
+            r.is_err(),
+            "a pod without a binding got {}",
+            r.unwrap().name
+        );
+    };
+    let with_ring = |generation, key: u8| {
+        let mut d = directive(generation, CredentialSlot::Classical);
+        d.stek_ring = Some(EpochStekRing {
+            active: Some(StekKey {
+                epoch: u64::from(key),
+                key: vec![key; 80],
+            }),
+            ..Default::default()
+        });
+        d
+    };
+    let apply = async |d: StageDirective, want: StageResult| {
+        let ack = op.directive(d).await;
+        assert_eq!(result(&ack), want, "{}", ack.detail);
+    };
+
+    // Directive and volume before the binding. The policy has a binding for another pod only.
+    apply(with_ring(1, 1), StageResult::Applied).await;
+    let other = vec![binding(2, TrafficCohort::Unspecified)];
+    op.bindings(NS, POLICY, other.clone()).await;
+    let a = spec(dir.path(), 1, Mode::Sds, None);
+    node.agent.publish(a.clone()).await.unwrap();
+    let sock = a.target.join("sds.sock");
+    let mut watches = Vec::new();
+    for n in &names {
+        let mut w = SdsWatch::open(&sock, n).await;
+        nothing(&mut w).await;
+        watches.push(w);
+    }
+    apply(with_ring(2, 2), StageResult::Applied).await;
+    node.agent.tick();
+    for w in &mut watches {
+        nothing(w).await;
+    }
+
+    // The open streams get the keys as soon as the binding arrives.
+    let both = vec![
+        binding(1, TrafficCohort::Unspecified),
+        binding(2, TrafficCohort::Unspecified),
+    ];
+    op.bindings(NS, POLICY, both.clone()).await;
+    let mut served = Vec::new();
+    for w in &mut watches {
+        served.push(w.next().await);
+    }
+    assert_eq!(ticket_keys(&served[0]), [vec![2; 80]]);
+
+    // A pod that loses its binding gets no new keys. It keeps the last ones, also on a new stream.
+    op.bindings(NS, POLICY, other).await;
+    apply(with_ring(3, 3), StageResult::Applied).await;
+    node.agent.tick();
+    for ((w, n), old) in watches.iter_mut().zip(&names).zip(&served) {
+        nothing(w).await;
+        assert_eq!(&SdsWatch::open(&sock, n).await.next().await, old);
+    }
+    op.bindings(NS, POLICY, both.clone()).await;
+    assert_eq!(ticket_keys(&watches[0].next().await), [vec![3; 80]]);
+
+    // After a restart, the directive alone gives no keys either.
+    node.kill().await;
+    op.disconnect();
+    let node = Node::start(dir.path(), &op, Duration::from_secs(20)).await;
+    op.wait_hellos(2).await;
+    apply(with_ring(3, 3), StageResult::Idempotent).await;
+    let mut w = SdsWatch::open(&sock, &names[0]).await;
+    nothing(&mut w).await;
+    op.bindings(NS, POLICY, both).await;
+    assert_eq!(ticket_keys(&w.next().await), [vec![3; 80]]);
+
+    node.agent.unpublish(&a.volume_id, &a.target).await.unwrap();
+    node.kill().await;
+}
+
 /// A pod does what it can to block the agent in its volume. The other policies of the node, and a
 /// restart of the agent, must not wait.
 #[tokio::test(flavor = "multi_thread")]

@@ -561,6 +561,22 @@ pub fn chain(s: &Secret) -> String {
     }
 }
 
+/// The keys of a `TlsSessionTicketKeys` secret.
+pub fn ticket_keys(s: &Secret) -> Vec<Vec<u8>> {
+    use envoy_types::pb::envoy::config::core::v3::data_source::Specifier;
+    use envoy_types::pb::envoy::extensions::transport_sockets::tls::v3::secret::Type;
+    let Some(Type::SessionTicketKeys(t)) = &s.r#type else {
+        panic!("{} has no ticket keys", s.name)
+    };
+    t.keys
+        .iter()
+        .map(|k| match &k.specifier {
+            Some(Specifier::InlineBytes(b)) => b.clone(),
+            _ => panic!("no inline key"),
+        })
+        .collect()
+}
+
 /// The public key algorithm OID of the leaf in a PEM chain.
 pub fn leaf_alg(chain_pem: &str) -> String {
     let (_, p) = parse_x509_pem(chain_pem.as_bytes()).unwrap();

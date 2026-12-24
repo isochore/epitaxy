@@ -30,6 +30,8 @@ fn res(s: &str) -> String {
 
 fn bootstrap(node: &str, admin: u16, baseline: u16, canary: u16) -> String {
     let sds = r#"{"resource_api_version": "V3", "api_config_source": {"api_type": "GRPC", "transport_api_version": "V3", "grpc_services": [{"envoy_grpc": {"cluster_name": "sds"}}]}}"#;
+    // As in the listeners of the operator: no connection before the certificate and the keys.
+    let required = format!(r#"{{"initial_fetch_timeout": "0s", {}"#, &sds[1..]);
     let listener = |name: &str, port: u16| {
         format!(
             r#"{{"name": "{name}", "address": {{"socket_address": {{"address": "127.0.0.1", "port_value": {port}}}}},
@@ -40,9 +42,9 @@ fn bootstrap(node: &str, admin: u16, baseline: u16, canary: u16) -> String {
     "transport_socket": {{"name": "envoy.transport_sockets.tls", "typed_config": {{
       "@type": "type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext",
       "require_client_certificate": false,
-      "session_ticket_keys_sds_secret_config": {{"name": "{stek}", "sds_config": {sds}}},
+      "session_ticket_keys_sds_secret_config": {{"name": "{stek}", "sds_config": {required}}},
       "common_tls_context": {{"tls_params": {{"tls_minimum_protocol_version": "TLSv1_3"}},
-        "tls_certificate_sds_secret_configs": [{{"name": "{cert}", "sds_config": {sds}}}],
+        "tls_certificate_sds_secret_configs": [{{"name": "{cert}", "sds_config": {required}}}],
         "validation_context_sds_secret_config": {{"name": "{trust}", "sds_config": {sds}}}}}}}}}}}]}}"#,
             // Each chain has its own ticket keys, so a baseline ticket never resumes on the canary.
             stek = res(if name == "canary" {
@@ -253,6 +255,7 @@ struct Side {
     op: FakeOperator,
     agent: Arc<Agent>,
     spec: VolumeSpec,
+    binding: PodBinding,
     admin: u16,
     baseline: u16,
     canary: u16,
@@ -262,6 +265,19 @@ struct Side {
 
 impl Side {
     async fn start(
+        dir: &std::path::Path,
+        n: u8,
+        uid: String,
+        first: StageDirective,
+        like: Option<&FakeOperator>,
+    ) -> Self {
+        let side = Self::unbound(dir, n, uid, first, like).await;
+        side.bind().await;
+        side
+    }
+
+    /// Without a binding for the pod.
+    async fn unbound(
         dir: &std::path::Path,
         n: u8,
         uid: String,
@@ -302,7 +318,6 @@ impl Side {
             dns_names: vec![format!("web.{NS}.svc")],
             ..Default::default()
         };
-        op.bindings(NS, POLICY, vec![binding]).await;
         assert_eq!(op.directive(first).await.result(), StageResult::Applied);
         let spec = VolumeSpec {
             volume_id: format!("csi-envoy-{n}"),
@@ -317,17 +332,6 @@ impl Side {
             fs_group: None,
         };
         agent.publish(spec.clone()).await.unwrap();
-        let slots = [
-            CredentialSlot::Classical,
-            CredentialSlot::Pqc,
-            CredentialSlot::TelemetryClient,
-        ];
-        agent
-            .volume(&spec.volume_id)
-            .unwrap()
-            .ready(&slots.into(), Duration::from_secs(20))
-            .await
-            .unwrap();
         let (admin, baseline, canary) = (free_port(), free_port(), free_port());
         let boot = write(
             &dir,
@@ -361,6 +365,7 @@ impl Side {
             op,
             agent,
             spec,
+            binding,
             admin,
             baseline,
             canary,
@@ -369,6 +374,22 @@ impl Side {
             )),
             _stop: stop,
         }
+    }
+
+    async fn bind(&self) {
+        let bindings = vec![self.binding.clone()];
+        self.op.bindings(NS, POLICY, bindings).await;
+        let slots = [
+            CredentialSlot::Classical,
+            CredentialSlot::Pqc,
+            CredentialSlot::TelemetryClient,
+        ];
+        self.agent
+            .volume(&self.spec.volume_id)
+            .unwrap()
+            .ready(&slots.into(), Duration::from_secs(20))
+            .await
+            .unwrap();
     }
 
     /// A counter or gauge from the Envoy admin interface.
@@ -600,6 +621,34 @@ async fn envoy_serves_agent_secrets_and_falls_back_on_a_trip() {
     );
     one.stop().await;
     two.stop().await;
+}
+
+/// Envoy starts before the operator knows the pod. It waits, and serves as soon as the binding is
+/// there.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "runs Envoy in Docker and mounts tmpfs: run as root on Linux"]
+async fn envoy_becomes_ready_when_the_binding_arrives() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = directive(1, CredentialSlot::Pqc, ring(1, &[]));
+    let side = Side::unbound(dir.path(), 1, uid(1), first, None).await;
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while side.stat("cluster.sds.upstream_rq_active").unwrap_or(0) == 0 {
+        assert!(Instant::now() < deadline, "Envoy asked for no secret");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let client = Arc::new(Client::new(&side.op.trust(), false));
+    let ports = [side.baseline, side.canary];
+    for p in ports {
+        let c = client.clone();
+        let served = blocking(move || c.handshake(p).is_ok()).await;
+        assert!(!served, "port {p} serves without a binding");
+    }
+    side.bind().await;
+    let bound = Instant::now();
+    blocking(move || ports.map(|p| client.wait(p).at)).await;
+    println!("Envoy serves {:?} after the certificates", bound.elapsed());
+    side.stop().await;
 }
 
 /// The drain on a fleet of proxies. Each client has one ticket from before the rotation and comes

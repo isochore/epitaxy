@@ -71,6 +71,9 @@ In the mode `sds`, the volume contains the socket `sds.sock`. Envoy asks for sec
 | `valence/<namespace>/<policy>/trust` | Trust anchors |
 | `valence/<namespace>/<policy>/stek`, `.../stek-canary` | Session ticket keys |
 
+The agent serves a secret only after the operator told it that the policy selects the pod. The name of the policy in the volume is not sufficient, because the author of the pod chooses it.
+A pod that the policy selects no more keeps its last secrets until it stops, and gets no new ones.
+
 SDS changes a certificate in a running Envoy without a new listener, so no connection closes.
 The local fuse uses this in the ML-DSA stages: it puts the classical certificate into the secret `canary` on its node. In the hybrid stages, the secret has the classical certificate already.
 
