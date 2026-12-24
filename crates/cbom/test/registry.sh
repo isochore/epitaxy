@@ -71,13 +71,13 @@ for reg in zot distribution; do
 	if [ "$reg" = distribution ]; then
 		digest=${uri#*@}
 		curl -fsS --cacert "$dir/ca.crt" -H 'Accept: application/vnd.oci.image.index.v1+json' \
-			"https://127.0.0.1:$port/v2/valence/vm/payments/deployment-api/manifests/${digest/:/-}" | tee "$dir/index.json" |
-			grep -q application/vnd.dev.sigstore.bundle.v0.3+json || { cat "$dir/index.json"; exit 1; }
+			"https://127.0.0.1:$port/v2/valence/vm/payments/deployment-api/manifests/${digest/:/-}" >"$dir/index.json"
+		grep -q application/vnd.dev.sigstore.bundle.v0.3+json "$dir/index.json" || { cat "$dir/index.json"; exit 1; }
 		echo "== distribution: the referrers tag lists the bundle"
 	fi
 	echo "== $reg: cosign verify-attestation $uri"
 	verify cosign.pub "$uri" >"$dir/verify.out" 2>&1 || { cat "$dir/verify.out"; exit 1; }
-	grep '^{' "$dir/verify.out" | head -1 | jq -r .payload | base64 -d | jq -e '.predicateType == "https://cyclonedx.org/bom"' >/dev/null ||
+	grep -m1 '^{' "$dir/verify.out" | jq -r .payload | base64 -d | jq -e '.predicateType == "https://cyclonedx.org/bom"' >/dev/null ||
 		{ cat "$dir/verify.out"; exit 1; }
 	verify next.pub "$uri" >"$dir/verify.out" 2>&1 || { cat "$dir/verify.out"; exit 1; }
 	echo "== $reg: cosign accepts the engine attestation, and the one of the next key"
