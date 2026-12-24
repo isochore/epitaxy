@@ -93,6 +93,8 @@ Do not write a second test for a behaviour in these tables. Extend the test that
 | `helm upgrade` during a canary | `upgrade` | `make e2e E2E_RUN=upgrade` |
 | `helm uninstall` leaves nothing that answers for a deleted Service, and a new install adopts the CRDs | `uninstall` | `make e2e E2E_RUN=uninstall` |
 | Istio Ambient carries the traffic of a workload | `ambient` | `make e2e E2E_RUN=ambient` |
+| `inventoryOnly=true` on the oldest Kubernetes, without cert-manager and without a registry: the summary names the classical caller, a policy is refused, and the renewal of the certificate and a new leader keep the caller | `TestInventoryOnly` | `make test-inventory-kind` |
+| The change from `inventoryOnly=true` to the full installation | `TestInventoryOnly` | `make test-inventory-kind` |
 
 ## Performance
 

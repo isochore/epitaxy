@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: ${{ fromJSON(inputs.targets || '["e2e", "test-admission-kind", "test-alpha-kind", "kind-smoke", "test-reference-peers", "test-probe-deep-kind", "test-cbom-memory", "fuzz"]') }}
+        target: ${{ fromJSON(inputs.targets || '["e2e", "test-inventory-kind", "test-admission-kind", "test-alpha-kind", "kind-smoke", "test-reference-peers", "test-probe-deep-kind", "test-cbom-memory", "fuzz"]') }}
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:

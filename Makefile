@@ -404,8 +404,25 @@ e2e: e2e-images
 		fi; \
 		hack/e2e-images.sh $(E2E_REGISTRY) $(E2E_TAG); \
 		E2E_RUN=$(E2E_RUN) E2E_PREVIOUS_CHART=$(E2E_PREVIOUS_CHART) E2E_ARTIFACTS=$(E2E_ARTIFACTS) CERT_MANAGER_VERSION=$(CERT_MANAGER_VERSION) COSIGN_VERSION=$(COSIGN_VERSION) \
-		go test -tags e2e -count=1 -timeout 90m $$parallel -v ./test/e2e'
+		go test -tags e2e -run TestE2E -count=1 -timeout 90m $$parallel -v ./test/e2e'
 
 .PHONY: e2e-down
 e2e-down:
 	$(IN_VM) 'hack/e2e-kind.sh down $(E2E_CLUSTER) $$HOME/.kube/$(E2E_CLUSTER)'
+
+# inventoryOnly=true without cert-manager and without a registry of documents, on the oldest Kubernetes
+# of the chart, and then on the current one with the change to the full installation.
+INVENTORY_KIND_CLUSTER ?= valence-inventory-e2e
+OLDEST_KIND_NODE_IMAGE := kindest/node:v1.33.12@sha256:3f5c8443c620245e4d355cfe09e96a91ead32ceaa569d3f1ca9edf0cb2fe2ff4
+.PHONY: test-inventory-kind
+test-inventory-kind: E2E_TAG = inventory-e2e
+test-inventory-kind: e2e-images
+	$(IN_VM) 'set -e; export KUBECONFIG=$$HOME/.kube/$(INVENTORY_KIND_CLUSTER) E2E_REGISTRY_PORT=$(E2E_REGISTRY_PORT); \
+		export CERT_MANAGER_VERSION=$(CERT_MANAGER_VERSION) COSIGN_VERSION=$(COSIGN_VERSION) E2E_ARTIFACTS=$(E2E_ARTIFACTS); \
+		down() { hack/e2e-kind.sh down $(INVENTORY_KIND_CLUSTER) $$KUBECONFIG; }; trap down EXIT; \
+		for node in $(OLDEST_KIND_NODE_IMAGE) $(KIND_NODE_IMAGE); do \
+			down; \
+			KIND_NODE_IMAGE=$$node hack/e2e-kind.sh up $(INVENTORY_KIND_CLUSTER) $$KUBECONFIG; \
+			hack/e2e-images.sh $(E2E_REGISTRY) $(E2E_TAG); \
+			go test -tags e2e -run TestInventoryOnly -count=1 -timeout 40m -v ./test/e2e; \
+		done'

@@ -54,10 +54,11 @@ Keep protoc-gen-go at the version of `google.golang.org/protobuf` in the root `g
 | `make reference-peers-images` | Build `reference-ca:dev` and `reference-peer:dev` in the VM. The peer image runs the peer unit tests. |
 | `make test-reference-peers` | Build the images, run the `test/reference-peers` Go tests with real handshakes, run the kind suite in the cluster `valence-reference-peers-e2e` and delete it. See `test/reference-peers/README.md`. |
 | `make fuzz FUZZ_SECONDS=600` | Run each `crates/wire` fuzz target for that time (default 60 s), seeded from the fixtures. Add `-j4` to run the four targets in parallel. Findings go to `crates/wire/fuzz/artifacts/`. |
-| `make test-chart` | Lint the Helm chart, validate the rendered objects with kubeconform, and compare the rendered privileges with `charts/valence/testdata/privileges.txt`. It needs `helm`. |
+| `make test-chart` | Lint the Helm chart, validate the rendered objects with kubeconform, and compare the rendered privileges with `charts/valence/testdata/privileges*.txt`. It needs `helm`. |
 | `make e2e` | Build all images, create the kind cluster `E2E_CLUSTER` (default `valence-e2e`) with a registry, install the prerequisites and the chart, and run the scenarios of `test/e2e`. The cluster stays for the next run. See "End-to-end tests". |
 | `make e2e-images` | Build the images of `make e2e` with the registry `E2E_REGISTRY` and the tag `E2E_TAG` in their names. |
 | `make e2e-down` | Delete the cluster and the registry of `make e2e`. |
+| `make test-inventory-kind` | Build all images, install the chart with `inventoryOnly=true` in the kind cluster `INVENTORY_KIND_CLUSTER` (default `valence-inventory-e2e`), first on Kubernetes 1.33 and then on 1.37, where the test changes to the full installation. It deletes the cluster. Do not run it at the same time as `make e2e`, because both registries use the port `E2E_REGISTRY_PORT`. |
 | `make lima-up` | Create or start the VM `valence-dev`. |
 | `make lima-shell` | Open a shell in the VM, in the repository directory. |
 | `make lima-down` | Stop the VM. |

@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: Apache-2.0
+# A server with both groups, one client that offers the hybrid group and one that does not. It needs
+# no cert-manager.
+apiVersion: v1
+kind: Service
+metadata: {name: server, namespace: {{.NS}}}
+spec:
+  selector: {app: server}
+  ports: [{port: 8443}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: server, namespace: {{.NS}}}
+spec:
+  selector: {matchLabels: {app: server}}
+  template:
+    metadata: {labels: {app: server}}
+    spec:
+      initContainers:
+      - name: certificate
+        image: {{.Peer}}
+        command: [openssl, req, -x509, -newkey, ec, -pkeyopt, "ec_paramgen_curve:P-256", -noenc, -subj, /CN=server, -keyout, /certs/tls.key, -out, /certs/tls.crt]
+        volumeMounts: [{name: certs, mountPath: /certs}]
+      containers:
+      - name: server
+        image: {{.Peer}}
+        args: [serve, -certs=/certs, "-groups=X25519MLKEM768,x25519"]
+        volumeMounts: [{name: certs, mountPath: /certs}]
+      volumes: [{name: certs, emptyDir: {}}]
+{{- range $name, $groups := .Clients }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: {{$name}}, namespace: {{$.NS}}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: {{$name}}, namespace: {{$.NS}}}
+spec:
+  selector: {matchLabels: {app: {{$name}}}}
+  template:
+    metadata: {labels: {app: {{$name}}}}
+    spec:
+      serviceAccountName: {{$name}}
+      terminationGracePeriodSeconds: 2
+      containers:
+      - name: client
+        image: {{$.Peer}}
+        args: [get, "-addr=server:8443", "-groups={{$groups}}", -rate=1]
+{{- end }}
