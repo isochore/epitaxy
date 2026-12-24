@@ -7,7 +7,7 @@ For an alert or a problem in a running migration, use the [runbooks](runbooks.md
 
 ```sh
 kubectl -n valence-system get pods -o wide
-kubectl get apiservice v1alpha1.agility.valence.yukiku.me
+kubectl get apiservice v1alpha1.agility.valence.isochore.github.io
 kubectl get workloadcryptosummaries,livecboms -A
 kubectl get cryptomigrationpolicies -A
 kubectl -n <namespace> describe cryptomigrationpolicy <name>
@@ -26,7 +26,7 @@ Each component writes the reason of a failure to its log. A policy reports its s
 | `no matches for kind "CryptoMigrationPolicy"` | The installation has `inventoryOnly=true` | [Change to the full installation](../getting-started/installation.md#change-to-the-full-installation) |
 | The probe exits at once | The kernel has no BTF, or is older than 5.15 | Check `/sys/kernel/btf/vmlinux` and `uname -r` on the node |
 | Pods of the agent do not appear | Pod Security Admission rejects a privileged pod | Label the namespace `valence-system` with `pod-security.kubernetes.io/enforce=privileged` |
-| `APIService v1alpha1.agility.valence.yukiku.me` does not exist | The operator creates it after it issued the serving certificate | Read the operator log. Usually cert-manager is not ready |
+| `APIService v1alpha1.agility.valence.isochore.github.io` does not exist | The operator creates it after it issued the serving certificate | Read the operator log. Usually cert-manager is not ready |
 | The APIService shows `FailedDiscoveryCheck` | The kube-apiserver does not reach the pods | Check the NetworkPolicy and the firewall for port 6443 of the pods |
 | A policy reacts late to a change of a Gateway or an HTTPRoute | You installed Envoy Gateway after Valence | `kubectl -n valence-system rollout restart deployment/valence-operator` |
 
@@ -91,7 +91,7 @@ Read the condition `TargetResolved` first, then `Conflict`, then the conditions 
 | `PreFlightCertificateIssuance`, `IssuerMissing` | `classicalFallbackIssuerRef` or `pqcIssuerRef` is not set | Set it, or keep your certificate with `deliveryMode: ExistingCertificate` |
 | `PreFlightCertificateIssuance`, `IssuanceFailed` | The issuer rejects the request | The message has the answer of the issuer. For ML-DSA, check both cert-manager gates |
 | `TrustSynced` stays `CallersUnsynced`, although the client has the bundle volume | Another pod with the same service account has no such volume. This can be a pod of the target | Give the client its own service account, or mount the bundle in each pod of the account. The old identity stays in the CBOM for 24 hours after its last connection, and counts while other pods use it |
-| `TrustSynced` stays `CallersUnsynced`, and the client selects the bundle by a label of your own | A policy author of another namespace can set the same label, so the operator does not accept it | Select the label `valence.yukiku.me/policy-namespace` with the namespace of the policy |
+| `TrustSynced` stays `CallersUnsynced`, and the client selects the bundle by a label of your own | A policy author of another namespace can set the same label, so the operator does not accept it | Select the label `valence.isochore.github.io/policy-namespace` with the namespace of the policy |
 | `PreFlightPathMss`, `NoTelemetry` | The workload has no traffic | Send traffic |
 | `PreFlightPathMss`, `PathMssBelowMinimum` | A tunnel or a VPN makes the packets small | Correct the MTU. Do not skip this check: the large handshake can fail there |
 | `PreFlightCredentialReload`, `CredentialNotReloaded` | The application reads its certificate only at its start | Add a reload to the application. A certificate lives 24 hours |
@@ -108,9 +108,9 @@ The [conditions reference](../reference/conditions.md) has the complete list.
 
 | Symptom | Cause | Remedy |
 | :--- | :--- | :--- |
-| A pod waits with `FailedMount` and `csi.valence.yukiku.me` | No policy selects the pod yet | Create the policy before the pods, or wait until `TargetResolved` is `True` |
+| A pod waits with `FailedMount` and `csi.valence.isochore.github.io` | No policy selects the pod yet | Create the policy before the pods, or wait until `TargetResolved` is `True` |
 | A new Envoy pod is not ready, or its container `envoy` restarts every five minutes | It waits for its certificate. No listener of the pod accepts connections in this time | Look at the log of the agent on the node and at the operator. The pod becomes ready when the certificate arrives, or at the next start of the container |
-| A pod has no annotation `valence.yukiku.me/injected` | It started before the policy, or while the operator was down | Restart it |
+| A pod has no annotation `valence.isochore.github.io/injected` | It started before the policy, or while the operator was down | Restart it |
 | One container has no `VALENCE_TLS_GROUPS` | It has `envFrom`, or it is an init container | Set the variable yourself. The webhook does not change such a container, because it cannot see the variables from `envFrom` |
 | `permission denied` for `tls.key` | The pod sets `fsGroup`, and the process is not in this group | Run the process with this supplementary group, or remove `fsGroup` |
 | A gateway sends plaintext to the canary pods | The `BackendTLSPolicy` does not name the canary Service | See [Gateway backend](../guides/gateway-backend.md) |

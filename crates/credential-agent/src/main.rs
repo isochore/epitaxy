@@ -18,7 +18,7 @@ use tokio::sync::watch;
 use tokio_stream::wrappers::UnixListenerStream;
 use tonic::transport::Server;
 
-/// Node agent of Valence: the csi.valence.yukiku.me driver, per-pod Envoy SDS, the local fuse and the
+/// Node agent of Valence: the csi.valence.isochore.github.io driver, per-pod Envoy SDS, the local fuse and the
 /// generation fence.
 #[derive(Parser)]
 #[command(name = "valence-credential-agent", version)]

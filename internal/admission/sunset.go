@@ -28,7 +28,7 @@ import (
 )
 
 var bypassCounter, _ = otel.Meter("valence-operator").Int64Counter("valence.admission.emergency_bypass",
-	metric.WithDescription("Uses of the break-glass annotation valence.yukiku.me/emergency-bypass."))
+	metric.WithDescription("Uses of the break-glass annotation valence.isochore.github.io/emergency-bypass."))
 
 // use is one algorithm that an object names or that a workload was observed with.
 type use struct {
@@ -94,7 +94,7 @@ func namedUses(obj *unstructured.Unstructured) (uses []use, ok bool) {
 		return curveUses(obj, "spec", "tls", "ecdhCurves"), true
 	case "EnvoyProxy.gateway.envoyproxy.io":
 		return curveUses(obj, "spec", "backendTLS", "ecdhCurves"), true
-	case "CryptoMigrationPolicy.valence.yukiku.me":
+	case "CryptoMigrationPolicy.valence.isochore.github.io":
 		groups, _, _ := unstructured.NestedStringSlice(obj.Object, "spec", "targetProfile", "preferredTlsGroups")
 		for _, name := range groups {
 			if g, ok := registry.GroupByName(name); ok {
@@ -205,7 +205,7 @@ func Rules(ctx context.Context, r client.Reader, namespace string, now time.Time
 	return out, nil
 }
 
-// Sunset is the validating webhook sunset.valence.yukiku.me.
+// Sunset is the validating webhook sunset.valence.isochore.github.io.
 type Sunset struct {
 	Reader    client.Reader
 	Protected []string
@@ -282,7 +282,7 @@ func decode(raw []byte) (*unstructured.Unstructured, error) {
 	return u, nil
 }
 
-// Bypass is the webhook bypass.valence.yukiku.me. It matches only objects with the
+// Bypass is the webhook bypass.valence.isochore.github.io. It matches only objects with the
 // break-glass annotation, always allows them and counts the use.
 type Bypass struct{}
 

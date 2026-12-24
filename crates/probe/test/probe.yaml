@@ -22,7 +22,7 @@ rules:
 - apiGroups: [""]
   resources: [pods]
   verbs: [get, list, watch]
-- apiGroups: [valence.yukiku.me]
+- apiGroups: [valence.isochore.github.io]
   resources: [cryptomigrationpolicies]
   verbs: [get, list, watch]
 ---

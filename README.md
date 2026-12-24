@@ -59,7 +59,7 @@ kubectl -n shop get workloadcryptosummary deployment-shop -o json | jq '.status.
 This policy moves the Deployment to `X25519MLKEM768`, first on half of the pods, and then refuses classical handshakes:
 
 ```yaml
-apiVersion: valence.yukiku.me/v1alpha1
+apiVersion: valence.isochore.github.io/v1alpha1
 kind: CryptoMigrationPolicy
 metadata: {name: shop, namespace: shop}
 spec:

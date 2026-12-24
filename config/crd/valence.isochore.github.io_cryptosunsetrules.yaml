@@ -5,9 +5,9 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.23.0
-  name: cryptosunsetrules.valence.yukiku.me
+  name: cryptosunsetrules.valence.isochore.github.io
 spec:
-  group: valence.yukiku.me
+  group: valence.isochore.github.io
   names:
     kind: CryptoSunsetRule
     listKind: CryptoSunsetRuleList

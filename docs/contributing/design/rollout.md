@@ -44,7 +44,7 @@ The soak starts at the transition time of the condition `Progressing`, so it als
 
 Pods get a new configuration only at a start. In the pod modes, the entry to `HybridEnforced`, `PurePQCCanary`, `PurePQCEnforced` and `RolledBack` restarts the target. The restart key is the entry time of the stage, so a repeated reconcile does not restart the pods again.
 
-The webhook does not set `valence.yukiku.me/injected` on a canary pod while the plan of its replica has no canary groups. The cache of a replica can be one stage behind. The kernel guard would cut off a pod that has the annotation without the groups.
+The webhook does not set `valence.isochore.github.io/injected` on a canary pod while the plan of its replica has no canary groups. The cache of a replica can be one stage behind. The kernel guard would cut off a pod that has the annotation without the groups.
 
 ## Object writes
 
@@ -69,7 +69,7 @@ In `ReplicaCanary`, the operator moves replicas between two Deployments, and Kub
 
 R is the sum of both Deployments. An interruption between the two writes would change this sum, and each repetition would add pods. The order and one annotation prevent it:
 
-1. Write the canary Deployment with its new count and the annotation `valence.yukiku.me/replica-move`, which holds the previous count of the target and the total.
+1. Write the canary Deployment with its new count and the annotation `valence.isochore.github.io/replica-move`, which holds the previous count of the target and the total.
 2. Write the target with the remaining count.
 
 After an interruption, the target still has the previous count of the annotation, and the recorded total is correct. If the target has another count, step 2 finished, or a user or an autoscaler changed it. Then the sum is correct.
@@ -82,7 +82,7 @@ In `UpstreamBackendWeighted`, the target keeps all replicas. The canary pods hav
 
 To start a canary:
 
-1. Label each target pod and its template with `valence.yukiku.me/cohort: baseline`.
+1. Label each target pod and its template with `valence.isochore.github.io/cohort: baseline`.
 2. Add this label to the selector of each baseline Service. Before step 1 is complete, this would remove endpoints.
 3. Scale the canary Deployment up and wait for its rollout.
 4. Set the route weight. A weight on pods that are not ready gives errors that the breaker cannot see, because the gateway answers without a handshake.
@@ -268,9 +268,9 @@ The canary chain has other keys, derived with HKDF-SHA256 from the ring. A clien
 
 A server must not present a certificate that a caller cannot verify. The callers come from the document of the workload, and each caller needs one proof:
 
-- Its pod projects a `ClusterTrustBundle` that contains the new anchor. For a bundle of Valence, the projection must name the bundle or require the label `valence.yukiku.me/policy-namespace`. A policy author controls the other labels, so a projection by them could trust the CA of another tenant.
+- Its pod projects a `ClusterTrustBundle` that contains the new anchor. For a bundle of Valence, the projection must name the bundle or require the label `valence.isochore.github.io/policy-namespace`. A policy author controls the other labels, so a projection by them could trust the CA of another tenant.
 - It mounts the SPIRE volume, and the bundle that SPIRE publishes contains the anchor. A bundle of Valence is no proof here, because SPIRE does not read it.
-- A person set `valence.yukiku.me/trust-synced` with the digest of the bundle.
+- A person set `valence.isochore.github.io/trust-synced` with the digest of the bundle.
 
 The kubelet updates a projected volume at its next pod sync. The stage waits for 2 minutes after the publication, because no API shows the content of a volume.
 The operator compares the CA of the test certificate and not the intermediate, which can change with each renewal.

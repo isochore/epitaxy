@@ -33,7 +33,7 @@ import (
 
 const (
 	// SignerName is the signer of the pod certificates and the ClusterTrustBundles of Valence.
-	SignerName = "valence.yukiku.me/workload"
+	SignerName = "valence.isochore.github.io/workload"
 	// maxUnsynced bounds status.unsyncedTrustCallers.
 	maxUnsynced = 100
 	// trustPropagation is the time from a new trust bundle to its content in running pods: the
@@ -43,10 +43,10 @@ const (
 
 // TrustBundleName is the signer-linked ClusterTrustBundle that carries the PQC anchors of a policy.
 func TrustBundleName(p *v1alpha1.CryptoMigrationPolicy) string {
-	return "valence.yukiku.me:workload:" + p.Namespace + "." + p.Name + ".pqc"
+	return "valence.isochore.github.io:workload:" + p.Namespace + "." + p.Name + ".pqc"
 }
 
-// BundleDigest is the value of annotation valence.yukiku.me/trust-synced for an anchor bundle.
+// BundleDigest is the value of annotation valence.isochore.github.io/trust-synced for an anchor bundle.
 func BundleDigest(anchors []byte) string {
 	sum := sha256.Sum256(anchors)
 	return "sha256:" + hex.EncodeToString(sum[:])
@@ -107,7 +107,7 @@ func (r *Reconciler) trustCallers(ctx context.Context, t *target) (callers []str
 		return nil, false, nil
 	}
 	lc := &unstructured.Unstructured{}
-	lc.SetAPIVersion("agility.valence.yukiku.me/v1alpha1")
+	lc.SetAPIVersion("agility.valence.isochore.github.io/v1alpha1")
 	lc.SetKind("LiveCBOM")
 	if err := r.Client.Get(ctx, client.ObjectKey{Namespace: t.summaryNamespace, Name: t.summaryName}, lc); err != nil {
 		if client.IgnoreNotFound(err) == nil {

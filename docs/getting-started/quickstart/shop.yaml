@@ -64,7 +64,7 @@ spec:
           - configMap: {name: classical-ca, items: [{key: ca.crt, path: classical.crt}]}
           # The post-quantum trust anchors that Valence publishes for the policies of this namespace.
           - clusterTrustBundle:
-              signerName: valence.yukiku.me/workload
-              labelSelector: {matchLabels: {valence.yukiku.me/policy-namespace: shop}}
+              signerName: valence.isochore.github.io/workload
+              labelSelector: {matchLabels: {valence.isochore.github.io/policy-namespace: shop}}
               path: pqc.crt
               optional: true

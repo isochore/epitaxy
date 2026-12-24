@@ -44,7 +44,7 @@ For a policy with both certificate types, the agent holds a classical and a post
 
 ### CSI volume
 
-The driver `csi.valence.yukiku.me` mounts a memory file system in the pod. The path is `/var/run/valence/credentials` when the pod webhook adds the volume.
+The driver `csi.valence.isochore.github.io` mounts a memory file system in the pod. The path is `/var/run/valence/credentials` when the pod webhook adds the volume.
 
 | File | Content |
 | :--- | :--- |
@@ -81,10 +81,10 @@ While a policy selects the listener, a new proxy pod becomes ready only after it
 
 ### Pod certificates
 
-The kubelet creates the key and a `PodCertificateRequest`. The operator signs it as the signer `valence.yukiku.me/workload`, with an intermediate CA that your `ClusterIssuer` signs.
+The kubelet creates the key and a `PodCertificateRequest`. The operator signs it as the signer `valence.isochore.github.io/workload`, with an intermediate CA that your `ClusterIssuer` signs.
 The key never passes through the agent. The cost is control: the kubelet decides when it renews, and it supports only the key types of its Kubernetes version. ML-DSA keys need Kubernetes 1.38 and an alpha gate.
 
-The volume also has `ca.crt`, with the CAs of the policies in the namespace of the policy. For each such namespace, the operator publishes the CA of the issuer in a `ClusterTrustBundle` with the label `valence.yukiku.me/policy-namespace`.
+The volume also has `ca.crt`, with the CAs of the policies in the namespace of the policy. For each such namespace, the operator publishes the CA of the issuer in a `ClusterTrustBundle` with the label `valence.isochore.github.io/policy-namespace`.
 The pod does not trust the CAs of other namespaces. To call a server there, [add a projection](../guides/workload-pods.md#trust-another-namespace) to your pod.
 With another signer in `podCertificateSignerName`, `ca.crt` has all bundles of that signer. The administrator of the signer controls them.
 
@@ -125,7 +125,7 @@ In the other delivery modes, the application owns its tickets. The condition `Se
 Before a server can present an ML-DSA certificate, each client needs the CA that signed it. The stage `TrustSync` handles this.
 
 1. The operator collects the CA certificates of the post-quantum issuer.
-2. It writes them to the `ClusterTrustBundle` `valence.yukiku.me:workload:<namespace>.<policy>.pqc`, with the namespace of the policy in the label `valence.yukiku.me/policy-namespace`.
+2. It writes them to the `ClusterTrustBundle` `valence.isochore.github.io:workload:<namespace>.<policy>.pqc`, with the namespace of the policy in the label `valence.isochore.github.io/policy-namespace`.
 3. Each caller mounts bundles by signer and by this label. The kubelet updates the file in running pods.
 
 ```yaml
@@ -134,8 +134,8 @@ volumes:
   projected:
     sources:
     - clusterTrustBundle:
-        signerName: valence.yukiku.me/workload
-        labelSelector: {matchLabels: {valence.yukiku.me/policy-namespace: shop}}
+        signerName: valence.isochore.github.io/workload
+        labelSelector: {matchLabels: {valence.isochore.github.io/policy-namespace: shop}}
         path: pqc.crt
         optional: true
 ```
@@ -145,10 +145,10 @@ Only the operator sets the label, and the API server rejects it in `trustBundleS
 
 The operator knows the callers from the CBOM of the workload. A caller is ready when it has one of these:
 
-- a projected volume that selects the bundle by its name, or by the signer and the label `valence.yukiku.me/policy-namespace`,
+- a projected volume that selects the bundle by its name, or by the signer and the label `valence.isochore.github.io/policy-namespace`,
 - a projected volume with a bundle of another publisher, when `trustBundleSelector` matches the bundle and it contains the anchors,
 - a SPIRE volume (`csi.spiffe.io`), when `trustBundleSelector` matches a bundle that SPIRE publishes and it contains the anchors, or
-- the annotation `valence.yukiku.me/trust-synced` with the digest of the CA file, for an application that gets its CA in another way.
+- the annotation `valence.isochore.github.io/trust-synced` with the digest of the CA file, for an application that gets its CA in another way.
 
 The label must be in `matchLabels`, or in `matchExpressions` with the operator `In`. More labels are permitted. The operator does not accept `Exists`, `NotIn` or a selector without the label.
 

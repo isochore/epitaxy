@@ -16,7 +16,7 @@ production: keys live in memory, and the code has no hardening.
   operator uses too, they compose crypto/mldsa, crypto/ecdsa, crypto/rsa, crypto/ed25519 and
   crypto/sha256 only.
 - `cmd/reference-ca`: `reference-ca controller` is a cert-manager external issuer for
-  `ReferenceClusterIssuer` (`reference-ca.valence.yukiku.me/v1alpha1`, `deploy/reference-ca.yaml`).
+  `ReferenceClusterIssuer` (`reference-ca.valence.isochore.github.io/v1alpha1`, `deploy/reference-ca.yaml`).
   `reference-ca fixtures DIR` writes the files of `fixtures/fixtures.go` for all features.
 - `peer/`: the `reference-peer` binary (Rust). It compiles the Composite ML-DSA module of
   `crates/credential-agent`, so the agent and the peers share one implementation.
@@ -60,7 +60,7 @@ Composite ML-DSA, so it rejects a composite CertificateRequest for every issuer.
 suite shows the rejection, then issues in a namespace with the label
 `cert-manager.io/disable-validation: "true"`. ML-DSA CSRs need the `MLDSAPrivateKeys`
 gate in the cert-manager webhook, also for an external issuer. The cert-manager approver
-needs `approve` on the signer `referenceclusterissuers.reference-ca.valence.yukiku.me/*`
+needs `approve` on the signer `referenceclusterissuers.reference-ca.valence.isochore.github.io/*`
 (`deploy/reference-ca.yaml`).
 
 ## Trust bundle file layout
@@ -120,7 +120,7 @@ The server reads a PEM credential list (draft-ietf-tls-trust-anchor-ids-08 secti
 each path starts with a CERTIFICATE PROPERTIES block. In X509 mode the paths are `[leaf]`
 for the intermediate ID and `[leaf, intermediate]` for the root ID. In MerkleTree mode the
 CA writes the list to the CertificateRequest annotation
-`reference-ca.valence.yukiku.me/credentials` once a landmark contains the entry:
+`reference-ca.valence.isochore.github.io/credentials` once a landmark contains the entry:
 landmark-relative (ID `{caID 1 N L}`, group `caID.2.N.{L-}`), then standalone (ID `caID`,
 group `caID.2.{0-}.{0-}`). `status.certificate` holds the standalone certificate.
 

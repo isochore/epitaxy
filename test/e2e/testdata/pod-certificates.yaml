@@ -24,7 +24,7 @@ spec:
         resources: {requests: {cpu: 5m, memory: 16Mi}}
         readinessProbe: {tcpSocket: {port: 8443}, periodSeconds: 2}
 ---
-apiVersion: valence.yukiku.me/v1alpha1
+apiVersion: valence.isochore.github.io/v1alpha1
 kind: CryptoMigrationPolicy
 metadata: {name: shop, namespace: {{.NS}}}
 spec:

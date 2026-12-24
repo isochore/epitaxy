@@ -5,7 +5,7 @@ metadata:
   name: {{.Name}}
   namespace: {{.Namespace}}
   {{- if .Bypass}}
-  annotations: {valence.yukiku.me/emergency-bypass: "true"}
+  annotations: {valence.isochore.github.io/emergency-bypass: "true"}
   {{- end}}
 spec:
   secretName: {{.Name}}

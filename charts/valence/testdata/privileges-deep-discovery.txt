@@ -11,4 +11,4 @@ valence-probe-deep probe selinux spc_t
 valence-probe-deep probe hostPath /sys/fs/cgroup ro
 valence-probe-deep probe secret valence-credential-agent-tls[ca.crt] ro
 valence-probe-deep rbac cluster get,list,watch pods
-valence-probe-deep rbac cluster get,list,watch cryptomigrationpolicies.valence.yukiku.me
+valence-probe-deep rbac cluster get,list,watch cryptomigrationpolicies.valence.isochore.github.io

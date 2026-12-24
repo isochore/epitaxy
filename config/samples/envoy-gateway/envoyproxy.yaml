@@ -17,7 +17,7 @@ spec:
           volumes:
           - name: valence-sds
             csi:
-              driver: csi.valence.yukiku.me
+              driver: csi.valence.isochore.github.io
               volumeAttributes:
                 mode: sds
                 policy: default/payments-gateway

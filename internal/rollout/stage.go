@@ -47,27 +47,27 @@ const (
 	ExistingCertificate = "ExistingCertificate"
 
 	// CSIDriver is the driver of the credential agent.
-	CSIDriver = "csi.valence.yukiku.me"
+	CSIDriver = "csi.valence.isochore.github.io"
 
 	classicalStrategy = "ClassicalCertWithHybridKEM"
 )
 
 const (
-	AnnotationAcknowledgeTrip = "valence.yukiku.me/acknowledge-trip"
-	AnnotationRestartedAt     = "valence.yukiku.me/restartedAt"
-	AnnotationTrustSynced     = "valence.yukiku.me/trust-synced"
+	AnnotationAcknowledgeTrip = "valence.isochore.github.io/acknowledge-trip"
+	AnnotationRestartedAt     = "valence.isochore.github.io/restartedAt"
+	AnnotationTrustSynced     = "valence.isochore.github.io/trust-synced"
 	// AnnotationAcceptClassical accepts callers without a hybrid group. The value is status.stageGeneration.
-	AnnotationAcceptClassical = "valence.yukiku.me/accept-classical-callers"
+	AnnotationAcceptClassical = "valence.isochore.github.io/accept-classical-callers"
 	// AnnotationInjected carries the rollout generation at which the pod webhook changed the pod.
-	AnnotationInjected = "valence.yukiku.me/injected"
+	AnnotationInjected = "valence.isochore.github.io/injected"
 	// AnnotationReplicaMove is "<from>/<total>" on a canary Deployment: the replicas of the target before the
 	// last move of replicas, and the sum of both Deployments.
-	AnnotationReplicaMove = "valence.yukiku.me/replica-move"
-	LabelCohort           = "valence.yukiku.me/cohort"
-	LabelCanaryOf         = "valence.yukiku.me/canary-of"
+	AnnotationReplicaMove = "valence.isochore.github.io/replica-move"
+	LabelCohort           = "valence.isochore.github.io/cohort"
+	LabelCanaryOf         = "valence.isochore.github.io/canary-of"
 	// LabelPolicyNamespace is the namespace of the policy on each ClusterTrustBundle of SignerName. All tenants
 	// share this signer, so only this label separates the CAs that a pod trusts. The CRD reserves the key.
-	LabelPolicyNamespace = "valence.yukiku.me/policy-namespace"
+	LabelPolicyNamespace = "valence.isochore.github.io/policy-namespace"
 )
 
 // Condition types other than the PreFlight<Name> checks.
@@ -175,7 +175,7 @@ type Plan struct {
 	ReplicaPercent int32
 	// LabelRollback removes the Service selector labels from canary pods before they scale to 0.
 	LabelRollback bool
-	// RestartKey is the valence.yukiku.me/restartedAt value of the target pod template. Empty keeps the current value.
+	// RestartKey is the valence.isochore.github.io/restartedAt value of the target pod template. Empty keeps the current value.
 	RestartKey string
 	AckTrip    uint64
 	// Fuse arms the local fuse of the agents.

@@ -91,7 +91,7 @@ spec:
         imagePullPolicy: {{ .Values.image.pullPolicy }}
         args:
         - --csi-address=/csi/csi.sock
-        - --kubelet-registration-path={{ $kubelet }}/plugins/csi.valence.yukiku.me/csi.sock
+        - --kubelet-registration-path={{ $kubelet }}/plugins/csi.valence.isochore.github.io/csi.sock
         resources: {{- toYaml .Values.agent.registrar.resources | nindent 10 }}
         securityContext:
           {{- include "valence.containerSecurityContext" . | nindent 10 }}
@@ -102,7 +102,7 @@ spec:
         - {name: registration, mountPath: /registration}
       volumes:
       - name: plugin
-        hostPath: {path: {{ $kubelet }}/plugins/csi.valence.yukiku.me, type: DirectoryOrCreate}
+        hostPath: {path: {{ $kubelet }}/plugins/csi.valence.isochore.github.io, type: DirectoryOrCreate}
       - name: registration
         hostPath: {path: {{ $kubelet }}/plugins_registry, type: Directory}
       - name: kubelet

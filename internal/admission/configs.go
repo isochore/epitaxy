@@ -17,9 +17,9 @@ import (
 const (
 	MutatingName   = "valence-pods"
 	ValidatingName = "valence-sunset"
-	APIServiceName = "v1alpha1.agility.valence.yukiku.me"
-	CanaryName     = "v1alpha1.canary.agility.valence.yukiku.me"
-	CanaryGroup    = "canary.agility.valence.yukiku.me"
+	APIServiceName = "v1alpha1.agility.valence.isochore.github.io"
+	CanaryName     = "v1alpha1.canary.agility.valence.isochore.github.io"
+	CanaryGroup    = "canary.agility.valence.isochore.github.io"
 
 	Namespace     = "valence-system"
 	ServiceName   = "valence-operator"
@@ -70,22 +70,22 @@ func rule(group, version string, ops []admissionregistrationv1.OperationType, re
 
 var createUpdate = []admissionregistrationv1.OperationType{admissionregistrationv1.Create, admissionregistrationv1.Update}
 
-// SunsetRules are the resources of webhook sunset.valence.yukiku.me. BackendTrafficPolicy
+// SunsetRules are the resources of webhook sunset.valence.isochore.github.io. BackendTrafficPolicy
 // has no ecdhCurves in Envoy Gateway v1.10; Backend and EnvoyProxy have them.
 var sunsetRules = []admissionregistrationv1.RuleWithOperations{
 	rule("cert-manager.io", "v1", createUpdate, "certificates"),
 	rule("gateway.envoyproxy.io", "v1alpha1", createUpdate, "clienttrafficpolicies", "backends", "envoyproxies"),
-	rule("valence.yukiku.me", "v1alpha1", createUpdate, "cryptomigrationpolicies"),
+	rule("valence.isochore.github.io", "v1alpha1", createUpdate, "cryptomigrationpolicies"),
 	rule("apps", "v1", createUpdate, "deployments", "statefulsets", "daemonsets"),
 }
 
-// MutatingConfig renders webhook pods.valence.yukiku.me.
+// MutatingConfig renders webhook pods.valence.isochore.github.io.
 func MutatingConfig(caBundle []byte, protected []string) *admissionregistrationv1.MutatingWebhookConfiguration {
 	sel, conds := excluded(protected, "!("+bypassExpr+")")
 	return &admissionregistrationv1.MutatingWebhookConfiguration{
 		ObjectMeta: metav1.ObjectMeta{Name: MutatingName},
 		Webhooks: []admissionregistrationv1.MutatingWebhook{{
-			Name: "pods.valence.yukiku.me", ClientConfig: clientConfig(caBundle, PathPods),
+			Name: "pods.valence.isochore.github.io", ClientConfig: clientConfig(caBundle, PathPods),
 			Rules:             []admissionregistrationv1.RuleWithOperations{rule("", "v1", []admissionregistrationv1.OperationType{admissionregistrationv1.Create}, "pods")},
 			FailurePolicy:     ptr.To(admissionregistrationv1.Ignore),
 			MatchPolicy:       ptr.To(admissionregistrationv1.Equivalent),
@@ -98,7 +98,7 @@ func MutatingConfig(caBundle []byte, protected []string) *admissionregistrationv
 	}
 }
 
-// ValidatingConfig renders webhooks sunset.valence.yukiku.me and bypass.valence.yukiku.me.
+// ValidatingConfig renders webhooks sunset.valence.isochore.github.io and bypass.valence.isochore.github.io.
 // The bypass webhook sees only objects with the break-glass annotation, so it
 // can count them; it always allows, with failurePolicy Ignore and a short timeout.
 func ValidatingConfig(caBundle []byte, protected []string, failurePolicy admissionregistrationv1.FailurePolicyType) *admissionregistrationv1.ValidatingWebhookConfiguration {
@@ -116,8 +116,8 @@ func ValidatingConfig(caBundle []byte, protected []string, failurePolicy admissi
 	return &admissionregistrationv1.ValidatingWebhookConfiguration{
 		ObjectMeta: metav1.ObjectMeta{Name: ValidatingName},
 		Webhooks: []admissionregistrationv1.ValidatingWebhook{
-			hook("sunset.valence.yukiku.me", PathSunset, failurePolicy, 5, sunsetConds),
-			hook("bypass.valence.yukiku.me", PathBypass, admissionregistrationv1.Ignore, 2, bypassConds),
+			hook("sunset.valence.isochore.github.io", PathSunset, failurePolicy, 5, sunsetConds),
+			hook("bypass.valence.isochore.github.io", PathBypass, admissionregistrationv1.Ignore, 2, bypassConds),
 		},
 	}
 }

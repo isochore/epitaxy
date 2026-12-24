@@ -14,7 +14,7 @@ metadata:
   name: {{ $name }}
   labels: {{- include "valence.labels" . | nindent 4 }}
 rules:
-- apiGroups: [valence.yukiku.me]
+- apiGroups: [valence.isochore.github.io]
   resources: [workloadcryptosummaries]
   verbs: [get, list]
 ---
@@ -55,7 +55,7 @@ metadata:
   name: valence-livecbom-reader
   labels: {{- include "valence.labels" . | nindent 4 }}
 rules:
-- apiGroups: [agility.valence.yukiku.me]
+- apiGroups: [agility.valence.isochore.github.io]
   resources: [livecboms]
   verbs: [get, list]
 ---

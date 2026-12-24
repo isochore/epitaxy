@@ -212,7 +212,7 @@ func TestKeyTypeGates(t *testing.T) {
 		Spec: v1alpha1.CryptoMigrationPolicySpec{
 			TargetProfile:      v1alpha1.TargetCryptoProfileSpec{TargetSignatureAlgorithm: "ML-DSA-65", CertificateStrategy: "PureMLDSA"},
 			RolloutStrategy:    v1alpha1.CanaryRolloutSpec{ExecutionMode: rollout.Replica, CanaryStepsPercent: []int32{5, 50}},
-			CredentialBindings: v1alpha1.CredentialBindingsSpec{DeliveryMode: rollout.PCR, PodCertificateSignerName: "valence.yukiku.me/workload"},
+			CredentialBindings: v1alpha1.CredentialBindingsSpec{DeliveryMode: rollout.PCR, PodCertificateSignerName: "valence.isochore.github.io/workload"},
 		},
 		Status: v1alpha1.CryptoMigrationPolicyStatus{CurrentStage: rollout.PurePQCCanary, StepIndex: 1, RolloutGeneration: 3, Breaker: v1alpha1.BreakerStatus{State: rollout.Closed}},
 	}
@@ -299,7 +299,7 @@ func TestNoPodCertificateBefore137(t *testing.T) {
 	p := &v1alpha1.CryptoMigrationPolicy{
 		Spec: v1alpha1.CryptoMigrationPolicySpec{
 			RolloutStrategy:    v1alpha1.CanaryRolloutSpec{ExecutionMode: rollout.Replica},
-			CredentialBindings: v1alpha1.CredentialBindingsSpec{DeliveryMode: rollout.PCR, PodCertificateSignerName: "valence.yukiku.me/workload"},
+			CredentialBindings: v1alpha1.CredentialBindingsSpec{DeliveryMode: rollout.PCR, PodCertificateSignerName: "valence.isochore.github.io/workload"},
 		},
 		Status: v1alpha1.CryptoMigrationPolicyStatus{CurrentStage: rollout.Observe, RolloutGeneration: 1, Breaker: v1alpha1.BreakerStatus{State: rollout.Closed}},
 	}
@@ -595,7 +595,7 @@ func testDeliveryVolumes(t *testing.T, op client.Client) {
 		}
 		t.Cleanup(func() { _ = admin.Delete(context.Background(), pod) })
 		if len(pod.Spec.Volumes) != 1 {
-			t.Fatalf("the webhook added a second csi.valence.yukiku.me volume: %+v", pod.Spec.Volumes)
+			t.Fatalf("the webhook added a second csi.valence.isochore.github.io volume: %+v", pod.Spec.Volumes)
 		}
 	})
 	t.Run("ControlPlanePodCertificateRequest", func(t *testing.T) {
@@ -611,12 +611,12 @@ func testDeliveryVolumes(t *testing.T, op client.Client) {
 			if kube138 && cohort == "canary" {
 				keyType = "MLDSA65"
 			}
-			if pc := src[0].PodCertificate; pc == nil || pc.SignerName != "valence.yukiku.me/workload" || pc.KeyType != keyType || pc.CertificateChainPath != "tls.crt" || pc.KeyPath != "tls.key" {
+			if pc := src[0].PodCertificate; pc == nil || pc.SignerName != "valence.isochore.github.io/workload" || pc.KeyType != keyType || pc.CertificateChainPath != "tls.crt" || pc.KeyPath != "tls.key" {
 				t.Fatalf("%s: podCertificate %+v", cohort, src[0].PodCertificate)
 			}
-			if ctb := src[1].ClusterTrustBundle; ctb == nil || *ctb.SignerName != "valence.yukiku.me/workload" || ctb.Path != "ca.crt" || !*ctb.Optional {
+			if ctb := src[1].ClusterTrustBundle; ctb == nil || *ctb.SignerName != "valence.isochore.github.io/workload" || ctb.Path != "ca.crt" || !*ctb.Optional {
 				t.Fatalf("%s: clusterTrustBundle %+v", cohort, src[1].ClusterTrustBundle)
-			} else if want := (&metav1.LabelSelector{MatchLabels: map[string]string{"valence.yukiku.me/policy-namespace": appNS}}); !cmp.Equal(ctb.LabelSelector, want) {
+			} else if want := (&metav1.LabelSelector{MatchLabels: map[string]string{"valence.isochore.github.io/policy-namespace": appNS}}); !cmp.Equal(ctb.LabelSelector, want) {
 				t.Fatalf("%s: the pod trusts the bundles of other tenants: selector %+v", cohort, ctb.LabelSelector)
 			}
 		}

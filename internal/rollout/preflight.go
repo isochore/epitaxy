@@ -572,7 +572,7 @@ func (r *Reconciler) testCertificate(ctx context.Context, p *v1alpha1.CryptoMigr
 		cr.SetGroupVersionKind(agentsync.CertificateRequestGVK)
 		cr.SetNamespace(p.Namespace)
 		cr.SetName(name)
-		cr.SetAnnotations(map[string]string{"valence.yukiku.me/policy": p.Namespace + "/" + p.Name, "valence.yukiku.me/slot": slot})
+		cr.SetAnnotations(map[string]string{"valence.isochore.github.io/policy": p.Namespace + "/" + p.Name, "valence.isochore.github.io/slot": slot})
 		cr.SetOwnerReferences([]metav1.OwnerReference{ownerRef(p)})
 		err = r.Client.Create(ctx, cr)
 		switch {

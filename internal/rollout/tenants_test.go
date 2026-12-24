@@ -26,7 +26,7 @@ func TestTrustBundleOfAnotherTenant(t *testing.T) {
 	ctx := context.Background()
 	ns := "trust-shop"
 	evil := gatewayFixture(t, "trust-evil", func(p *v1alpha1.CryptoMigrationPolicy) {
-		p.Spec.CredentialBindings.TrustBundleSelector.MatchLabels["valence.yukiku.me/trust"] = ns
+		p.Spec.CredentialBindings.TrustBundleSelector.MatchLabels["valence.isochore.github.io/trust"] = ns
 	})
 	victim := gatewayFixture(t, ns, nil)
 	replace := func(ref corev1.ClusterTrustBundleProjection) {
@@ -38,7 +38,7 @@ func TestTrustBundleOfAnotherTenant(t *testing.T) {
 		create(t, pod)
 	}
 	signer := ptr.To(rollout.SignerName)
-	trust := map[string]string{"valence.yukiku.me/trust": ns}
+	trust := map[string]string{"valence.isochore.github.io/trust": ns}
 	replace(corev1.ClusterTrustBundleProjection{SignerName: signer, LabelSelector: &metav1.LabelSelector{MatchLabels: trust}})
 	if err := admin.Delete(ctx, spireBundle(ns)); err != nil {
 		t.Fatal(err)
@@ -58,7 +58,7 @@ func TestTrustBundleOfAnotherTenant(t *testing.T) {
 		return names
 	}
 	name := func(key types.NamespacedName) string {
-		return "valence.yukiku.me:workload:" + key.Namespace + "." + key.Name + ".pqc"
+		return "valence.isochore.github.io:workload:" + key.Namespace + "." + key.Name + ".pqc"
 	}
 	drive(t, p, evil, []string{evil.Namespace, envoyNamespace}, func(*v1alpha1.CryptoMigrationPolicy) bool {
 		return slices.Contains(bundles(trust), name(evil))

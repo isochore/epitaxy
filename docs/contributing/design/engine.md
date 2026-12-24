@@ -15,7 +15,7 @@ A posture is a security statement, and each input can come from a compromised no
 | `CertificateRequest` | The namespace of the object | A certificate for a pod, only in the namespace of the pod or of its policy |
 
 - The bound node counts, and not the node name in the message. A stolen token of one node cannot change the inventory of another node.
-- A tenant can write each annotation in its own namespace. For this reason, `valence.yukiku.me/pod-uid` on a request in a foreign namespace has no effect.
+- A tenant can write each annotation in its own namespace. For this reason, `valence.isochore.github.io/pod-uid` on a request in a foreign namespace has no effect.
 - Each stream ends after 15 minutes, so the engine checks each token again.
 - Size, rate and count limits are in `grpc.rs` and `model.rs`. A full table rejects new entries and keeps the old ones. `memory_of_a_hostile_node` measures the largest effect of one node.
 

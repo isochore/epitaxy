@@ -82,7 +82,7 @@ fn server(name: &str, labels: Value) {
     apply(
         &json!({"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": name, "namespace": NS},
           "spec": {"replicas": 1, "selector": {"matchLabels": {"app": name}},
-            "template": {"metadata": {"labels": labels, "annotations": {"valence.yukiku.me/injected": "1"}},
+            "template": {"metadata": {"labels": labels, "annotations": {"valence.isochore.github.io/injected": "1"}},
               "spec": {"containers": [{"name": "s", "image": env("PROBE_PEER_IMAGE"), "imagePullPolicy": "Never",
                 "args": ["-mode", "tls-server", "-addr", ":8443", "-cert", "/tls/tls.crt", "-key", "/tls/tls.key"],
                 "volumeMounts": [{"name": "tls", "mountPath": "/tls"}]}],
@@ -145,7 +145,7 @@ fn target(ip: IpAddr) -> String {
 
 fn policy(name: &str, mode: &str, downgrade: &str, app: &str) {
     apply(
-        &json!({"apiVersion": "valence.yukiku.me/v1alpha1", "kind": "CryptoMigrationPolicy",
+        &json!({"apiVersion": "valence.isochore.github.io/v1alpha1", "kind": "CryptoMigrationPolicy",
           "metadata": {"name": name, "namespace": NS},
           "spec": {"workloadSelector": {"matchLabels": {"app": app}},
             "targetProfile": {"targetSignatureAlgorithm": "ML-DSA-65"},
@@ -436,16 +436,16 @@ async fn probe_daemonset_on_a_kind_node() {
     status("db-pqc", "HybridEnforced", 3, 10000, "db");
     server(
         "web",
-        json!({"app": "web", "valence.yukiku.me/cohort": "canary"}),
+        json!({"app": "web", "valence.isochore.github.io/cohort": "canary"}),
     );
     server("gw", json!({"app": "gw"}));
     server(
         "db",
-        json!({"app": "db", "valence.yukiku.me/cohort": "canary"}),
+        json!({"app": "db", "valence.isochore.github.io/cohort": "canary"}),
     );
     server(
         "vault",
-        json!({"app": "vault", "valence.yukiku.me/ratchet-strict": "true"}),
+        json!({"app": "vault", "valence.isochore.github.io/ratchet-strict": "true"}),
     );
     kubectl(&[
         "-n",

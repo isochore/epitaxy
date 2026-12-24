@@ -52,7 +52,7 @@ import (
 )
 
 const (
-	finalizer       = "valence.yukiku.me/rollout"
+	finalizer       = "valence.isochore.github.io/rollout"
 	systemNamespace = "valence-system"
 	maxRequeue      = 60 * time.Second // also the PreFlight period
 )
@@ -71,10 +71,10 @@ func recordHeld(ctx context.Context, p *v1alpha1.CryptoMigrationPolicy) {
 	rollbackHeld.Record(ctx, held, metric.WithAttributes(attribute.String("namespace", p.Namespace), attribute.String("policy", p.Name)))
 }
 
-// +kubebuilder:rbac:groups=valence.yukiku.me,resources=cryptomigrationpolicies,verbs=get;list;watch;update
-// +kubebuilder:rbac:groups=valence.yukiku.me,resources=cryptomigrationpolicies/status;cryptomigrationpolicies/finalizers,verbs=update
-// +kubebuilder:rbac:groups=valence.yukiku.me,resources=workloadcryptosummaries,verbs=get;list;watch
-// +kubebuilder:rbac:groups=agility.valence.yukiku.me,resources=livecboms,verbs=get
+// +kubebuilder:rbac:groups=valence.isochore.github.io,resources=cryptomigrationpolicies,verbs=get;list;watch;update
+// +kubebuilder:rbac:groups=valence.isochore.github.io,resources=cryptomigrationpolicies/status;cryptomigrationpolicies/finalizers,verbs=update
+// +kubebuilder:rbac:groups=valence.isochore.github.io,resources=workloadcryptosummaries,verbs=get;list;watch
+// +kubebuilder:rbac:groups=agility.valence.isochore.github.io,resources=livecboms,verbs=get
 // +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch;patch
 // +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;patch
 // +kubebuilder:rbac:groups=discovery.k8s.io,resources=endpointslices,verbs=list;watch
@@ -86,7 +86,7 @@ func recordHeld(ctx context.Context, p *v1alpha1.CryptoMigrationPolicy) {
 // +kubebuilder:rbac:groups=gateway.envoyproxy.io,resources=clienttrafficpolicies,verbs=get;list;watch
 // +kubebuilder:rbac:groups=cert-manager.io,resources=certificaterequests,verbs=get;list;watch;create;delete
 // +kubebuilder:rbac:groups=certificates.k8s.io,resources=clustertrustbundles,verbs=get;list;create;patch;delete
-// +kubebuilder:rbac:groups=certificates.k8s.io,resources=signers,resourceNames=valence.yukiku.me/workload,verbs=attest
+// +kubebuilder:rbac:groups=certificates.k8s.io,resources=signers,resourceNames=valence.isochore.github.io/workload,verbs=attest
 // +kubebuilder:rbac:groups="",namespace=valence-system,resources=secrets,verbs=get;list;watch;create;patch;delete
 
 // Reconciler reconciles CryptoMigrationPolicy objects.

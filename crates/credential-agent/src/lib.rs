@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! `valence-credential-agent`: the `csi.valence.yukiku.me` node plugin, the per-pod Envoy SDS servers,
+//! `valence-credential-agent`: the `csi.valence.isochore.github.io` node plugin, the per-pod Envoy SDS servers,
 //! agent-side key generation and issuance, the local fuse and the generation fence.
 
 pub mod agent;

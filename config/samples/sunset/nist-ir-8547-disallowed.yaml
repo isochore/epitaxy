@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Template. Confirm the date before you set confirmed to true.
-apiVersion: valence.yukiku.me/v1alpha1
+apiVersion: valence.isochore.github.io/v1alpha1
 kind: CryptoSunsetRule
 metadata:
   name: nist-ir-8547-quantum-vulnerable-disallowed

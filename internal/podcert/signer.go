@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package podcert is the PodCertificateRequest signer valence.yukiku.me/workload of
+// Package podcert is the PodCertificateRequest signer valence.isochore.github.io/workload of
 // delivery mode ControlPlanePodCertificateRequest. The
 // kubelet generates the pod key; the operator checks the request against the
 // pod, its node, its service account and the policy, and signs with an
@@ -53,7 +53,7 @@ import (
 
 // +kubebuilder:rbac:groups=certificates.k8s.io,resources=podcertificaterequests,verbs=get;list;watch
 // +kubebuilder:rbac:groups=certificates.k8s.io,resources=podcertificaterequests/status,verbs=update
-// +kubebuilder:rbac:groups=certificates.k8s.io,resources=signers,resourceNames=valence.yukiku.me/workload,verbs=sign;attest
+// +kubebuilder:rbac:groups=certificates.k8s.io,resources=signers,resourceNames=valence.isochore.github.io/workload,verbs=sign;attest
 // +kubebuilder:rbac:groups=cert-manager.io,namespace=valence-system,resources=certificates,verbs=get;create
 
 const (
@@ -64,9 +64,9 @@ const (
 	intermediateLife = "720h"
 	fieldOwner       = client.FieldOwner("valence-operator")
 
-	annotationRoot          = "valence.yukiku.me/current-root"
-	annotationOldRoots      = "valence.yukiku.me/previous-roots"
-	annotationOldRootsUntil = "valence.yukiku.me/previous-roots-until"
+	annotationRoot          = "valence.isochore.github.io/current-root"
+	annotationOldRoots      = "valence.isochore.github.io/previous-roots"
+	annotationOldRootsUntil = "valence.isochore.github.io/previous-roots-until"
 )
 
 // Denied reasons. UnsupportedKeyType and InvalidUnverifiedUserAnnotations are the reasons of the Kubernetes API.
@@ -81,7 +81,7 @@ const (
 
 var certificateGVK = schema.GroupVersionKind{Group: "cert-manager.io", Version: "v1", Kind: "Certificate"}
 
-// Signer reconciles PodCertificateRequests for signer valence.yukiku.me/workload.
+// Signer reconciles PodCertificateRequests for signer valence.isochore.github.io/workload.
 type Signer struct {
 	Client client.Client
 	// APIReader reads pods, the intermediate Certificates and their Secrets without a cache.
@@ -328,7 +328,7 @@ func (s *Signer) intermediate(ctx context.Context, p *v1alpha1.CryptoMigrationPo
 // issuer that another tenant selects. After a root change, the old root stays until every
 // leaf under it is expired, because running pods still present those leaves.
 func (s *Signer) publish(ctx context.Context, ns, name, slot string, root []byte) error {
-	name = "valence.yukiku.me:workload:" + ns + "." + name
+	name = "valence.isochore.github.io:workload:" + ns + "." + name
 	var owner corev1.Namespace
 	if err := s.APIReader.Get(ctx, client.ObjectKey{Name: ns}, &owner); err != nil {
 		return fmt.Errorf("get Namespace %s: %w", ns, err)
@@ -350,7 +350,7 @@ func (s *Signer) publish(ctx context.Context, ns, name, slot string, root []byte
 	if len(old) > 0 {
 		ann[annotationOldRoots], ann[annotationOldRootsUntil] = string(old), until
 	}
-	ctb := certificatesv1ac.ClusterTrustBundle(name).WithLabels(map[string]string{"valence.yukiku.me/slot": slot, rollout.LabelPolicyNamespace: ns}).
+	ctb := certificatesv1ac.ClusterTrustBundle(name).WithLabels(map[string]string{"valence.isochore.github.io/slot": slot, rollout.LabelPolicyNamespace: ns}).
 		WithOwnerReferences(metav1ac.OwnerReference().WithAPIVersion("v1").WithKind("Namespace").WithName(ns).WithUID(owner.UID)).WithAnnotations(ann).
 		WithSpec(certificatesv1ac.ClusterTrustBundleSpec().WithSignerName(SignerName).WithTrustBundle(string(admission.Union(root, old))))
 	if err := s.Client.Apply(ctx, ctb, fieldOwner, client.ForceOwnership); err != nil {

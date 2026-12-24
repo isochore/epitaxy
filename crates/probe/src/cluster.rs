@@ -13,10 +13,10 @@ use xxhash_rust::xxh64::xxh64;
 
 use crate::cgroup::Owner;
 
-pub const COHORT_LABEL: &str = "valence.yukiku.me/cohort";
-pub const RATCHET_STRICT: &str = "valence.yukiku.me/ratchet-strict";
+pub const COHORT_LABEL: &str = "valence.isochore.github.io/cohort";
+pub const RATCHET_STRICT: &str = "valence.isochore.github.io/ratchet-strict";
 /// The pod webhook sets it on every pod that it configured.
-pub const INJECTED: &str = "valence.yukiku.me/injected";
+pub const INJECTED: &str = "valence.isochore.github.io/injected";
 pub const HBONE_PORT: u16 = 15008;
 /// Modulo of the Envoy `consistent_hashing` matcher. `weightBps` uses the same scale.
 pub const COHORT_MODULO: u64 = 10_000;

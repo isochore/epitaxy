@@ -106,9 +106,9 @@ impl Debounce {
 
 pub fn summary_resource() -> ApiResource {
     ApiResource {
-        group: "valence.yukiku.me".into(),
+        group: "valence.isochore.github.io".into(),
         version: "v1alpha1".into(),
-        api_version: "valence.yukiku.me/v1alpha1".into(),
+        api_version: "valence.isochore.github.io/v1alpha1".into(),
         kind: "WorkloadCryptoSummary".into(),
         plural: "workloadcryptosummaries".into(),
     }
@@ -938,7 +938,7 @@ impl Writer {
             self.created.insert(k.clone());
         }
         let body = json!({
-            "apiVersion": "valence.yukiku.me/v1alpha1",
+            "apiVersion": "valence.isochore.github.io/v1alpha1",
             "kind": "WorkloadCryptoSummary",
             "metadata": {"name": name, "namespace": ns},
             "status": st,

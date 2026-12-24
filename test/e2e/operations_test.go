@@ -71,7 +71,7 @@ func sunset(t *testing.T, c *cluster) {
 		switch err := c.create(t, "certificate.yaml", rsa("new", false), "--dry-run=server"); {
 		case err == nil:
 			return errors.New("a new RSA certificate passed")
-		case !strings.Contains(err.Error(), "sunset.valence.yukiku.me"):
+		case !strings.Contains(err.Error(), "sunset.valence.isochore.github.io"):
 			return err
 		}
 		return nil
@@ -294,7 +294,7 @@ func upgrade(t *testing.T, c *cluster) {
 			}
 		}
 		replace("Chart.yaml", "version: 0.1.0", "version: 0.0.9")
-		replace("files/valence.yukiku.me_workloadcryptosummaries.yaml", "    - wcs\n", "    - wcsold\n")
+		replace("files/valence.isochore.github.io_workloadcryptosummaries.yaml", "    - wcs\n", "    - wcsold\n")
 	}
 	c.valenceFrom(t, previous, "--set=operator.resources.requests.cpu=49m,apiserver.resources.requests.cpu=49m,engine.resources.requests.cpu=99m,agent.resources.requests.cpu=19m,probe.resources.requests.cpu=49m")
 	c.canaryUnder(t, func() {
@@ -302,7 +302,7 @@ func upgrade(t *testing.T, c *cluster) {
 		c.rolledOut(t, system, "deployment/valence-operator", "deployment/valence-cbom-engine", "deployment/valence-apiserver",
 			"daemonset/valence-credential-agent", "daemonset/valence-probe")
 	})
-	if names := c.kubectl(t, "get", "crd", "workloadcryptosummaries.valence.yukiku.me", "-o", "jsonpath={.spec.names.shortNames}"); names != `["wcs"]` {
+	if names := c.kubectl(t, "get", "crd", "workloadcryptosummaries.valence.isochore.github.io", "-o", "jsonpath={.spec.names.shortNames}"); names != `["wcs"]` {
 		t.Errorf("the upgrade did not update the CRD: short names %s", names)
 	}
 }
@@ -328,7 +328,7 @@ func uninstall(t *testing.T, c *cluster) {
 	c.rolledOut(t, c.ns, "deployment/shop")
 	err := uninstall()
 	if err == nil {
-		t.Fatal("the uninstall went through while a policy and csi.valence.yukiku.me volumes were in use")
+		t.Fatal("the uninstall went through while a policy and csi.valence.isochore.github.io volumes were in use")
 	}
 	// A user who changes their mind follows the message, and the release works again.
 	keep := regexp.MustCompile(`helm rollback valence \d+ --namespace valence-system`).FindString(err.Error())
@@ -340,7 +340,7 @@ func uninstall(t *testing.T, c *cluster) {
 	c.rolledOut(t, system, "deployment/valence-operator", "daemonset/valence-credential-agent")
 	c.kubectl(t, "delete", "cryptomigrationpolicy", "--all", "-n", c.ns, "--timeout=60s")
 	if err := uninstall(); err == nil {
-		t.Fatal("the uninstall went through while csi.valence.yukiku.me volumes were in use")
+		t.Fatal("the uninstall went through while csi.valence.isochore.github.io volumes were in use")
 	}
 	c.kubectl(t, "delete", "deployment", "--all", "-n", c.ns, "--timeout=120s")
 	c.kubectl(t, "wait", "--for=delete", "pod", "--all", "-n", c.ns, "--timeout=120s")
@@ -352,7 +352,7 @@ func uninstall(t *testing.T, c *cluster) {
 			return err
 		}
 		for line := range strings.Lines(out) {
-			if strings.Contains(line, "/valence-") || strings.Contains(line, "agility.valence.yukiku.me") {
+			if strings.Contains(line, "/valence-") || strings.Contains(line, "agility.valence.isochore.github.io") {
 				return fmt.Errorf("%s is still there", strings.TrimSpace(line))
 			}
 		}
@@ -371,7 +371,7 @@ func uninstall(t *testing.T, c *cluster) {
 	allowed(t, "a Deployment after the uninstall", c.create(t, "workload.yaml", map[string]any{"Name": "after", "Namespace": c.ns}))
 	c.rolledOut(t, c.ns, "deployment/after")
 	c.kubectl(t, "delete", "namespace", c.ns, "--timeout=60s")
-	c.kubectl(t, "get", "crd", "cryptomigrationpolicies.valence.yukiku.me", "workloadcryptosummaries.valence.yukiku.me", "cryptosunsetrules.valence.yukiku.me")
+	c.kubectl(t, "get", "crd", "cryptomigrationpolicies.valence.isochore.github.io", "workloadcryptosummaries.valence.isochore.github.io", "cryptosunsetrules.valence.isochore.github.io")
 
 	c.install(t)
 }

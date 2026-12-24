@@ -3,9 +3,9 @@
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
-  name: referenceclusterissuers.reference-ca.valence.yukiku.me
+  name: referenceclusterissuers.reference-ca.valence.isochore.github.io
 spec:
-  group: reference-ca.valence.yukiku.me
+  group: reference-ca.valence.isochore.github.io
   scope: Cluster
   names:
     kind: ReferenceClusterIssuer
@@ -68,10 +68,10 @@ rules:
 - apiGroups: [cert-manager.io]
   resources: [certificaterequests/status]
   verbs: [update]
-- apiGroups: [reference-ca.valence.yukiku.me]
+- apiGroups: [reference-ca.valence.isochore.github.io]
   resources: [referenceclusterissuers]
   verbs: [get, list, watch]
-- apiGroups: [reference-ca.valence.yukiku.me]
+- apiGroups: [reference-ca.valence.isochore.github.io]
   resources: [referenceclusterissuers/status]
   verbs: [update]
 ---
@@ -87,17 +87,17 @@ subjects:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: valence-operator:reference-ca-valence-yukiku-me
+  name: valence-operator:reference-ca-valence-isochore-github-io
 rules:
-- apiGroups: [reference-ca.valence.yukiku.me]
+- apiGroups: [reference-ca.valence.isochore.github.io]
   resources: [referenceclusterissuers]
   verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: valence-operator:reference-ca-valence-yukiku-me
-roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: valence-operator:reference-ca-valence-yukiku-me}
+  name: valence-operator:reference-ca-valence-isochore-github-io
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: valence-operator:reference-ca-valence-isochore-github-io}
 subjects:
 - {kind: ServiceAccount, name: valence-operator, namespace: valence-system}
 ---
@@ -105,18 +105,18 @@ subjects:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: cert-manager-controller-approve:reference-ca-valence-yukiku-me
+  name: cert-manager-controller-approve:reference-ca-valence-isochore-github-io
 rules:
 - apiGroups: [cert-manager.io]
   resources: [signers]
   verbs: [approve]
-  resourceNames: [referenceclusterissuers.reference-ca.valence.yukiku.me/*]
+  resourceNames: [referenceclusterissuers.reference-ca.valence.isochore.github.io/*]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: cert-manager-controller-approve:reference-ca-valence-yukiku-me
-roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cert-manager-controller-approve:reference-ca-valence-yukiku-me}
+  name: cert-manager-controller-approve:reference-ca-valence-isochore-github-io
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cert-manager-controller-approve:reference-ca-valence-isochore-github-io}
 subjects:
 - {kind: ServiceAccount, name: cert-manager, namespace: cert-manager}
 ---

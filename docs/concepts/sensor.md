@@ -99,7 +99,7 @@ A connection without TLS passes, for example an HTTP health check on a different
 
 A client cannot add a second TCP connection to a Multipath TCP connection of a protected pod. The first connection continues alone.
 
-The guard covers TCP servers only. It covers pods with the injected groups in an enforced or canary cohort, and pods with the label `valence.yukiku.me/ratchet-strict: "true"`.
+The guard covers TCP servers only. It covers pods with the injected groups in an enforced or canary cohort, and pods with the label `valence.isochore.github.io/ratchet-strict: "true"`.
 It never covers a pod in a protected namespace.
 At its start, each probe tests the guard on its own sockets. A node that fails this test blocks the policy in the stage `PreFlight`.
 

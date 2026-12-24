@@ -54,7 +54,7 @@ Usage of valence-operator:
   -stek-rotation-interval duration
     	session ticket key rotation interval (default 24h0m0s)
   -sunset-failure-policy string
-    	failurePolicy of webhook sunset.valence.yukiku.me: Ignore or Fail (default "Ignore")
+    	failurePolicy of webhook sunset.valence.isochore.github.io: Ignore or Fail (default "Ignore")
   -tls-cert-dir string
     	directory with tls.crt, tls.key and ca.crt from the internal CA (default "/var/run/valence/tls")
   -trust-domain string
@@ -198,7 +198,7 @@ Options:
 ## valence-credential-agent
 
 ```text
-Node agent of Valence: the csi.valence.yukiku.me driver, per-pod Envoy SDS, the local fuse and the generation fence
+Node agent of Valence: the csi.valence.isochore.github.io driver, per-pod Envoy SDS, the local fuse and the generation fence
 
 Usage: valence-credential-agent [OPTIONS] --node-name <NODE_NAME>
 

@@ -42,11 +42,11 @@ spec:
         secret: {secretName: shop-tls}
         {{- else}}
         csi:
-          driver: csi.valence.yukiku.me
+          driver: csi.valence.isochore.github.io
           volumeAttributes: {mode: files, policy: {{.NS}}/shop}
         {{- end}}
 ---
-apiVersion: valence.yukiku.me/v1alpha1
+apiVersion: valence.isochore.github.io/v1alpha1
 kind: CryptoMigrationPolicy
 metadata: {name: shop, namespace: {{.NS}}}
 spec:

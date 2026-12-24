@@ -27,7 +27,7 @@ Create the rule with the action `Warn`. A warning blocks nothing.
 
 ```yaml
 # rule.yaml
-apiVersion: valence.yukiku.me/v1alpha1
+apiVersion: valence.isochore.github.io/v1alpha1
 kind: CryptoSunsetRule
 metadata: {name: no-new-rsa}
 spec:
@@ -88,7 +88,7 @@ kubectl patch cryptosunsetrule no-new-rsa --type=merge -p '{"spec":{"action":"De
 Create a second certificate with another name:
 
 ```text
-Error from server (Forbidden): error when creating "STDIN": admission webhook "sunset.valence.yukiku.me" denied the request:
+Error from server (Forbidden): error when creating "STDIN": admission webhook "sunset.valence.isochore.github.io" denied the request:
 CryptoSunsetRule no-new-rsa (Company crypto policy, section 3): privateKey RSA-2048 is sunset
 ```
 
@@ -123,7 +123,7 @@ Other frameworks have other dates. Write your own rule and cite the source.
 
 ## Pass a rejection in an emergency
 
-A member of the group `valence:break-glass` adds the annotation `valence.yukiku.me/emergency-bypass: "true"` to the object. The API server rejects the annotation from other people.
+A member of the group `valence:break-glass` adds the annotation `valence.isochore.github.io/emergency-bypass: "true"` to the object. The API server rejects the annotation from other people.
 The steps are in the [runbook](../operations/runbooks.md#a-webhook-blocks-changes).
 
 ## Monitor violations

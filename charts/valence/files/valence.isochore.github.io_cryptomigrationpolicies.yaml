@@ -5,9 +5,9 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.23.0
-  name: cryptomigrationpolicies.valence.yukiku.me
+  name: cryptomigrationpolicies.valence.isochore.github.io
 spec:
-  group: valence.yukiku.me
+  group: valence.isochore.github.io
   names:
     kind: CryptoMigrationPolicy
     listKind: CryptoMigrationPolicyList
@@ -78,7 +78,7 @@ spec:
                   deliveryMode:
                     default: EnvoySds
                     description: |-
-                      EnvoySds (default) serves Envoy Gateway proxies over SDS. ValenceCsiEphemeral mounts a csi.valence.yukiku.me
+                      EnvoySds (default) serves Envoy Gateway proxies over SDS. ValenceCsiEphemeral mounts a csi.valence.isochore.github.io
                       volume. ControlPlanePodCertificateRequest uses Kubernetes pod certificates and needs ReplicaCanary.
                       ExistingCertificate changes only the key exchange: the workload keeps its certificate, and you renew it.
                       It needs certificateStrategy ClassicalCertWithHybridKEM and no issuer.
@@ -89,9 +89,9 @@ spec:
                     - ExistingCertificate
                     type: string
                   podCertificateSignerName:
-                    default: valence.yukiku.me/workload
+                    default: valence.isochore.github.io/workload
                     description: Signer of pod certificates. The Valence signer only
-                      issues for the default, valence.yukiku.me/workload.
+                      issues for the default, valence.isochore.github.io/workload.
                     type: string
                   pqcIssuerRef:
                     description: Issuer of the post-quantum certificate. Required
@@ -124,7 +124,7 @@ spec:
                     description: |-
                       Labels of the bundles of other publishers, for example SPIRE. TrustSync accepts a caller of such a bundle when
                       it contains the post-quantum CA. The operator also copies matchLabels to the ClusterTrustBundle of the policy.
-                      Callers must select that bundle by the label valence.yukiku.me/policy-namespace, which only the operator sets.
+                      Callers must select that bundle by the label valence.isochore.github.io/policy-namespace, which only the operator sets.
                     properties:
                       matchExpressions:
                         description: matchExpressions is a list of label selector
@@ -170,10 +170,10 @@ spec:
                     type: object
                     x-kubernetes-map-type: atomic
                     x-kubernetes-validations:
-                    - message: only the operator sets the label valence.yukiku.me/policy-namespace
-                      rule: '!(has(self.matchLabels) && ''valence.yukiku.me/policy-namespace''
+                    - message: only the operator sets the label valence.isochore.github.io/policy-namespace
+                      rule: '!(has(self.matchLabels) && ''valence.isochore.github.io/policy-namespace''
                         in self.matchLabels) && !(has(self.matchExpressions) && self.matchExpressions.exists(e,
-                        e.key == ''valence.yukiku.me/policy-namespace''))'
+                        e.key == ''valence.isochore.github.io/policy-namespace''))'
                 type: object
                 x-kubernetes-validations:
                 - message: ExistingCertificate uses no issuer and no trustBundleSelector
@@ -613,7 +613,7 @@ spec:
                     type: string
                   trippedGeneration:
                     description: Rollout generation that tripped. Acknowledge this
-                      value with the annotation valence.yukiku.me/acknowledge-trip.
+                      value with the annotation valence.isochore.github.io/acknowledge-trip.
                     format: int64
                     type: integer
                 type: object

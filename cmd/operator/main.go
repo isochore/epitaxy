@@ -88,7 +88,7 @@ func run() error {
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":9090", "Prometheus metrics address")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "health probe address")
 	flag.IntVar(&webhookPort, "webhook-port", 9443, "admission webhook port")
-	flag.StringVar(&sunsetPolicy, "sunset-failure-policy", "Ignore", "failurePolicy of webhook sunset.valence.yukiku.me: Ignore or Fail")
+	flag.StringVar(&sunsetPolicy, "sunset-failure-policy", "Ignore", "failurePolicy of webhook sunset.valence.isochore.github.io: Ignore or Fail")
 	flag.StringVar(&canaryAddr, "canary-bind-address", fmt.Sprintf(":%d", admission.CanaryPort), "address of the canary API group endpoint of the serving certificate rotation")
 	flag.DurationVar(&servingDuration, "serving-cert-duration", 24*time.Hour, "lifetime of the webhook and valence-apiserver serving certificates")
 	flag.DurationVar(&servingOverlap, "serving-ca-overlap", time.Hour, "time that the old and the new CA stay together in the caBundle values after a rotation")

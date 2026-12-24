@@ -362,7 +362,7 @@ func TestInventoryOnly(t *testing.T) {
 			}
 		}
 		slices.Sort(got)
-		want := "CustomResourceDefinition/workloadcryptosummaries.valence.yukiku.me DaemonSet/valence-probe Deployment/valence-cbom-engine " + tc.jobs + " Service/valence-cbom-engine"
+		want := "CustomResourceDefinition/workloadcryptosummaries.valence.isochore.github.io DaemonSet/valence-probe Deployment/valence-cbom-engine " + tc.jobs + " Service/valence-cbom-engine"
 		if s := strings.Join(got, " "); s != want {
 			t.Errorf("%v renders\n%s\nwant\n%s", tc.args, s, want)
 		}

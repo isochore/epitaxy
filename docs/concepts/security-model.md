@@ -25,10 +25,10 @@ Give it to the person who approves the installation.
 
 The probe runs without an AppArmor profile, because the default profile denies writes to the BPF file system. It has the SELinux type `spc_t`, because the usual type `container_t` may not load BPF programs. The two capabilities, the seccomp profile and the read-only root file system confine the probe. With `container_t`, SELinux denies `map_create` and `prog_load`, and the probe stops.
 
-On a node with SELinux, a `csi.valence.yukiku.me` volume gets the label of its pod, with the categories of the pod. A container of another pod cannot read the private key, even when it reaches the directory of the volume on the node.
+On a node with SELinux, a `csi.valence.isochore.github.io` volume gets the label of its pod, with the categories of the pod. A container of another pod cannot read the private key, even when it reaches the directory of the volume on the node.
 The kubelet sets this label only on a volume without `readOnly: true`. The volume that the webhook adds has read-only mounts instead. Do the same in your own manifests: with `readOnly: true` on the volume, each container that reaches the directory can read the key.
 
-A pod can change the content of its own `csi.valence.yukiku.me` volume. The agent follows no link in the volume and does not read the files back. A pod can damage its own credentials or delay their renewal, but not those of another pod.
+A pod can change the content of its own `csi.valence.isochore.github.io` volume. The agent follows no link in the volume and does not read the files back. A pod can damage its own credentials or delay their renewal, but not those of another pod.
 The agent gives certificates and session ticket keys only to a pod that the operator bound to the policy. A volume that names a policy is not sufficient.
 
 With the Helm value `inventoryOnly: true`, only the probe and the CBOM engine run. No component is privileged, and none can change a workload.
@@ -92,7 +92,7 @@ The list also protects the way back: when Valence itself fails, you can still ch
 
 ## Break glass
 
-A person in the group `valence:break-glass` or `system:masters` can set the annotation `valence.yukiku.me/emergency-bypass: "true"` on an object. The sunset webhook then permits the object.
+A person in the group `valence:break-glass` or `system:masters` can set the annotation `valence.isochore.github.io/emergency-bypass: "true"` on an object. The sunset webhook then permits the object.
 A `ValidatingAdmissionPolicy` rejects the annotation from everyone else. It runs in the kube-apiserver and works when the operator is down.
 Each use increments `valence_admission_emergency_bypass_total`.
 

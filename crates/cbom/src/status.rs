@@ -375,7 +375,7 @@ pub fn object(
         _ => "",
     };
     let mut o = json!({
-        "apiVersion": "valence.yukiku.me/v1alpha1",
+        "apiVersion": "valence.isochore.github.io/v1alpha1",
         "kind": "WorkloadCryptoSummary",
         "metadata": {"name": key.summary_name(), "namespace": namespace},
         "spec": {"workloadRef": {"kind": key.kind, "name": key.name}},

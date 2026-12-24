@@ -45,9 +45,9 @@ const (
 	certDuration  = "24h"
 	issueTimeout  = 5 * time.Minute
 	podUIDIndex   = "metadata.uid"
-	annotationPod = "valence.yukiku.me/pod-uid"
-	annotationSlt = "valence.yukiku.me/slot"
-	annotationPol = "valence.yukiku.me/policy"
+	annotationPod = "valence.isochore.github.io/pod-uid"
+	annotationSlt = "valence.isochore.github.io/slot"
+	annotationPol = "valence.isochore.github.io/policy"
 )
 
 // CertificateRequestGVK is the cert-manager CertificateRequest kind.
@@ -295,8 +295,8 @@ func (b *Broker) Identities(ctx context.Context, p *v1alpha1.CryptoMigrationPoli
 			// During a weighted rollout the operator narrows the Service to the baseline pods. The
 			// gateway still verifies the name of that Service on the canary pods.
 			sel := maps.Clone(s.Spec.Selector)
-			if sel["valence.yukiku.me/cohort"] == "baseline" {
-				delete(sel, "valence.yukiku.me/cohort")
+			if sel["valence.isochore.github.io/cohort"] == "baseline" {
+				delete(sel, "valence.isochore.github.io/cohort")
 			}
 			if len(sel) > 0 && labels.SelectorFromSet(sel).Matches(labels.Set(pod.Labels)) {
 				id.DNS = append(id.DNS, s.Name+"."+s.Namespace+".svc", s.Name+"."+s.Namespace+".svc."+b.ClusterDomain)

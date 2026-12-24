@@ -11,7 +11,7 @@ protected namespace list depend on them. */}}
 {{- fail "deepDiscovery needs the credential agent, which inventoryOnly=true does not install: disable one of the two" -}}
 {{- end -}}
 {{- if and .Release.IsUpgrade (lookup "apps/v1" "DaemonSet" .Release.Namespace "valence-credential-agent") -}}
-{{- fail "a full installation cannot change to inventoryOnly=true, because policies and csi.valence.yukiku.me volumes can be in use: run helm uninstall, which checks that, and install again" -}}
+{{- fail "a full installation cannot change to inventoryOnly=true, because policies and csi.valence.isochore.github.io volumes can be in use: run helm uninstall, which checks that, and install again" -}}
 {{- end -}}
 {{- else -}}
 {{- if not (semverCompare ">=1.36.0-0" .Capabilities.KubeVersion.Version) -}}

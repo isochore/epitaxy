@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! The agent image as a DaemonSet in kind: the kubelet mounts `csi.valence.yukiku.me` volumes into pods.
+//! The agent image as a DaemonSet in kind: the kubelet mounts `csi.valence.isochore.github.io` volumes into pods.
 //! `make test-agent-kind` creates the cluster, loads the images and runs this test as root,
 //! because it reads the volumes through `/proc/<kind node>/root`.
 
@@ -153,7 +153,7 @@ fn publish(pod: &Pod, kubelet: &str, volume: &str, token: &str) -> csi::NodePubl
         volume_context: ctx.into_iter().map(|(k, v)| (k.to_owned(), v)).collect(),
         secrets: [(
             "csi.storage.k8s.io/serviceAccount.tokens".to_owned(),
-            json!({"csi.valence.yukiku.me": {"token": token, "expirationTimestamp": "2099-01-01T00:00:00Z"}}).to_string(),
+            json!({"csi.valence.isochore.github.io": {"token": token, "expirationTimestamp": "2099-01-01T00:00:00Z"}}).to_string(),
         )]
         .into(),
         ..Default::default()
@@ -309,7 +309,7 @@ async fn kubelet_mounts_rotates_and_cleans_up_volumes() {
         let target = format!("/var/lib/kubelet/pods/{uid}/volumes/kubernetes.io~csi/{name}/mount");
         assert_eq!(
             on_node(&node, &format!("findmnt -n -o SOURCE,FSTYPE {target}")).trim(),
-            "csi.valence.yukiku.me tmpfs"
+            "csi.valence.isochore.github.io tmpfs"
         );
     }
     let baseline = SdsWatch::open(
@@ -396,7 +396,7 @@ async fn kubelet_mounts_rotates_and_cleans_up_volumes() {
     .unwrap();
     let far = pods.create(&PostParams::default(), &far).await.unwrap();
     let mut node_client = csi::node_client::NodeClient::new(
-        uds(&root.join("var/lib/kubelet/plugins/csi.valence.yukiku.me/csi.sock")).await,
+        uds(&root.join("var/lib/kubelet/plugins/csi.valence.isochore.github.io/csi.sock")).await,
     );
     let kubelet = "/var/lib/kubelet";
     let cases = [
@@ -406,7 +406,7 @@ async fn kubelet_mounts_rotates_and_cleans_up_volumes() {
                 &web,
                 kubelet,
                 "evil1",
-                &token(&sas, &gw, "csi.valence.yukiku.me").await,
+                &token(&sas, &gw, "csi.valence.isochore.github.io").await,
             ),
             tonic::Code::PermissionDenied,
         ),
@@ -426,7 +426,7 @@ async fn kubelet_mounts_rotates_and_cleans_up_volumes() {
                 &far,
                 kubelet,
                 "evil3",
-                &token(&sas, &far, "csi.valence.yukiku.me").await,
+                &token(&sas, &far, "csi.valence.isochore.github.io").await,
             ),
             tonic::Code::PermissionDenied,
         ),
@@ -437,7 +437,7 @@ async fn kubelet_mounts_rotates_and_cleans_up_volumes() {
                     &web,
                     kubelet,
                     "evil4",
-                    &token(&sas, &web, "csi.valence.yukiku.me").await,
+                    &token(&sas, &web, "csi.valence.isochore.github.io").await,
                 );
                 r.target_path = format!(
                     "{kubelet}/pods/{web_uid}/volumes/kubernetes.io~csi/../../../../../etc/mount"
@@ -560,7 +560,7 @@ async fn kubelet_mounts_rotates_and_cleans_up_volumes() {
     assert_eq!(
         on_node(
             &node,
-            "findmnt -n -t tmpfs -S csi.valence.yukiku.me || true"
+            "findmnt -n -t tmpfs -S csi.valence.isochore.github.io || true"
         )
         .trim(),
         ""

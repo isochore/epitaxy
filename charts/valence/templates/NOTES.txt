@@ -24,8 +24,8 @@ For policies, install cert-manager and change to the full installation:
 {{- else -}}
 The API server of the LiveCBOM documents starts after the operator issued its certificate. Wait for it:
 
-  kubectl wait --for=create apiservice/v1alpha1.agility.valence.yukiku.me --timeout=5m
-  kubectl wait --for=condition=Available apiservice/v1alpha1.agility.valence.yukiku.me --timeout=5m
+  kubectl wait --for=create apiservice/v1alpha1.agility.valence.isochore.github.io --timeout=5m
+  kubectl wait --for=condition=Available apiservice/v1alpha1.agility.valence.isochore.github.io --timeout=5m
 
 Then look at the inventory:
 
@@ -44,10 +44,10 @@ WARNING: deep discovery is on. The pods of DaemonSet valence-probe-deep can read
 every service account token on their nodes.
 
 {{ end -}}
-Policies for a Gateway need Envoy Gateway with the gate enableEnvoyPatchPolicy, and a csi.valence.yukiku.me
+Policies for a Gateway need Envoy Gateway with the gate enableEnvoyPatchPolicy, and a csi.valence.isochore.github.io
 volume in the EnvoyProxy object of the Gateway. The mode EnvoySds also needs enableSDSSecretRef.
 
-Before you uninstall: delete every CryptoMigrationPolicy, remove the csi.valence.yukiku.me volume from your
+Before you uninstall: delete every CryptoMigrationPolicy, remove the csi.valence.isochore.github.io volume from your
 EnvoyProxy objects, and restart the pods that still have the volume. The uninstall stops when one
 is left, and prints the command that keeps the release. It keeps the CRDs and the signing key.
 {{- end }}

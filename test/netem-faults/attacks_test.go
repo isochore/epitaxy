@@ -58,7 +58,7 @@ type defaults struct {
 
 func crdDefaults(t *testing.T) defaults {
 	t.Helper()
-	raw, err := os.ReadFile("../../config/crd/valence.yukiku.me_cryptomigrationpolicies.yaml")
+	raw, err := os.ReadFile("../../config/crd/valence.isochore.github.io_cryptomigrationpolicies.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

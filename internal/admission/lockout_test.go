@@ -138,7 +138,7 @@ func TestLockout(t *testing.T) {
 				}
 			case admissionregistrationv1.Fail:
 				// The documented cost of Fail: workload writes outside the protected namespaces wait for the operator.
-				if err == nil || !strings.Contains(err.Error(), "sunset.valence.yukiku.me") {
+				if err == nil || !strings.Contains(err.Error(), "sunset.valence.isochore.github.io") {
 					t.Errorf("Deployment in %s with failurePolicy Fail: want a webhook failure, got %v", appNS, err)
 				}
 			}

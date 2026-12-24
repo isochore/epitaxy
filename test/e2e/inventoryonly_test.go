@@ -57,7 +57,7 @@ func TestInventoryOnly(t *testing.T) {
 	})
 	t.Logf("\n%s", c.kubectl(t, "get", "workloadcryptosummaries", "-n", c.ns))
 
-	policy := `{"apiVersion": "valence.yukiku.me/v1alpha1", "kind": "CryptoMigrationPolicy", "metadata": {"name": "server", "namespace": "` + c.ns + `"}}`
+	policy := `{"apiVersion": "valence.isochore.github.io/v1alpha1", "kind": "CryptoMigrationPolicy", "metadata": {"name": "server", "namespace": "` + c.ns + `"}}`
 	if _, err := run([]byte(policy), "kubectl", "apply", "-f", "-"); err == nil || !strings.Contains(err.Error(), `no matches for kind "CryptoMigrationPolicy"`) {
 		t.Errorf("a policy that nothing acts on: got %v", err)
 	}

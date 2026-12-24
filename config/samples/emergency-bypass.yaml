@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # The break-glass guard of the sunset webhook. Only members of valence:break-glass
-# or system:masters can add or change valence.yukiku.me/emergency-bypass on the resources of
-# webhook sunset.valence.yukiku.me. Pods are not in the list: a ReplicaSet creates pods from a
+# or system:masters can add or change valence.isochore.github.io/emergency-bypass on the resources of
+# webhook sunset.valence.isochore.github.io. Pods are not in the list: a ReplicaSet creates pods from a
 # template, and the guard would block it; on a pod the annotation only skips injection.
 # DELETE is not in the list, because a deleted object has no metadata to check.
 apiVersion: admissionregistration.k8s.io/v1
@@ -20,7 +20,7 @@ spec:
       apiVersions: ["v1alpha1"]
       resources: ["clienttrafficpolicies", "backends", "envoyproxies"]
       operations: ["CREATE", "UPDATE"]
-    - apiGroups: ["valence.yukiku.me"]
+    - apiGroups: ["valence.isochore.github.io"]
       apiVersions: ["v1alpha1"]
       resources: ["cryptomigrationpolicies"]
       operations: ["CREATE", "UPDATE"]
@@ -30,12 +30,12 @@ spec:
       operations: ["CREATE", "UPDATE"]
   validations:
   - expression: >-
-      !(has(object.metadata.annotations) && 'valence.yukiku.me/emergency-bypass' in object.metadata.annotations)
+      !(has(object.metadata.annotations) && 'valence.isochore.github.io/emergency-bypass' in object.metadata.annotations)
       || (oldObject != null && has(oldObject.metadata.annotations)
-          && 'valence.yukiku.me/emergency-bypass' in oldObject.metadata.annotations
-          && oldObject.metadata.annotations['valence.yukiku.me/emergency-bypass'] == object.metadata.annotations['valence.yukiku.me/emergency-bypass'])
+          && 'valence.isochore.github.io/emergency-bypass' in oldObject.metadata.annotations
+          && oldObject.metadata.annotations['valence.isochore.github.io/emergency-bypass'] == object.metadata.annotations['valence.isochore.github.io/emergency-bypass'])
       || request.userInfo.groups.exists(g, g == 'valence:break-glass' || g == 'system:masters')
-    message: only members of group valence:break-glass can set valence.yukiku.me/emergency-bypass
+    message: only members of group valence:break-glass can set valence.isochore.github.io/emergency-bypass
     reason: Forbidden
 ---
 apiVersion: admissionregistration.k8s.io/v1

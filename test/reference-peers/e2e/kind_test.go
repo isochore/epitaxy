@@ -85,7 +85,7 @@ spec:
   request: %s
   duration: 24h
   usages: [%s]
-  issuerRef: {group: reference-ca.valence.yukiku.me, kind: ReferenceClusterIssuer, name: %s}
+  issuerRef: {group: reference-ca.valence.isochore.github.io, kind: ReferenceClusterIssuer, name: %s}
 `, name, ns, base64.StdEncoding.EncodeToString(csrPEM), usages, issuer))
 	path := `{.status.conditions[?(@.type=="Ready")].reason}`
 	eventually(t, 2*time.Minute, "CertificateRequest "+name, func() bool {
@@ -129,8 +129,8 @@ func trustBundle(t *testing.T, feature, bundle string) {
 	t.Helper()
 	b, _ := json.Marshal(map[string]any{
 		"apiVersion": "certificates.k8s.io/v1", "kind": "ClusterTrustBundle",
-		"metadata": map[string]any{"name": "valence.yukiku.me:trust:" + feature, "labels": map[string]string{"reference.valence.yukiku.me/feature": feature}},
-		"spec":     map[string]any{"signerName": "valence.yukiku.me/trust", "trustBundle": bundle},
+		"metadata": map[string]any{"name": "valence.isochore.github.io:trust:" + feature, "labels": map[string]string{"reference.valence.isochore.github.io/feature": feature}},
+		"spec":     map[string]any{"signerName": "valence.isochore.github.io/trust", "trustBundle": bundle},
 	})
 	apply(t, string(b))
 }
@@ -183,8 +183,8 @@ spec:
     projected:
       sources:
       - clusterTrustBundle:
-          signerName: valence.yukiku.me/trust
-          labelSelector: {matchLabels: {reference.valence.yukiku.me/feature: %[1]s}}
+          signerName: valence.isochore.github.io/trust
+          labelSelector: {matchLabels: {reference.valence.isochore.github.io/feature: %[1]s}}
           path: bundle.pem
 `, feature))
 	kubectl(t, "", "-n", feature, "rollout", "status", "deployment/web", "--timeout=120s")
@@ -242,7 +242,7 @@ func clientNeverRestarted(t *testing.T, feature, uid string) {
 
 func issuer(t *testing.T, name, spec string) {
 	t.Helper()
-	apply(t, fmt.Sprintf("apiVersion: reference-ca.valence.yukiku.me/v1alpha1\nkind: ReferenceClusterIssuer\nmetadata: {name: %s}\nspec: %s\n", name, spec))
+	apply(t, fmt.Sprintf("apiVersion: reference-ca.valence.isochore.github.io/v1alpha1\nkind: ReferenceClusterIssuer\nmetadata: {name: %s}\nspec: %s\n", name, spec))
 	eventually(t, time.Minute, "issuer "+name, func() bool {
 		return kubectl(t, "", "get", "referenceclusterissuer", name, "-o", `jsonpath={.status.conditions[?(@.type=="Ready")].status}`) == "True"
 	})
@@ -275,7 +275,7 @@ func testComposite(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("kubectl", "apply", "-f", "-")
-	cmd.Stdin = strings.NewReader(fmt.Sprintf("apiVersion: cert-manager.io/v1\nkind: CertificateRequest\nmetadata: {name: rejected, namespace: composite}\nspec:\n  request: %s\n  issuerRef: {group: reference-ca.valence.yukiku.me, kind: ReferenceClusterIssuer, name: composite}\n",
+	cmd.Stdin = strings.NewReader(fmt.Sprintf("apiVersion: cert-manager.io/v1\nkind: CertificateRequest\nmetadata: {name: rejected, namespace: composite}\nspec:\n  request: %s\n  issuerRef: {group: reference-ca.valence.isochore.github.io, kind: ReferenceClusterIssuer, name: composite}\n",
 		base64.StdEncoding.EncodeToString(csr)))
 	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "algorithm unimplemented") {
 		t.Errorf("the cert-manager webhook accepted a composite CSR: %v %s", err, out)
@@ -346,7 +346,7 @@ func testTAI(t *testing.T) {
 	}
 	n := waitLine(t, "tai", "elided path with intermediate 1", 0, elided)
 
-	apply(t, "apiVersion: reference-ca.valence.yukiku.me/v1alpha1\nkind: ReferenceClusterIssuer\nmetadata: {name: tai}\nspec: {mode: X509, algorithm: ML-DSA-65, trustAnchorID: \"32473.21\", intermediateGeneration: 2}\n")
+	apply(t, "apiVersion: reference-ca.valence.isochore.github.io/v1alpha1\nkind: ReferenceClusterIssuer\nmetadata: {name: tai}\nspec: {mode: X509, algorithm: ML-DSA-65, trustAnchorID: \"32473.21\", intermediateGeneration: 2}\n")
 	eventually(t, time.Minute, "intermediate 2", func() bool { return issuerField(t, "tai", "currentIntermediate") == "32473.21.2.2" })
 	creds := taiCredentials(t, "server-2", dns)
 	secret, _ := json.Marshal(map[string]any{"apiVersion": "v1", "kind": "Secret", "metadata": map[string]any{"name": "server", "namespace": "tai"}, "stringData": creds})
@@ -374,7 +374,7 @@ func testMTC(t *testing.T) {
 	cert, ca, _ := request(t, "mtc", "server", "mtc", csr, "digital signature, server auth", false)
 	var creds string
 	eventually(t, time.Minute, "landmark-relative credentials", func() bool {
-		creds = kubectl(t, "", "-n", "mtc", "get", "certificaterequest", "server", "-o", `jsonpath={.metadata.annotations.reference-ca\.valence\.yukiku\.me/credentials}`)
+		creds = kubectl(t, "", "-n", "mtc", "get", "certificaterequest", "server", "-o", `jsonpath={.metadata.annotations.reference-ca\.valence\.isochore\.github\.io/credentials}`)
 		return creds != ""
 	})
 	trustBundle(t, "mtc", string(ca))

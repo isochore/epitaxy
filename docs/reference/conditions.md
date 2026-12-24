@@ -42,11 +42,11 @@ The condition message gives the names and the numbers for your case.
 | `Programming` | False | A new stage or step is not programmed yet. | Wait. If it does not change, read `DataPlaneProgrammed`. |
 | `Soaking` | True | The data plane is programmed, and the soak time runs. | Wait. |
 | `Complete` | False | The rollout reached its last stage. | Nothing. |
-| `BreakerOpen` | False | The circuit breaker tripped. | Find the cause in `status.breaker`. Then set the annotation `valence.yukiku.me/acknowledge-trip` to `status.breaker.trippedGeneration`. |
+| `BreakerOpen` | False | The circuit breaker tripped. | Find the cause in `status.breaker`. Then set the annotation `valence.isochore.github.io/acknowledge-trip` to `status.breaker.trippedGeneration`. |
 | `InsufficientCanarySamples` | True | The canary does not yet have enough fresh handshakes to pass. | Send traffic to the workload, or wait. |
 | `NoHybridCallers` | True | No caller made a hybrid handshake with the canary. | Send a hybrid handshake, for example with `openssl s_client -groups X25519MLKEM768`. Or set `downgradeProtection.mode` to `AuditAndAlert`, or accept classical callers. |
 | `HybridNotNegotiated` | True | Callers offered hybrid groups, but no handshake used one. | Configure the TLS library of the workload for a hybrid group. |
-| `ClassicalCallersBlockEnforcement` | True | Enforcement would cut off callers that offer no hybrid group, or the evidence covers less than its period of 24 hours. The message has the earliest end of the wait. | Upgrade the callers, or wait. With `ProxyReject`, you can add `downgradeProtection.exemptions`. Or set `valence.yukiku.me/accept-classical-callers` to `status.stageGeneration`. |
+| `ClassicalCallersBlockEnforcement` | True | Enforcement would cut off callers that offer no hybrid group, or the evidence covers less than its period of 24 hours. The message has the earliest end of the wait. | Upgrade the callers, or wait. With `ProxyReject`, you can add `downgradeProtection.exemptions`. Or set `valence.isochore.github.io/accept-classical-callers` to `status.stageGeneration`. |
 | `CanaryPodsNotInjected` | True | Canary pods started without the pod webhook. | Make sure that the operator runs. Then delete those pods. |
 | `PodsNotGuarded` | True | The kernel guard does not cover some pods. | Restart the workload. |
 | `ProxyProtocolListener` | True | The listener uses the PROXY protocol. | Turn off the PROXY protocol. To keep the client address, use `externalTrafficPolicy: Local`. |
@@ -90,7 +90,7 @@ This condition can also have a reason of `TrustBundlePublished`, if publication 
 |---|---|---|---|
 | `AnchorUnavailable` | Unknown | The post-quantum test certificate has no CA yet. | Examine `PreFlightCertificateIssuance`. |
 | `CallersUnknown` | Unknown | The `LiveCBOM` of the workload is not available. | Make sure that valence-apiserver and the CBOM engine run. |
-| `CallersUnsynced` | False | Some callers do not trust the new anchors. They are in `status.unsyncedTrustCallers`. | Project the `ClusterTrustBundle` into the callers, by its name or by the signer and the label `valence.yukiku.me/policy-namespace`. The operator does not accept a projection by other labels only. SPIRE callers use the `csi.spiffe.io` volume, and `trustBundleSelector` must match the bundle of SPIRE. For other methods, set `valence.yukiku.me/trust-synced` on the pod. |
+| `CallersUnsynced` | False | Some callers do not trust the new anchors. They are in `status.unsyncedTrustCallers`. | Project the `ClusterTrustBundle` into the callers, by its name or by the signer and the label `valence.isochore.github.io/policy-namespace`. The operator does not accept a projection by other labels only. SPIRE callers use the `csi.spiffe.io` volume, and `trustBundleSelector` must match the bundle of SPIRE. For other methods, set `valence.isochore.github.io/trust-synced` on the pod. |
 | `WaitingForKubelet` | Unknown | The callers select the anchors, and the kubelets did not write them yet. | Wait. |
 | `Synced` | True | All in-cluster callers have the anchors. | Nothing. |
 
@@ -171,7 +171,7 @@ The check cannot see a ClientHello that is lost completely. With the default rat
 |---|---|---|---|
 | `EnvoyCredentialUnsupported` | False | Envoy cannot serve the credential type. | Use a native workload with `deliveryMode` `ValenceCsiEphemeral`. |
 | `DeliveryModeUnsupported` | False | The delivery mode cannot deliver the credential. | Use the delivery mode that the message names. |
-| `TelemetryVolumeMissing` | False | With `ExistingCertificate`, an Envoy pod has no `csi.valence.yukiku.me` volume with `mode: telemetry` for this policy. | Set the volume in the `EnvoyProxy`, and restart the pods that the message names. |
+| `TelemetryVolumeMissing` | False | With `ExistingCertificate`, an Envoy pod has no `csi.valence.isochore.github.io` volume with `mode: telemetry` for this policy. | Set the volume in the `EnvoyProxy`, and restart the pods that the message names. |
 | `NoPods` | Unknown | With `ExistingCertificate`, the Gateway has no Envoy pod. | Start at least one pod. |
 | `AgentKeyUnsupported` | False | The credential agent cannot generate the key type. | Use a composite with ECDSA P-256, P-384, P-521, or Ed25519. |
 

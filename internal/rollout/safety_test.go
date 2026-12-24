@@ -335,7 +335,7 @@ func TestCompositeRequestRejected(t *testing.T) {
 				Rule:       admissionregistrationv1.Rule{APIGroups: []string{"cert-manager.io"}, APIVersions: []string{"v1"}, Resources: []string{"certificaterequests"}},
 			}}}},
 			Validations: []admissionregistrationv1.Validation{{
-				Expression: "object.metadata.annotations['valence.yukiku.me/slot'] != 'pqc'", Message: "x509: cannot verify signature: algorithm unimplemented",
+				Expression: "object.metadata.annotations['valence.isochore.github.io/slot'] != 'pqc'", Message: "x509: cannot verify signature: algorithm unimplemented",
 			}},
 		}},
 		&admissionregistrationv1.ValidatingAdmissionPolicyBinding{ObjectMeta: metav1.ObjectMeta{Name: ns}, Spec: admissionregistrationv1.ValidatingAdmissionPolicyBindingSpec{
@@ -351,7 +351,7 @@ func TestCompositeRequestRejected(t *testing.T) {
 	// The API server starts to enforce a new admission policy some time after its creation.
 	probe := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "cert-manager.io/v1", "kind": "CertificateRequest",
-		"metadata": map[string]any{"namespace": ns, "name": "probe", "annotations": map[string]any{"valence.yukiku.me/slot": "pqc"}},
+		"metadata": map[string]any{"namespace": ns, "name": "probe", "annotations": map[string]any{"valence.isochore.github.io/slot": "pqc"}},
 		"spec":     map[string]any{"request": "AAAA", "issuerRef": map[string]any{"name": "pqc-ca"}},
 	}}
 	if !waitUntil(t, 60*time.Second, func() bool {

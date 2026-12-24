@@ -103,7 +103,7 @@ func defaultedSpec() v1alpha1.CryptoMigrationPolicySpec {
 		},
 		CredentialBindings: v1alpha1.CredentialBindingsSpec{
 			DeliveryMode:                  "EnvoySds",
-			PodCertificateSignerName:      "valence.yukiku.me/workload",
+			PodCertificateSignerName:      "valence.isochore.github.io/workload",
 			RotateSessionTicketsOnEnforce: ptr.To(true),
 			StekDrainDuration:             metav1.Duration{Duration: 20 * time.Minute},
 		},
@@ -131,7 +131,7 @@ func defaultedSpec() v1alpha1.CryptoMigrationPolicySpec {
 func TestMinimalPolicyGetsDefaults(t *testing.T) {
 	var u unstructured.Unstructured
 	readYAMLString(t, `
-apiVersion: valence.yukiku.me/v1alpha1
+apiVersion: valence.isochore.github.io/v1alpha1
 kind: CryptoMigrationPolicy
 metadata: {name: minimal}
 spec:
@@ -184,7 +184,7 @@ func TestTypedClientKeepsExplicitZeroValues(t *testing.T) {
 func TestSunsetRuleDefaults(t *testing.T) {
 	var u unstructured.Unstructured
 	readYAMLString(t, `
-apiVersion: valence.yukiku.me/v1alpha1
+apiVersion: valence.isochore.github.io/v1alpha1
 kind: CryptoSunsetRule
 metadata: {name: defaults}
 spec:
@@ -284,13 +284,13 @@ func TestCryptoMigrationPolicySpecRejects(t *testing.T) {
 			p.Spec.CredentialBindings.DeliveryMode = "ExistingCertificate"
 		}, "ExistingCertificate uses no issuer"},
 		{"reserved label in trustBundleSelector", func(p *v1alpha1.CryptoMigrationPolicy) {
-			p.Spec.CredentialBindings.TrustBundleSelector = &metav1.LabelSelector{MatchLabels: map[string]string{"valence.yukiku.me/policy-namespace": "shop"}}
-		}, "only the operator sets the label valence.yukiku.me/policy-namespace"},
+			p.Spec.CredentialBindings.TrustBundleSelector = &metav1.LabelSelector{MatchLabels: map[string]string{"valence.isochore.github.io/policy-namespace": "shop"}}
+		}, "only the operator sets the label valence.isochore.github.io/policy-namespace"},
 		{"reserved label in an expression of trustBundleSelector", func(p *v1alpha1.CryptoMigrationPolicy) {
 			p.Spec.CredentialBindings.TrustBundleSelector = &metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{
-				{Key: "valence.yukiku.me/policy-namespace", Operator: metav1.LabelSelectorOpExists},
+				{Key: "valence.isochore.github.io/policy-namespace", Operator: metav1.LabelSelectorOpExists},
 			}}
-		}, "only the operator sets the label valence.yukiku.me/policy-namespace"},
+		}, "only the operator sets the label valence.isochore.github.io/policy-namespace"},
 		{
 			"alert cap above handshake cap", ro(func(r *v1alpha1.CanaryRolloutSpec) { r.CallerPrefixAlertCap = 51 }),
 			"callerPrefixAlertCap must not exceed callerPrefixHandshakeCap",

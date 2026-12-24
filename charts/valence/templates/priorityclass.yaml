@@ -6,7 +6,7 @@ metadata:
   name: valence-node
   labels: {{- include "valence.labels" . | nindent 4 }}
 value: 1000000000
-description: The node pods of Valence. In a full installation, pods with a csi.valence.yukiku.me volume wait for them.
+description: The node pods of Valence. In a full installation, pods with a csi.valence.isochore.github.io volume wait for them.
 ---
 apiVersion: scheduling.k8s.io/v1
 kind: PriorityClass

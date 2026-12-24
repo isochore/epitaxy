@@ -242,10 +242,10 @@ func TestMetrics(t *testing.T) {
 func TestLabelsAndAnnotations(t *testing.T) {
 	code := set{}
 	for _, path := range append(sources(t, ".go", "cmd", "internal", "api"), sources(t, ".rs", "crates")...) {
-		code.add(read(t, path), `["']valence\.yukiku\.me/([a-zA-Z0-9-]+)`)
+		code.add(read(t, path), `["']valence\.isochore\.github\.io/([a-zA-Z0-9-]+)`)
 	}
 	delete(code, "v1alpha1")
-	same(t, "valence.yukiku.me keys", code, set{}.add(read(t, "docs/reference/labels-and-annotations.md"), "`valence\\.yukiku\\.me/([a-zA-Z0-9-]+)`"))
+	same(t, "valence.isochore.github.io keys", code, set{}.add(read(t, "docs/reference/labels-and-annotations.md"), "`valence\\.isochore\\.github\\.io/([a-zA-Z0-9-]+)`"))
 }
 
 func TestFeatureGates(t *testing.T) {

@@ -9,7 +9,7 @@ the CRD of its result, so a policy that nothing acts on is refused. */ -}}
 {{- $o := fromYaml $doc }}
 {{- if $o }}
 {{- $crd := eq $o.kind "CustomResourceDefinition" }}
-{{- $wanted := or (not $.Values.inventoryOnly) (eq $o.metadata.name "workloadcryptosummaries.valence.yukiku.me") }}
+{{- $wanted := or (not $.Values.inventoryOnly) (eq $o.metadata.name "workloadcryptosummaries.valence.isochore.github.io") }}
 {{- if and $wanted (or (not $crd) $.Values.crds.install) }}
 {{- $_ := set $o.metadata "labels" (merge $labels ($o.metadata.labels | default dict)) }}
 {{- if $crd }}

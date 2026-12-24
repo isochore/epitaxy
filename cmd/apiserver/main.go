@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Command valence-apiserver serves the aggregated API agility.valence.yukiku.me/v1alpha1.
+// Command valence-apiserver serves the aggregated API agility.valence.isochore.github.io/v1alpha1.
 package main
 
 import (

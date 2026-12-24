@@ -272,7 +272,7 @@ pub fn policy(o: &DynamicObject) -> Policy {
 pub async fn policies(e: Arc<Engine>, client: kube::Client, shutdown: watch::Receiver<bool>) {
     let api = dynamic(
         &client,
-        "valence.yukiku.me",
+        "valence.isochore.github.io",
         "v1alpha1",
         "CryptoMigrationPolicy",
         "cryptomigrationpolicies",
@@ -328,7 +328,7 @@ pub fn certificate_request(o: &DynamicObject) -> Option<IssuedCert> {
         pem.extend(ca);
     }
     let ann = o.metadata.annotations.clone().unwrap_or_default();
-    let pod_uid = ann.get("valence.yukiku.me/pod-uid").cloned();
+    let pod_uid = ann.get("valence.isochore.github.io/pod-uid").cloned();
     let certificate = o
         .metadata
         .owner_references
@@ -340,7 +340,7 @@ pub fn certificate_request(o: &DynamicObject) -> Option<IssuedCert> {
     let group = match (&pod_uid, &certificate) {
         (Some(uid), _) => format!(
             "pod/{uid}/{}",
-            ann.get("valence.yukiku.me/slot")
+            ann.get("valence.isochore.github.io/slot")
                 .cloned()
                 .unwrap_or_default()
         ),
@@ -630,7 +630,7 @@ pub fn sunset_rule(o: &DynamicObject) -> Option<SunsetRule> {
 pub async fn sunset_rules(e: Arc<Engine>, client: kube::Client, shutdown: watch::Receiver<bool>) {
     let api = dynamic(
         &client,
-        "valence.yukiku.me",
+        "valence.isochore.github.io",
         "v1alpha1",
         "CryptoSunsetRule",
         "cryptosunsetrules",
@@ -955,7 +955,7 @@ type Watch = fn(
     watch::Receiver<bool>,
 ) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>>;
 
-const VALENCE: &str = "valence.yukiku.me/v1alpha1";
+const VALENCE: &str = "valence.isochore.github.io/v1alpha1";
 const DISCOVERY_RETRY: Duration = Duration::from_secs(2);
 
 /// Starts the watches of the optional APIs when the API server serves them, and looks again every
@@ -1117,7 +1117,7 @@ mod tests {
     #[test]
     fn sunset_rule_parse() {
         let o: DynamicObject = serde_json::from_value(serde_json::json!({
-            "apiVersion": "valence.yukiku.me/v1alpha1", "kind": "CryptoSunsetRule", "metadata": {"name": "drafts"},
+            "apiVersion": "valence.isochore.github.io/v1alpha1", "kind": "CryptoSunsetRule", "metadata": {"name": "drafts"},
             "spec": {"confirmed": true, "action": "Deny", "source": "x", "match": [{"groupCodepoints": [25497, 25498]}]},
         }))
         .unwrap();
@@ -1148,12 +1148,14 @@ mod tests {
                 serde_json::json!({"kind": "APIResourceList", "groupVersion": "g/v1", "resources": resources})
             };
             let (code, body) = match path.as_str() {
-                "/apis/valence.yukiku.me/v1alpha1" if age < 1 => (503, Value::Null),
-                "/apis/valence.yukiku.me/v1alpha1" if age < 40 => (
+                "/apis/valence.isochore.github.io/v1alpha1" if age < 1 => (503, Value::Null),
+                "/apis/valence.isochore.github.io/v1alpha1" if age < 40 => (
                     200,
                     types(&["workloadcryptosummaries", "cryptosunsetrules"]),
                 ),
-                "/apis/valence.yukiku.me/v1alpha1" => (200, types(&["cryptomigrationpolicies"])),
+                "/apis/valence.isochore.github.io/v1alpha1" => {
+                    (200, types(&["cryptomigrationpolicies"]))
+                }
                 _ => {
                     if let Some((_, plural)) = path.rsplit_once("/v1alpha1/") {
                         lock(&seen).entry(plural.to_owned()).or_insert(age);

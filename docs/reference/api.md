@@ -1,13 +1,13 @@
 # API Reference
 
 ## Packages
-- [agility.valence.yukiku.me/v1alpha1](#agilityvalenceyukikumev1alpha1)
-- [valence.yukiku.me/v1alpha1](#valenceyukikumev1alpha1)
+- [agility.valence.isochore.github.io/v1alpha1](#agilityvalenceisochoregithubiov1alpha1)
+- [valence.isochore.github.io/v1alpha1](#valenceisochoregithubiov1alpha1)
 
 
-## agility.valence.yukiku.me/v1alpha1
+## agility.valence.isochore.github.io/v1alpha1
 
-Package v1alpha1 holds the agility.valence.yukiku.me/v1alpha1 API types that
+Package v1alpha1 holds the agility.valence.isochore.github.io/v1alpha1 API types that
 valence-apiserver serves.
 
 ### Resource Types
@@ -28,7 +28,7 @@ The name is the name of the WorkloadCryptoSummary.
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `agility.valence.yukiku.me/v1alpha1` | | |
+| `apiVersion` _string_ | `agility.valence.isochore.github.io/v1alpha1` | | |
 | `kind` _string_ | `LiveCBOM` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[LiveCBOMSpec](#livecbomspec)_ | Always empty. |  |  |
@@ -69,9 +69,9 @@ _Appears in:_
 
 
 
-## valence.yukiku.me/v1alpha1
+## valence.isochore.github.io/v1alpha1
 
-Package v1alpha1 holds the valence.yukiku.me/v1alpha1 API types.
+Package v1alpha1 holds the valence.isochore.github.io/v1alpha1 API types.
 
 ### Resource Types
 - [CryptoMigrationPolicy](#cryptomigrationpolicy)
@@ -94,7 +94,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `state` _string_ | Closed, Tripped (the rollback is not programmed yet) or HoldForReview (waits for an acknowledgement). |  | Enum: [Closed Tripped HoldForReview] <br /> |
-| `trippedGeneration` _integer_ | Rollout generation that tripped. Acknowledge this value with the annotation valence.yukiku.me/acknowledge-trip. |  |  |
+| `trippedGeneration` _integer_ | Rollout generation that tripped. Acknowledge this value with the annotation valence.isochore.github.io/acknowledge-trip. |  |  |
 | `reason` _string_ | Bound that tripped: ClusterBound, EwmaBound, AbsoluteCeiling or LocalFuse. |  | Enum: [ClusterBound EwmaBound AbsoluteCeiling LocalFuse] <br /> |
 | `trippedAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | Time of the trip. |  |  |
 | `acknowledgedGeneration` _integer_ | Rollback generation that the last acknowledgement reviewed. It covers every trip up to it: another<br />node can trip at the rollback generation, before its canary connections end. |  |  |
@@ -201,11 +201,11 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `deliveryMode` _string_ | EnvoySds (default) serves Envoy Gateway proxies over SDS. ValenceCsiEphemeral mounts a csi.valence.yukiku.me<br />volume. ControlPlanePodCertificateRequest uses Kubernetes pod certificates and needs ReplicaCanary.<br />ExistingCertificate changes only the key exchange: the workload keeps its certificate, and you renew it.<br />It needs certificateStrategy ClassicalCertWithHybridKEM and no issuer. | EnvoySds | Enum: [EnvoySds ValenceCsiEphemeral ControlPlanePodCertificateRequest ExistingCertificate] <br />Optional: \{\} <br /> |
+| `deliveryMode` _string_ | EnvoySds (default) serves Envoy Gateway proxies over SDS. ValenceCsiEphemeral mounts a csi.valence.isochore.github.io<br />volume. ControlPlanePodCertificateRequest uses Kubernetes pod certificates and needs ReplicaCanary.<br />ExistingCertificate changes only the key exchange: the workload keeps its certificate, and you renew it.<br />It needs certificateStrategy ClassicalCertWithHybridKEM and no issuer. | EnvoySds | Enum: [EnvoySds ValenceCsiEphemeral ControlPlanePodCertificateRequest ExistingCertificate] <br />Optional: \{\} <br /> |
 | `pqcIssuerRef` _[ExternalIssuerReference](#externalissuerreference)_ | Issuer of the post-quantum certificate. Required unless certificateStrategy is ClassicalCertWithHybridKEM. |  | Optional: \{\} <br /> |
 | `classicalFallbackIssuerRef` _[ExternalIssuerReference](#externalissuerreference)_ | Issuer of the classical certificate (ECDSA P-256). |  | Optional: \{\} <br /> |
-| `podCertificateSignerName` _string_ | Signer of pod certificates. The Valence signer only issues for the default, valence.yukiku.me/workload. | valence.yukiku.me/workload | Optional: \{\} <br /> |
-| `trustBundleSelector` _[LabelSelector](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#labelselector-v1-meta)_ | Labels of the bundles of other publishers, for example SPIRE. TrustSync accepts a caller of such a bundle when<br />it contains the post-quantum CA. The operator also copies matchLabels to the ClusterTrustBundle of the policy.<br />Callers must select that bundle by the label valence.yukiku.me/policy-namespace, which only the operator sets. |  | Optional: \{\} <br /> |
+| `podCertificateSignerName` _string_ | Signer of pod certificates. The Valence signer only issues for the default, valence.isochore.github.io/workload. | valence.isochore.github.io/workload | Optional: \{\} <br /> |
+| `trustBundleSelector` _[LabelSelector](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#labelselector-v1-meta)_ | Labels of the bundles of other publishers, for example SPIRE. TrustSync accepts a caller of such a bundle when<br />it contains the post-quantum CA. The operator also copies matchLabels to the ClusterTrustBundle of the policy.<br />Callers must select that bundle by the label valence.isochore.github.io/policy-namespace, which only the operator sets. |  | Optional: \{\} <br /> |
 | `rotateSessionTicketsOnEnforce` _boolean_ | Rotates the session ticket keys when enforcement starts, for EnvoySds only. The default is true. | true | Optional: \{\} <br /> |
 | `stekDrainDuration` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#duration-v1-meta)_ | Time over which the proxies drop the old session ticket keys. The default is 20m. | 20m | Optional: \{\} <br /> |
 
@@ -223,7 +223,7 @@ Short name: cmp.
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `valence.yukiku.me/v1alpha1` | | |
+| `apiVersion` _string_ | `valence.isochore.github.io/v1alpha1` | | |
 | `kind` _string_ | `CryptoMigrationPolicy` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[CryptoMigrationPolicySpec](#cryptomigrationpolicyspec)_ | The workload, the target cryptography and the rollout settings. |  |  |
@@ -297,7 +297,7 @@ CryptoSunsetRule warns or denies algorithms from a date. Cluster scoped. Short n
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `valence.yukiku.me/v1alpha1` | | |
+| `apiVersion` _string_ | `valence.isochore.github.io/v1alpha1` | | |
 | `kind` _string_ | `CryptoSunsetRule` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[CryptoSunsetRuleSpec](#cryptosunsetrulespec)_ | The algorithms, the date and the action. |  |  |
@@ -562,7 +562,7 @@ Short name: wcs.
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `valence.yukiku.me/v1alpha1` | | |
+| `apiVersion` _string_ | `valence.isochore.github.io/v1alpha1` | | |
 | `kind` _string_ | `WorkloadCryptoSummary` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[WorkloadCryptoSummarySpec](#workloadcryptosummaryspec)_ | The workload. |  |  |

@@ -109,7 +109,7 @@ When the agent cannot write the file, it stops. A node without a reliable fence 
 | `PurePQCEnforced` | Stage `RolledBack`: hybrid groups with the classical certificate | `PurePQCCanary`, step 1 |
 
 The breaker state is first `Tripped`, and then `HoldForReview` when all nodes applied the rollback. Valence never resumes by itself, because the cause is still there.
-You resume with the annotation `valence.yukiku.me/acknowledge-trip` and the exact generation of the trip. A wrong number has no effect. The [runbook](../operations/runbooks.md#a-breaker-tripped) has the commands.
+You resume with the annotation `valence.isochore.github.io/acknowledge-trip` and the exact generation of the trip. A wrong number has no effect. The [runbook](../operations/runbooks.md#a-breaker-tripped) has the commands.
 
 A trip report that arrives after the stage changed belongs to an old generation. The operator ignores it, and no condition or metric shows it.
 

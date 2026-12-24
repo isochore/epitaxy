@@ -33,7 +33,7 @@ spec:
         app: shop
       # The pod webhook does not run in this suite.
       annotations:
-        valence.yukiku.me/injected: "1"
+        valence.isochore.github.io/injected: "1"
     spec:
       containers:
       - name: echo

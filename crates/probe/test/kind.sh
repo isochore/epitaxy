@@ -32,6 +32,6 @@ done
 docker exec "$KIND_NODE" sh -c 'mountpoint -q /sys/fs/bpf || mount -t bpf bpf /sys/fs/bpf'
 docker exec "$KIND_NODE" mkdir -p /var/lib/kubelet/seccomp
 docker cp crates/probe/seccomp/valence-probe.json "$KIND_NODE:/var/lib/kubelet/seccomp/valence-probe.json"
-kubectl apply -f config/crd/valence.yukiku.me_cryptomigrationpolicies.yaml
-kubectl wait --for=condition=Established crd/cryptomigrationpolicies.valence.yukiku.me --timeout=60s
+kubectl apply -f config/crd/valence.isochore.github.io_cryptomigrationpolicies.yaml
+kubectl wait --for=condition=Established crd/cryptomigrationpolicies.valence.isochore.github.io --timeout=60s
 cargo test --locked -p probe --test probe-kind -- --ignored --nocapture

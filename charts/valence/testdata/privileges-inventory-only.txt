@@ -13,7 +13,7 @@ valence-probe probe hostPath /sys/fs/cgroup ro
 valence-probe probe hostPath /sys/fs/bpf rw
 valence-probe probe configMap valence-cbom-engine-ca ro
 valence-probe rbac cluster get,list,watch pods
-valence-probe rbac cluster get,list,watch cryptomigrationpolicies.valence.yukiku.me
+valence-probe rbac cluster get,list,watch cryptomigrationpolicies.valence.isochore.github.io
 
 valence-cbom-engine engine secret valence-cbom-engine-tls ro
 valence-cbom-engine rbac cluster get,list,watch pods
@@ -29,10 +29,10 @@ valence-cbom-engine rbac cluster get,list,watch ciliumnodes.cilium.io
 valence-cbom-engine rbac cluster get,list,watch validatingwebhookconfigurations.admissionregistration.k8s.io
 valence-cbom-engine rbac cluster get,list,watch mutatingwebhookconfigurations.admissionregistration.k8s.io
 valence-cbom-engine rbac cluster get,list,watch apiservices.apiregistration.k8s.io
-valence-cbom-engine rbac cluster get,list,watch cryptomigrationpolicies.valence.yukiku.me
-valence-cbom-engine rbac cluster get,list,watch cryptosunsetrules.valence.yukiku.me
-valence-cbom-engine rbac cluster create,get,list,patch workloadcryptosummaries.valence.yukiku.me
-valence-cbom-engine rbac cluster patch workloadcryptosummaries/status.valence.yukiku.me
+valence-cbom-engine rbac cluster get,list,watch cryptomigrationpolicies.valence.isochore.github.io
+valence-cbom-engine rbac cluster get,list,watch cryptosunsetrules.valence.isochore.github.io
+valence-cbom-engine rbac cluster create,get,list,patch workloadcryptosummaries.valence.isochore.github.io
+valence-cbom-engine rbac cluster patch workloadcryptosummaries/status.valence.isochore.github.io
 valence-cbom-engine rbac cluster create tokenreviews.authentication.k8s.io
 valence-cbom-engine rbac cluster role system:service-account-issuer-discovery
 valence-cbom-engine rbac valence-system create leases.coordination.k8s.io

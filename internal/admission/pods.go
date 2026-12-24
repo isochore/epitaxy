@@ -41,17 +41,17 @@ const (
 	CredentialsMountPath = "/var/run/valence/credentials"
 	RuntimeMountPath     = "/var/run/valence/runtime"
 
-	AnnotationOpenSSLInclude = "valence.yukiku.me/openssl-conf-include"
+	AnnotationOpenSSLInclude = "valence.isochore.github.io/openssl-conf-include"
 	// AnnotationOpenSSLConf holds the generated openssl.cnf. A downward API volume projects it.
-	AnnotationOpenSSLConf = "valence.yukiku.me/openssl-conf"
-	AnnotationBypass      = "valence.yukiku.me/emergency-bypass"
+	AnnotationOpenSSLConf = "valence.isochore.github.io/openssl-conf"
+	AnnotationBypass      = "valence.isochore.github.io/emergency-bypass"
 	defaultOpenSSLInclude = "/etc/ssl/openssl.cnf"
 
 	volCredentials = "valence-credentials"
 	volRuntime     = "valence-runtime"
 )
 
-// Pods is the mutating webhook pods.valence.yukiku.me.
+// Pods is the mutating webhook pods.valence.isochore.github.io.
 type Pods struct {
 	// Reader is the manager cache, the same informers that the rollout reconciler reads.
 	Reader    client.Reader

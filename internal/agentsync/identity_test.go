@@ -30,10 +30,10 @@ func TestCanaryPodKeepsTheServiceName(t *testing.T) {
 		return &corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: "shop", Name: name}, Spec: corev1.ServiceSpec{Selector: sel}}
 	}
 	b := agentsync.Broker{TrustDomain: "cluster.local", ClusterDomain: "cluster.local", Client: fake.NewClientBuilder().WithObjects(
-		svc("web", map[string]string{"app": "web", "valence.yukiku.me/cohort": "baseline"}),
-		svc("web-valence-canary", map[string]string{"valence.yukiku.me/cohort": "canary", "valence.yukiku.me/canary-of": "web"}),
-		svc("other", map[string]string{"app": "other", "valence.yukiku.me/cohort": "baseline"}),
-		svc("cohort-only", map[string]string{"valence.yukiku.me/cohort": "baseline"}),
+		svc("web", map[string]string{"app": "web", "valence.isochore.github.io/cohort": "baseline"}),
+		svc("web-valence-canary", map[string]string{"valence.isochore.github.io/cohort": "canary", "valence.isochore.github.io/canary-of": "web"}),
+		svc("other", map[string]string{"app": "other", "valence.isochore.github.io/cohort": "baseline"}),
+		svc("cohort-only", map[string]string{"valence.isochore.github.io/cohort": "baseline"}),
 	).Build()}
 	p := &v1alpha1.CryptoMigrationPolicy{}
 	p.Spec.RolloutStrategy.ExecutionMode = "UpstreamBackendWeighted"
@@ -41,9 +41,9 @@ func TestCanaryPodKeepsTheServiceName(t *testing.T) {
 		labels map[string]string
 		want   []string
 	}{
-		"baseline": {map[string]string{"app": "web", "valence.yukiku.me/cohort": "baseline"}, []string{"web.shop.svc", "web.shop.svc.cluster.local"}},
+		"baseline": {map[string]string{"app": "web", "valence.isochore.github.io/cohort": "baseline"}, []string{"web.shop.svc", "web.shop.svc.cluster.local"}},
 		"canary": {
-			map[string]string{"app": "web", "valence.yukiku.me/cohort": "canary", "valence.yukiku.me/canary-of": "web"},
+			map[string]string{"app": "web", "valence.isochore.github.io/cohort": "canary", "valence.isochore.github.io/canary-of": "web"},
 			[]string{"web-valence-canary.shop.svc", "web-valence-canary.shop.svc.cluster.local", "web.shop.svc", "web.shop.svc.cluster.local"},
 		},
 	} {
