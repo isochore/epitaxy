@@ -40,7 +40,12 @@ pub async fn watch(agent: &Agent, v: &Volume, window: Duration) -> Result<Report
 
     let fan = Fanotify::init(
         InitFlags::FAN_CLASS_NOTIF | InitFlags::FAN_CLOEXEC | InitFlags::FAN_NONBLOCK,
-        EventFFlags::O_RDONLY | EventFFlags::O_CLOEXEC | EventFFlags::O_LARGEFILE,
+        // The kernel opens the file of each event during the read. A pod can hold a lease on it, and
+        // without O_NONBLOCK the read would wait for the lease.
+        EventFFlags::O_RDONLY
+            | EventFFlags::O_CLOEXEC
+            | EventFFlags::O_LARGEFILE
+            | EventFFlags::O_NONBLOCK,
     )
     .map_err(|e| format!("fanotify_init: {e}"))?;
     fan.mark(

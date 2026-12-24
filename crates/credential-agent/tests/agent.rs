@@ -452,6 +452,34 @@ async fn credential_reload_evidence() {
         .unwrap();
     assert!(r.rotated_at.is_some());
     assert_eq!(r.opened_at, None);
+
+    // The pod holds a lease on each file that it opened during the check. The agent must not wait
+    // for these leases when it reads the events.
+    let (done, released) = std::sync::mpsc::channel::<()>();
+    let pod = std::thread::spawn({
+        let dir = b.target.clone();
+        move || {
+            let open = |i| {
+                std::thread::sleep(Duration::from_millis(2));
+                let f = std::fs::File::create(dir.join(format!("leased-{i}"))).unwrap();
+                lease(&f).unwrap();
+                f
+            };
+            let _held: Vec<_> = (0..150).map(open).collect();
+            let _ = released.recv_timeout(Duration::from_secs(15));
+        }
+    });
+    let started = Instant::now();
+    credential_agent::reload::watch(&node.agent, &v, Duration::from_secs(2))
+        .await
+        .unwrap();
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "the check waited for a lease: {:?}",
+        started.elapsed()
+    );
+    drop(done);
+    pod.join().unwrap();
     node.agent.unpublish(&b.volume_id, &b.target).await.unwrap();
     node.kill().await;
 }
@@ -719,6 +747,17 @@ fn ignore_sigio() {
     unsafe {
         libc::signal(libc::SIGIO, libc::SIG_IGN)
     };
+}
+
+/// A write lease: an open by another process waits until the holder closes its descriptor.
+fn lease(f: &std::fs::File) -> std::io::Result<()> {
+    use nix::libc;
+    use std::os::fd::AsRawFd;
+    ignore_sigio();
+    // SAFETY: `f` is open, and F_SETLEASE takes an integer.
+    #[allow(unsafe_code)]
+    let r = unsafe { libc::fcntl(f.as_raw_fd(), libc::F_SETLEASE, libc::F_WRLCK) };
+    nix::errno::Errno::result(r).map(drop).map_err(Into::into)
 }
 
 /// A read delegation: a change in the directory waits until the holder closes its descriptor.

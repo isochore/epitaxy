@@ -332,4 +332,4 @@ A container can write to a CSI volume, and the agent works in it as root. A read
 - Each write has its own thread, and no lock is held. Since Linux 6.19, a process with a delegation on a directory (`F_SETDELEG`) delays each change in it for `fs.lease-break-time`, 45 seconds by default. The pod needs no privilege for this.
 - After a failed write, the writer tries again every 10 seconds. The same applies to the socket after a restart of the agent.
 
-The check `CredentialReload` sets a fanotify mark on the file system before it rotates the certificate. A mark on the file system also sees an open through the bind mount of a container.
+The check `CredentialReload` sets a fanotify mark on the file system before it rotates the certificate. A mark on the file system also sees an open through the bind mount of a container. The descriptors of the events are opened with `O_NONBLOCK`, because the pod can hold a lease on a file.
