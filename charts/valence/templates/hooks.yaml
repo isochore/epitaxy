@@ -3,7 +3,7 @@
 {{- $create := dict "apiGroups" (list "") "resources" (list "secrets" "configmaps") "verbs" (list "create") }}
 {{- $jobs := list (dict "name" "valence-wait-cleanup" "command" "wait-cleanup" "hook" "post-delete" "retries" 0
   "rules" (list
-    (dict "apiGroups" (list "apps") "resources" (list "daemonsets") "resourceNames" (list "valence-probe-cleanup") "verbs" (list "get"))
+    (dict "apiGroups" (list "apps") "resources" (list "daemonsets") "resourceNames" (list "valence-probe-cleanup") "verbs" (list "get" "delete"))
     (dict "apiGroups" (list "") "resources" (list "pods") "verbs" (list "list")))) }}
 {{- if .Values.cbom.ociRepository }}
 {{- $jobs = append $jobs (dict "name" "valence-signing-key" "command" "create-signing-key" "hook" $install "retries" 2
@@ -25,7 +25,8 @@
 {{- else if eq .command "create-engine-certificate" }}
 # Creates the serving certificate of the engine, which cert-manager does in a full installation.
 {{- else }}
-# Waits until DaemonSet valence-probe-cleanup is ready on every node, and names the nodes that are not.
+# Waits until DaemonSet valence-probe-cleanup is ready on every node, and deletes it. When a node is
+# not ready in time, the DaemonSet stays, and the log names the node.
 {{- end }}
 apiVersion: v1
 kind: ServiceAccount

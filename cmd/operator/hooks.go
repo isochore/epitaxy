@@ -264,8 +264,8 @@ func checkUninstall(ctx context.Context, c client.Client) error {
 		strings.Join(blockers, "\n  "), more, os.Getenv("KEEP_COMMAND"))
 }
 
-// waitCleanup waits until the eBPF programs of the probe are detached on every node. A node that is
-// down keeps its programs, so the error names it.
+// waitCleanup waits until the eBPF programs of the probe are detached on every node, and then
+// deletes the DaemonSet. A node that is down keeps its programs, so the error names it.
 func waitCleanup(ctx context.Context, c client.Client) error {
 	var nodes []string
 	var last error
@@ -275,6 +275,10 @@ func waitCleanup(ctx context.Context, c client.Client) error {
 		return done, nil
 	})
 	if err == nil {
+		ds := &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Namespace: admission.Namespace, Name: cleanupDaemonSet}}
+		if err := client.IgnoreNotFound(c.Delete(ctx, ds)); err != nil {
+			return fmt.Errorf("the eBPF programs of Valence are detached, but DaemonSet %s stays: %w", cleanupDaemonSet, err)
+		}
 		return nil
 	}
 	if last != nil {

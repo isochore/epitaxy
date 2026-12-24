@@ -118,5 +118,5 @@ valence-probe-cleanup cleanup seccomp RuntimeDefault
 valence-probe-cleanup cleanup apparmor Unconfined
 valence-probe-cleanup cleanup selinux spc_t
 valence-probe-cleanup cleanup hostPath /sys/fs/bpf rw
-valence-wait-cleanup rbac valence-system get daemonsets.apps/valence-probe-cleanup
+valence-wait-cleanup rbac valence-system delete,get daemonsets.apps/valence-probe-cleanup
 valence-wait-cleanup rbac valence-system list pods

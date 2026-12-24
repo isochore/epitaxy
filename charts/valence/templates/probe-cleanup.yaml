@@ -1,7 +1,8 @@
 {{- /* SPDX-License-Identifier: Apache-2.0 */ -}}
 {{- $name := "valence-probe-cleanup" }}
 # The programs of the probe stay attached without a probe pod, so that an upgrade has no gap. This
-# DaemonSet detaches them after an uninstall. Job valence-wait-cleanup waits for it.
+# DaemonSet detaches them after an uninstall. Job valence-wait-cleanup waits for it and deletes it.
+# Helm would delete it also when the Job fails, and then a node that is down keeps its programs.
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -13,7 +14,7 @@ metadata:
   annotations:
     helm.sh/hook: post-delete
     helm.sh/hook-weight: "-10"
-    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+    helm.sh/hook-delete-policy: before-hook-creation
 spec:
   updateStrategy:
     rollingUpdate: {maxUnavailable: 100%}

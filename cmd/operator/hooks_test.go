@@ -197,9 +197,14 @@ func TestWaitCleanup(t *testing.T) {
 		"the DaemonSet is absent": {nil, "not found"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			err := waitCleanup(context.Background(), fakeClient(t, tc.objs...))
+			c := fakeClient(t, tc.objs...)
+			err := waitCleanup(context.Background(), c)
 			if (err == nil) != (tc.want == "") || (err != nil && !strings.Contains(err.Error(), tc.want)) {
 				t.Fatalf("got %v, want %q", err, tc.want)
+			}
+			var all appsv1.DaemonSetList
+			if e := c.List(context.Background(), &all); e != nil || (len(all.Items) == 0) != (err == nil || len(tc.objs) == 0) {
+				t.Errorf("%d DaemonSets stay after %v, %v", len(all.Items), err, e)
 			}
 		})
 	}
