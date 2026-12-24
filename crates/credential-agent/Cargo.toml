@@ -22,6 +22,7 @@ hyper = { workspace = true, features = ["http1", "server"] }
 hyper-util = { workspace = true, features = ["tokio"] }
 k8s-openapi.workspace = true
 kube.workspace = true
+nix = { workspace = true, features = ["dir", "fs", "user"] }
 opentelemetry = { workspace = true, features = ["metrics"] }
 opentelemetry-otlp = { workspace = true, default-features = false, features = ["grpc-tonic", "metrics"] }
 opentelemetry_sdk = { workspace = true, features = ["experimental_metrics_custom_reader", "experimental_metrics_periodicreader_with_async_runtime", "metrics", "rt-tokio"] }
@@ -43,7 +44,7 @@ xxhash-rust.workspace = true
 zeroize.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-nix = { workspace = true, features = ["fanotify", "fs", "mount", "user"] }
+nix = { workspace = true, features = ["fanotify", "mount"] }
 
 [dev-dependencies]
 tempfile.workspace = true

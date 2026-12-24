@@ -10,6 +10,9 @@ use std::path::{Path, PathBuf};
 pub const SOURCE: &str = "csi.valence.yukiku.me";
 /// Size of a volume.
 pub const SIZE: &str = "1m";
+/// Files, directories and links of a volume. Two payloads need less than 50. The size does not
+/// limit them, and a pod could fill the memory of the node with empty files.
+pub const INODES: u32 = 256;
 
 /// Mount points of tmpfs mounts with source [`SOURCE`].
 pub fn volumes() -> io::Result<Vec<PathBuf>> {
@@ -53,7 +56,7 @@ fn unescape(s: &str) -> String {
 #[cfg(target_os = "linux")]
 pub fn mount_tmpfs(target: &Path, mode: u32, gid: Option<u32>) -> io::Result<()> {
     use nix::mount::{MsFlags, mount};
-    let mut opts = format!("size={SIZE},mode={mode:o}");
+    let mut opts = format!("size={SIZE},nr_inodes={INODES},mode={mode:o}");
     if let Some(gid) = gid {
         opts.push_str(&format!(",gid={gid}"));
     }
@@ -98,37 +101,87 @@ pub fn unmount(_: &Path) -> io::Result<()> {
 }
 
 /// Binds a Unix socket at `path` with mode 0666. Kubelet paths exceed the 108-byte `sun_path`,
-/// so on Linux the bind goes through `/proc/self/fd/<dir>/<name>`.
-pub fn bind_unix(path: &Path) -> io::Result<tokio::net::UnixListener> {
-    use std::os::unix::fs::PermissionsExt;
-    match std::fs::remove_file(path) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-        _ => {}
-    }
+/// so on Linux the bind goes through `/proc/self/fd/<dir>/<name>`. A pod can change the directory
+/// of its volume at any time, so nothing here follows a link in it.
+pub async fn bind_unix(path: &Path) -> io::Result<tokio::net::UnixListener> {
+    use nix::sys::stat::{FchmodatFlags, Mode, fchmodat};
+    use nix::unistd::{UnlinkatFlags, unlinkat};
     let dir = std::fs::File::open(
         path.parent()
             .ok_or_else(|| io::Error::other("socket path has no parent"))?,
     )?;
-    let name = path
-        .file_name()
-        .ok_or_else(|| io::Error::other("socket path has no file name"))?;
-    #[cfg(target_os = "linux")]
-    let short = {
-        use std::os::fd::AsRawFd;
-        PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd())).join(name)
-    };
-    #[cfg(not(target_os = "linux"))]
-    let short = {
-        let _ = (&dir, name);
-        path.to_owned()
-    };
-    let listener = tokio::net::UnixListener::bind(&short)?;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o666))?;
-    Ok(listener)
+    let path = path.to_owned();
+    let listener = crate::files::on_thread(move || {
+        let name = path
+            .file_name()
+            .ok_or_else(|| io::Error::other("socket path has no file name"))?;
+        match unlinkat(&dir, name, UnlinkatFlags::NoRemoveDir) {
+            Ok(()) | Err(nix::errno::Errno::ENOENT) => {}
+            Err(e) => return Err(e.into()),
+        }
+        #[cfg(target_os = "linux")]
+        let short = {
+            use std::os::fd::AsRawFd;
+            PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd())).join(name)
+        };
+        #[cfg(not(target_os = "linux"))]
+        let short = &path;
+        let listener = std::os::unix::net::UnixListener::bind(short)?;
+        listener.set_nonblocking(true)?;
+        let mode = Mode::from_bits_truncate(0o666);
+        fchmodat(&dir, name, mode, FchmodatFlags::NoFollowSymlink)?;
+        Ok(listener)
+    })
+    .await?;
+    tokio::net::UnixListener::from_std(listener)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::{MetadataExt, symlink};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// The pod puts a link to a file of the node in place of the socket, before the bind and
+    /// between the bind and the change of the mode.
+    #[tokio::test]
+    async fn a_link_in_place_of_the_socket_is_not_followed() {
+        let root = tempfile::tempdir().unwrap();
+        let (vol, victim) = (root.path().join("v"), root.path().join("victim"));
+        std::fs::create_dir(&vol).unwrap();
+        std::fs::write(&victim, "").unwrap();
+        let mode = |p: &std::path::Path| p.metadata().unwrap().mode() & 0o777;
+        let before = mode(&victim);
+        let sock = vol.join("sds.sock");
+        symlink(&victim, &sock).unwrap();
+        let l = super::bind_unix(&sock).await.unwrap();
+        assert_eq!((mode(&sock), mode(&victim)), (0o666, before));
+        drop(l);
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let pod = std::thread::spawn({
+            let (stop, sock, link, victim) =
+                (stop.clone(), sock.clone(), vol.join("link"), victim.clone());
+            move || {
+                let mut swaps = 0;
+                while !stop.load(Ordering::Relaxed) {
+                    if sock.symlink_metadata().is_ok_and(|m| !m.is_symlink()) {
+                        symlink(&victim, &link).unwrap();
+                        std::fs::rename(&link, &sock).unwrap();
+                        swaps += 1;
+                    }
+                }
+                swaps
+            }
+        });
+        for _ in 0..1000 {
+            let _ = super::bind_unix(&sock).await;
+        }
+        stop.store(true, Ordering::Relaxed);
+        assert!(pod.join().unwrap() > 0, "the pod never won");
+        assert_eq!(mode(&victim), before);
+    }
+
     #[test]
     fn mountinfo_escapes() {
         assert_eq!(

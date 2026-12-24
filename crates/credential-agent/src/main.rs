@@ -113,7 +113,7 @@ async fn run(a: Args) -> Result<(), BoxError> {
     std::fs::create_dir_all(&plugin_dir)?;
     let csi_sock = plugin_dir.join("csi.sock");
     let driver = csi::Driver::new(agent.clone(), kube.clone());
-    let incoming = UnixListenerStream::new(mount::bind_unix(&csi_sock)?);
+    let incoming = UnixListenerStream::new(mount::bind_unix(&csi_sock).await?);
     servers.spawn(
         Server::builder()
             .add_service(pb::csi::v1::identity_server::IdentityServer::new(
@@ -128,7 +128,7 @@ async fn run(a: Args) -> Result<(), BoxError> {
     }
     let tls = Arc::new(channel::server_config(&a.tls_cert_file, &a.tls_key_file)?);
     let incoming = channel::tls_incoming(
-        UnixListenerStream::new(mount::bind_unix(&a.node_local_socket)?),
+        UnixListenerStream::new(mount::bind_unix(&a.node_local_socket).await?),
         tls,
     );
     let outcomes = nodelocal::Outcomes::service(

@@ -58,6 +58,8 @@ The PreFlight check `CredentialReload` rotates the certificate once and watches 
 
 The key file has the mode `0440` when the pod sets `fsGroup`, and `0444` otherwise. The volume belongs to one pod, so the second mode gives access to the processes of this pod only.
 
+The file system has room for 1 MiB and 256 files and directories. Do not write to the volume. The agent does not repair a file that the pod changes or removes. The next certificate replaces it.
+
 ### SDS socket
 
 In the mode `sds`, the volume contains the socket `sds.sock`. Envoy asks for secrets by name.

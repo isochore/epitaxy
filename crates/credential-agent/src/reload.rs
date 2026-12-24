@@ -54,11 +54,9 @@ pub async fn watch(agent: &Agent, v: &Volume, window: Duration) -> Result<Report
         .rotate(v, proto::agility::v1::CredentialSlot::Classical)
         .await?;
     let rotated_at = SystemTime::now();
-    let cur = crate::files::current(&v.spec.target).ok_or("volume has no payload")?;
     let wanted: Vec<(u64, u64)> = ["tls.crt", "classical/tls.crt"]
         .iter()
-        .filter_map(|p| std::fs::metadata(cur.join(p)).ok())
-        .map(|m| (m.dev(), m.ino()))
+        .filter_map(|p| crate::files::identity(&v.spec.target, p).ok())
         .collect();
     let own = std::process::id() as i32;
     // SAFETY: `Fanotify` owns its descriptor, and nothing closes or replaces it while `AsyncFd`

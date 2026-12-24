@@ -353,6 +353,10 @@ async fn files_volume_layout_rotation_and_operator_outage() {
     let Msg::FuseTripped(_) = op.recv().await else {
         panic!("expected FuseTripped")
     };
+    // The report does not wait for the files.
+    v.ready(&[CredentialSlot::Classical].into(), Duration::from_secs(5))
+        .await
+        .unwrap();
     assert_eq!(leaf_alg(&read(t.join("tls.crt"))), EC_PUBLIC_KEY);
 
     // Renewal at two thirds of the lifetime: a 3 s certificate renews after 2 s.
@@ -702,6 +706,144 @@ async fn directives_without_an_sds_plan() {
 
     for s in [&a, &b, &c, &e] {
         node.agent.unpublish(&s.volume_id, &s.target).await.unwrap();
+    }
+    node.kill().await;
+}
+
+/// The kernel sends SIGIO to the holder when another process needs the file, and SIGIO ends a
+/// process by default.
+fn ignore_sigio() {
+    use nix::libc;
+    // SAFETY: `SIG_IGN` runs no handler.
+    #[allow(unsafe_code)]
+    unsafe {
+        libc::signal(libc::SIGIO, libc::SIG_IGN)
+    };
+}
+
+/// A read delegation: a change in the directory waits until the holder closes its descriptor.
+/// `None` on a kernel before 6.19.
+fn delegate(dir: &Path) -> Option<std::fs::File> {
+    use nix::libc;
+    use std::os::fd::AsRawFd;
+    #[repr(C)]
+    struct Delegation {
+        flags: u32,
+        kind: u16,
+        pad: u16,
+    }
+    const F_SETDELEG: i32 = 1024 + 16;
+    ignore_sigio();
+    let f = std::fs::File::open(dir).unwrap();
+    let d = Delegation {
+        flags: 0,
+        kind: libc::F_RDLCK as u16,
+        pad: 0,
+    };
+    // SAFETY: `f` is open, and `d` has the layout of `struct delegation`.
+    #[allow(unsafe_code)]
+    let r = unsafe { libc::fcntl(f.as_raw_fd(), F_SETDELEG, &raw const d) };
+    match nix::errno::Errno::result(r) {
+        Ok(_) => Some(f),
+        Err(nix::errno::Errno::EINVAL) => None,
+        Err(e) => panic!("F_SETDELEG: {e}"),
+    }
+}
+
+/// A pod does what it can to block the agent in its volume. The other policies of the node, and a
+/// restart of the agent, must not wait.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "mounts tmpfs: run as root on Linux"]
+async fn a_hostile_volume_does_not_stop_the_agent() {
+    const SOON: Duration = Duration::from_secs(10);
+    let dir = tempfile::tempdir().unwrap();
+    let op = FakeOperator::start(dir.path(), "127.0.0.1:0").await;
+    let node = Node::start(dir.path(), &op, Duration::from_secs(5)).await;
+    op.wait_hellos(1).await;
+    let own = vec![
+        binding(1, TrafficCohort::Baseline),
+        binding(2, TrafficCohort::Baseline),
+    ];
+    let hostile = |n, mode| VolumeSpec {
+        policy: PolicyKey::new("attacker", "own").unwrap(),
+        ..spec(dir.path(), n, mode, None)
+    };
+    let (files, sds) = (hostile(1, Mode::Files), hostile(2, Mode::Sds));
+    op.bindings("attacker", "own", own.clone()).await;
+    node.agent.publish(files.clone()).await.unwrap();
+    node.agent.publish(sds.clone()).await.unwrap();
+    let others = async |generation, want: StageResult| {
+        let d = directive(generation, CredentialSlot::Classical);
+        let ack = tokio::time::timeout(SOON, op.directive(d))
+            .await
+            .expect("another policy waits for the hostile volume");
+        assert_eq!(result(&ack), want, "{}", ack.detail);
+    };
+    others(1, StageResult::Applied).await;
+
+    let crt = files.target.join("..data/tls.crt");
+    std::fs::remove_file(&crt).unwrap();
+    nix::unistd::mkfifo(&crt, nix::sys::stat::Mode::from_bits_truncate(0o444)).unwrap();
+    op.bindings("attacker", "own", own.clone()).await;
+    node.agent.tick();
+    others(2, StageResult::Applied).await;
+    let v = node.agent.volume(&files.volume_id).unwrap();
+    node.agent
+        .rotate(&v, CredentialSlot::Classical)
+        .await
+        .unwrap();
+    assert_eq!(leaf_alg(&read(crt.clone())), EC_PUBLIC_KEY);
+
+    let Some(held) = delegate(&files.target) else {
+        println!("this kernel has no F_SETDELEG");
+        for s in [&files, &sds] {
+            node.agent.unpublish(&s.volume_id, &s.target).await.unwrap();
+        }
+        return node.kill().await;
+    };
+    let before = read(crt.clone());
+    let e = node
+        .agent
+        .rotate(&v, CredentialSlot::Classical)
+        .await
+        .unwrap_err();
+    assert_eq!(read(crt.clone()), before, "{e}");
+    op.bindings("attacker", "own", own.clone()).await;
+    node.agent.tick();
+    others(3, StageResult::Applied).await;
+    drop(held);
+    v.ready(&[CredentialSlot::Classical].into(), SOON)
+        .await
+        .unwrap();
+    assert_ne!(read(crt), before);
+
+    // A restart binds the sockets again.
+    node.kill().await;
+    op.disconnect();
+    let held = delegate(&sds.target).unwrap();
+    let started = Instant::now();
+    let node = Node::start(dir.path(), &op, Duration::from_secs(5)).await;
+    op.wait_hellos(2).await;
+    others(3, StageResult::Idempotent).await;
+    assert!(started.elapsed() < SOON, "{:?}", started.elapsed());
+    drop(held);
+    op.bindings("attacker", "own", own).await;
+    let vol = std::fs::File::open(&sds.target).unwrap();
+    let connected = async {
+        use std::os::fd::AsRawFd;
+        let short = format!("/proc/self/fd/{}/sds.sock", vol.as_raw_fd());
+        while tokio::net::UnixStream::connect(&short).await.is_err() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    tokio::time::timeout(SOON, connected)
+        .await
+        .expect("the socket is back");
+    drop(vol);
+
+    for s in [&files, &sds] {
+        node.agent.unpublish(&s.volume_id, &s.target).await.unwrap();
+        assert!(!mounted(&s.target));
     }
     node.kill().await;
 }

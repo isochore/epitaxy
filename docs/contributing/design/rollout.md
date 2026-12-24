@@ -211,14 +211,16 @@ Three events change what a node serves: a directive, a trip and a renewal. The f
 | Trip with evidence of another generation | Ignore it |
 | Generation 0 | Reject it. It means "no generation". |
 
-The action runs inside the lock. An atomic counter is not sufficient: a trip between the comparison and the end of the file writes would be lost or overwritten.
+The action runs inside the lock. An atomic counter is not sufficient: a trip between the comparison and the action would be lost or overwritten.
 
 Order inside the lock:
 
-1. Do the action: write the files or push the secrets.
+1. Do the action: push the secrets, and give the files to the writer of each volume.
 2. Change the state in memory.
 3. Write the fence file: temporary file, fsync, rename, fsync of the directory.
 4. Release the lock. The acknowledgement or the trip report goes to the operator after this point.
+
+A volume has one writer, and the last payload wins. The files can therefore not go back to an older generation. The acknowledgement of a directive waits outside the lock until the files of the bound pods are written. If a write fails, it is `APPLY_FAILED`. Only the policy of that volume waits, because a pod can delay the writes in its own volume. A trip report waits for no file.
 
 The action comes first because a trip must have an effect also with a slow disk. If step 3 fails, the agent stops. A running agent that cannot store its fence would accept an old directive after the next start.
 A crash between steps 1 and 3 loses the state change. After a directive, the operator sends the same directive again. After a trip, the agent serves the canary certificate again until the fuse trips a second time.
@@ -307,7 +309,7 @@ A replica is ready without a certificate. The first certificate needs a ready re
 | Mode | Note for a change |
 | :--- | :--- |
 | `EnvoySds` | The server has only the state-of-the-world protocol, because Envoy Gateway configures it. It answers only for resources that exist: Envoy rejects a response that lacks a requested resource. |
-| `ValenceCsiEphemeral` | Files change with the atomic writer pattern of the kubelet: a new directory, and then one rename of a symlink. A reader never sees a key and a certificate of different pairs. |
+| `ValenceCsiEphemeral` | Files change with the atomic writer pattern of the kubelet: a new directory, and then one rename of a symlink. A reader never sees a key and a certificate of different pairs. The pod can change the volume, see [below](#a-volume-that-the-pod-can-change). |
 | `ControlPlanePodCertificateRequest` | A denial is final for the kubelet. The signer therefore reads the pod and the policy from the API server and not from its cache. |
 | `ExistingCertificate` | The directive has no SDS plan, and the canary filter chain is a copy with other groups. |
 
@@ -319,5 +321,15 @@ A replica is ready without a certificate. The first certificate needs a ready re
 - `initial_fetch_timeout` keeps its default. A listener with its own certificate must not wait for the agent.
 - A change to this mode is not possible. The running pods would keep the certificate of Valence and stop its renewal without a sign. A native pod gets the volume or the Secret only at a start, so for pods the change from this mode is not possible either.
 - A change from this mode to `EnvoySds` is possible on a Gateway. The listener keeps its Secret until you change `certificateRefs`, and the `jsonPath` filters leave it alone until then.
+
+### A volume that the pod can change
+
+A container can write to a CSI volume, and the agent works in it as root. A read-only bind mount does not prevent this: the container runtime clears the flag when it mounts the volume read-write, and it cannot set the SELinux label on a read-only mount. The agent therefore trusts no name in the volume:
+
+- It opens the root of the mount, and then works relative to directory descriptors. It follows no link and creates each file with `O_EXCL`. The mode and the group are set on the descriptor.
+- It does not read the payload. To find a change, it compares with the last payload in memory. The first write after a start always replaces the payload.
+- It removes at most 1,024 entries of one directory and two levels below the root in one write. The tmpfs has 256 inodes.
+- Each write has its own thread, and no lock is held. Since Linux 6.19, a process with a delegation on a directory (`F_SETDELEG`) delays each change in it for `fs.lease-break-time`, 45 seconds by default. The pod needs no privilege for this.
+- After a failed write, the writer tries again every 10 seconds. The same applies to the socket after a restart of the agent.
 
 The check `CredentialReload` sets a fanotify mark on the file system before it rotates the certificate. A mark on the file system also sees an open through the bind mount of a container.
