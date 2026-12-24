@@ -181,6 +181,29 @@ func (c *cluster) rolledOut(t *testing.T, ns string, workloads ...string) {
 	}
 }
 
+// probePins compares the nodes that hold the pinned programs of the probe with all nodes or none.
+// Only the nodes of kind have a shell for the test.
+func (c *cluster) probePins(t *testing.T, want bool) {
+	t.Helper()
+	var nodes corev1.NodeList
+	if err := c.List(context.Background(), &nodes); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range nodes.Items {
+		if !strings.HasPrefix(n.Spec.ProviderID, "kind://") {
+			t.Log("not a kind cluster: the pins of the probe are not examined")
+			return
+		}
+		out, err := run(nil, "docker", "exec", n.Name, "find", "/sys/fs/bpf", "-path", "*/valence/links/*")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := out != ""; got != want {
+			t.Errorf("node %s has pinned links of the probe: %t, want %t\n%s", n.Name, got, want, out)
+		}
+	}
+}
+
 func eventually(t *testing.T, timeout time.Duration, what string, cond func() error) {
 	t.Helper()
 	var err error

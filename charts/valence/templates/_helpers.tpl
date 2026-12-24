@@ -85,8 +85,13 @@ imagePullSecrets: {{- toYaml . | nindent 0 }}
 {{- end -}}
 
 {{- define "valence.nodeScheduling" -}}
-{{- $root := index . 0 -}}{{- $c := index . 1 -}}
 priorityClassName: valence-node
+{{ include "valence.nodePlacement" . }}
+{{- end -}}
+
+{{/* (list $ .Values.<component>) */}}
+{{- define "valence.nodePlacement" -}}
+{{- $root := index . 0 -}}{{- $c := index . 1 -}}
 nodeSelector: {{- mergeOverwrite (dict "kubernetes.io/os" "linux") $c.nodeSelector | toYaml | nindent 2 }}
 {{- with $c.tolerations }}
 tolerations: {{- toYaml . | nindent 0 }}

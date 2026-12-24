@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -156,6 +157,48 @@ func TestCheckUninstall(t *testing.T) {
 			t.Setenv("KEEP_COMMAND", "helm rollback valence 3")
 			err := checkUninstall(context.Background(), fakeClient(t, tc.objs...))
 			if (err == nil) != (tc.want == "") || (err != nil && (!strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "helm rollback valence 3"))) {
+				t.Fatalf("got %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestWaitCleanup(t *testing.T) {
+	cleanupTimeout = 50 * time.Millisecond
+	ds := func(desired, ready int32) *appsv1.DaemonSet {
+		return &appsv1.DaemonSet{
+			ObjectMeta: metav1.ObjectMeta{Namespace: "valence-system", Name: "valence-probe-cleanup", Generation: 1},
+			Status:     appsv1.DaemonSetStatus{ObservedGeneration: 1, DesiredNumberScheduled: desired, NumberReady: ready},
+		}
+	}
+	pod := func(app, node string, ready corev1.ConditionStatus) *corev1.Pod {
+		return &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Namespace: "valence-system", Name: app + "-" + node, Labels: map[string]string{"app.kubernetes.io/name": app}},
+			Spec:       corev1.PodSpec{NodeName: node}, Status: corev1.PodStatus{Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: ready}}},
+		}
+	}
+	pending := pod("valence-probe-cleanup", "", corev1.ConditionFalse)
+	pending.Spec.Affinity = &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{
+		NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchFields: []corev1.NodeSelectorRequirement{{Key: "metadata.name", Operator: corev1.NodeSelectorOpIn, Values: []string{"full"}}}}},
+	}}}
+	unseen := ds(0, 0)
+	unseen.Status.ObservedGeneration = 0
+	clean := pod("valence-probe-cleanup", "a", corev1.ConditionTrue)
+	for name, tc := range map[string]struct {
+		objs []client.Object
+		want string
+	}{
+		"every node is clean":     {[]client.Object{ds(1, 1), clean, pod("valence-operator", "a", corev1.ConditionFalse)}, ""},
+		"no node has a probe":     {[]client.Object{ds(0, 0)}, ""},
+		"a node is down":          {[]client.Object{ds(2, 1), clean, pod("valence-probe-cleanup", "b", corev1.ConditionFalse)}, "these nodes: b\n"},
+		"a node is full":          {[]client.Object{ds(2, 1), clean, pending}, "these nodes: full\n"},
+		"a probe still runs":      {[]client.Object{ds(1, 1), clean, pod("valence-probe", "a", corev1.ConditionTrue)}, "these nodes: a\n"},
+		"no controller answers":   {[]client.Object{unseen}, "can still be attached"},
+		"the DaemonSet is absent": {nil, "not found"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := waitCleanup(context.Background(), fakeClient(t, tc.objs...))
+			if (err == nil) != (tc.want == "") || (err != nil && !strings.Contains(err.Error(), tc.want)) {
 				t.Fatalf("got %v, want %q", err, tc.want)
 			}
 		})

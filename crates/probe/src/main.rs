@@ -22,6 +22,10 @@ struct Args {
     /// CAP_PERFMON.
     #[arg(long)]
     deep_discovery: bool,
+    /// Detach the programs that an earlier probe left on the node, in place of the connection
+    /// sensor. The metrics port opens when this is done. The chart runs it after an uninstall.
+    #[arg(long, conflicts_with = "deep_discovery")]
+    detach: bool,
     /// bpffs directory for the pinned links and maps.
     #[arg(long, default_value = "/sys/fs/bpf/valence")]
     bpffs: PathBuf,
@@ -122,6 +126,9 @@ mod linux {
     }
 
     async fn run(a: Args) -> Result<(), BoxError> {
+        if a.detach {
+            return detach(a).await;
+        }
         // kube-rs uses the process provider; Valence channels set their own.
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let metrics = Arc::new(Metrics::new(a.node_name.clone()));
@@ -234,6 +241,21 @@ mod linux {
         .await;
         metrics.shutdown();
         finish(result)
+    }
+
+    async fn detach(a: Args) -> Result<(), BoxError> {
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+        probe::detach(&a.bpffs)?;
+        tracing::info!(bpffs = %a.bpffs.display(), "the programs are detached");
+        let listener = tokio::net::TcpListener::bind(a.metrics_address).await?;
+        loop {
+            tokio::select! {
+                _ = listener.accept() => {}
+                _ = term.recv() => break,
+            }
+        }
+        // A probe that was in its start during the first call can have pinned its links again.
+        Ok(probe::detach(&a.bpffs)?)
     }
 
     /// The deep discovery process. The default probe of the node keeps the connections, the

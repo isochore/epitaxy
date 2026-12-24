@@ -5,8 +5,8 @@
 Each section is the `--help` text of one binary. The Helm chart sets the flags that depend on the installation;
 add others with the `extraArgs` value of the component. See [Helm values](helm-values.md).
 
-`valence-operator create-signing-key`, `valence-operator create-engine-certificate` and
-`valence-operator check-uninstall` are subcommands without flags, which the Helm chart runs as hook Jobs.
+`valence-operator create-signing-key`, `valence-operator create-engine-certificate`,
+`valence-operator check-uninstall` and `valence-operator wait-cleanup` are subcommands without flags, which the Helm chart runs as hook Jobs.
 
 The Rust binaries read the log filter from the `RUST_LOG` environment variable (default `info`).
 All binaries export metrics as OTLP over gRPC when `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
@@ -249,6 +249,8 @@ Options:
           The host cgroup v2 root: the attach point and the tree that attribution walks [default: /host/sys/fs/cgroup]
       --deep-discovery
           Find certificates in the volumes and the TLS libraries of pods, in place of the connection sensor. It runs in a second DaemonSet with hostPID, CAP_SYS_PTRACE and CAP_PERFMON
+      --detach
+          Detach the programs that an earlier probe left on the node, in place of the connection sensor. The metrics port opens when this is done. The chart runs it after an uninstall
       --bpffs <BPFFS>
           bpffs directory for the pinned links and maps [default: /sys/fs/bpf/valence]
       --engine-address <ENGINE_ADDRESS>

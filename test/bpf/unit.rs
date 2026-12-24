@@ -1950,16 +1950,46 @@ fn production_load(_: &mut Rig) -> T {
         }
         let d = probe.guard_self_test().map_err(|e| e.to_string())?;
         println!("     kernel guard self-test: abort after {d:?}");
-        let res = split_hello_is_blocked(&probe, CG);
-        probe.unpin().map_err(|e| e.to_string())?;
-        res
+        split_hello_is_blocked(&probe, CG)
     })
     .join()
     .map_err(|_| "the load thread panicked".to_owned())
-    .flatten();
+    .flatten()
+    .and_then(|()| detach_after_the_probe(CG, PINS));
+    let _ = probe::detach(PINS.as_ref());
     let _ = std::fs::write(format!("/sys/fs/cgroup{orig}/cgroup.procs"), "0");
     let _ = std::fs::remove_dir(CG);
     res
+}
+
+/// The programs outlive their probe, and the cleanup after an uninstall detaches them without a
+/// capability.
+fn detach_after_the_probe(cgroup: &str, pins: &'static str) -> T {
+    use std::os::unix::fs::MetadataExt;
+    let id = std::fs::metadata(cgroup).map_err(|e| e.to_string())?.ino();
+    let attached = || {
+        libbpf_rs::query::LinkInfoIter::default()
+            .filter(|l| matches!(l.info, libbpf_rs::query::LinkTypeInfo::Cgroup(ref c) if c.cgroup_id == id))
+            .count()
+    };
+    eq!(attached(), 3);
+    std::thread::spawn(move || {
+        drop_to_caps(0)?;
+        probe::detach(pins.as_ref()).map_err(|e| e.to_string())?;
+        // A second call finds nothing to remove.
+        probe::detach(pins.as_ref()).map_err(|e| e.to_string())
+    })
+    .join()
+    .map_err(|_| "the cleanup thread panicked".to_owned())
+    .flatten()?;
+    check!(!std::path::Path::new(pins).exists());
+    // The kernel frees the links in a work queue.
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while attached() != 0 && std::time::Instant::now() < end {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    eq!(attached(), 0);
+    Ok(())
 }
 
 /// Loads the uprobe object with the capabilities of deep discovery and reads the certificate that

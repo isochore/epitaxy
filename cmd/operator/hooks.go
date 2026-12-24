@@ -16,13 +16,16 @@ import (
 	"fmt"
 	"math/big"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/wait"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -41,13 +44,20 @@ const (
 	// Only helm upgrade renews this certificate, so it lives as long as the internal CA of a full
 	// installation.
 	engineLifetime = 87600 * time.Hour
+
+	cleanupDaemonSet = "valence-probe-cleanup"
 )
+
+// cleanupTimeout is shorter than the default timeout of helm, so that the message of the Job is in
+// the output.
+var cleanupTimeout = 3 * time.Minute
 
 // hooks are the subcommands that the Helm chart runs as hook Jobs.
 var hooks = map[string]func(context.Context, client.Client) error{
 	"create-signing-key":        createSigningKey,
 	"create-engine-certificate": createEngineCertificate,
 	"check-uninstall":           checkUninstall,
+	"wait-cleanup":              waitCleanup,
 }
 
 func runHook(f func(context.Context, client.Client) error) error {
@@ -252,4 +262,70 @@ func checkUninstall(ctx context.Context, c client.Client) error {
 	// The refusal leaves the release in status uninstalling, and helm upgrade then finds no deployed release.
 	return fmt.Errorf("delete the policies first, then restart the pods without the volume, and uninstall again; still in use:\n  %s%s\nto keep Valence instead, run: %s",
 		strings.Join(blockers, "\n  "), more, os.Getenv("KEEP_COMMAND"))
+}
+
+// waitCleanup waits until the eBPF programs of the probe are detached on every node. A node that is
+// down keeps its programs, so the error names it.
+func waitCleanup(ctx context.Context, c client.Client) error {
+	var nodes []string
+	var last error
+	err := wait.PollUntilContextTimeout(ctx, time.Second, cleanupTimeout, true, func(ctx context.Context) (bool, error) {
+		var done bool
+		done, nodes, last = cleaned(ctx, c)
+		return done, nil
+	})
+	if err == nil {
+		return nil
+	}
+	if last != nil {
+		return fmt.Errorf("read the state of the cleanup: %w", last)
+	}
+	return fmt.Errorf("the uninstall is complete, but the eBPF programs of Valence can still be attached on these nodes: %s\n"+
+		"DaemonSet %s stays and detaches them when the node is back; then delete it: kubectl -n %s delete daemonset %s",
+		strings.Join(nodes, ", "), cleanupDaemonSet, admission.Namespace, cleanupDaemonSet)
+}
+
+// cleaned reports whether the cleanup is complete, and the nodes where it is not. A probe that
+// still runs can attach its programs again.
+func cleaned(ctx context.Context, c client.Client) (bool, []string, error) {
+	var ds appsv1.DaemonSet
+	if err := c.Get(ctx, client.ObjectKey{Namespace: admission.Namespace, Name: cleanupDaemonSet}, &ds); err != nil {
+		return false, nil, err
+	}
+	var pods corev1.PodList
+	if err := c.List(ctx, &pods, client.InNamespace(admission.Namespace)); err != nil {
+		return false, nil, err
+	}
+	var nodes []string
+	for _, p := range pods.Items {
+		app := p.Labels["app.kubernetes.io/name"]
+		ready := slices.ContainsFunc(p.Status.Conditions, func(c corev1.PodCondition) bool {
+			return c.Type == corev1.PodReady && c.Status == corev1.ConditionTrue
+		})
+		if app == "valence-probe" || app == cleanupDaemonSet && !ready {
+			nodes = append(nodes, podNode(&p))
+		}
+	}
+	slices.Sort(nodes)
+	nodes = slices.Compact(nodes)
+	s := ds.Status
+	return s.ObservedGeneration >= ds.Generation && s.NumberReady >= s.DesiredNumberScheduled && len(nodes) == 0, nodes, nil
+}
+
+// podNode returns the node of a DaemonSet pod. A pod that waits for a place has the node only in
+// its affinity.
+func podNode(p *corev1.Pod) string {
+	if p.Spec.NodeName != "" {
+		return p.Spec.NodeName
+	}
+	if a := p.Spec.Affinity; a != nil && a.NodeAffinity != nil && a.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution != nil {
+		for _, t := range a.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution.NodeSelectorTerms {
+			for _, f := range t.MatchFields {
+				if f.Key == metav1.ObjectNameField && len(f.Values) == 1 {
+					return f.Values[0]
+				}
+			}
+		}
+	}
+	return p.Name
 }

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -108,8 +109,45 @@ func TestInventoryOnly(t *testing.T) {
 		if err := install("--set=inventoryOnly=false,cbom.ociRepository=registry.example.com/valence"); err == nil || !strings.Contains(err.Error(), "needs Kubernetes 1.36") {
 			t.Errorf("the full installation on Kubernetes 1.%d: got %v", minor, err)
 		}
+		silentNode(t, c, summary)
+		c.probePins(t, true)
+		helm(t, "uninstall", "valence", "--namespace", system, "--wait", "--timeout", "5m")
+		c.probePins(t, false)
 		return
 	}
 	platform.install(t)
 	inventory(t, platform.in(t, "e2e-inventory"))
+}
+
+// silentNode stops the probes. The summary must name the node that nobody observes, and the time
+// without evidence of a classical caller must start again after the gap.
+func silentNode(t *testing.T, c *cluster, summary func() (v1alpha1.WorkloadCryptoSummaryStatus, error)) {
+	evidence := func(want string, ok func(*v1alpha1.CallerEvidence) bool) *v1alpha1.CallerEvidence {
+		t.Helper()
+		var e *v1alpha1.CallerEvidence
+		eventually(t, 5*time.Minute, want, func() error {
+			s, err := summary()
+			if err != nil {
+				return err
+			}
+			if e = s.CallerEvidence; e == nil || !ok(e) {
+				return fmt.Errorf("caller evidence %+v", e)
+			}
+			return nil
+		})
+		return e
+	}
+	node := c.kubectl(t, "get", "pod", "-n", c.ns, "-l", "app=server", "-o", "jsonpath={.items[0].spec.nodeName}")
+	selector := func(op string) {
+		c.kubectl(t, "patch", "daemonset", "valence-probe", "-n", system, "--type=json",
+			`-p=[{"op": "`+op+`", "path": "/spec/template/spec/nodeSelector/valence-e2e~1none", "value": "true"}]`)
+	}
+	selector("add")
+	evidence("the summary names the silent node", func(e *v1alpha1.CallerEvidence) bool { return slices.Contains(e.UnobservedNodes, node) })
+	back := time.Now()
+	selector("remove")
+	e := evidence("the node is observed again", func(e *v1alpha1.CallerEvidence) bool { return len(e.UnobservedNodes) == 0 })
+	if e.LastGap == nil || e.LastGap.Time.Before(back.Add(-time.Minute)) {
+		t.Errorf("last gap %v, want the end of the silence after %s", e.LastGap, back.Format(time.RFC3339))
+	}
 }

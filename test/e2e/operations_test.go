@@ -344,7 +344,9 @@ func uninstall(t *testing.T, c *cluster) {
 	}
 	c.kubectl(t, "delete", "deployment", "--all", "-n", c.ns, "--timeout=120s")
 	c.kubectl(t, "wait", "--for=delete", "pod", "--all", "-n", c.ns, "--timeout=120s")
+	c.probePins(t, true)
 	eventually(t, time.Minute, "helm uninstall", uninstall)
+	c.probePins(t, false)
 
 	eventually(t, time.Minute, "the garbage collector removes what the operator created", func() error {
 		out, err := c.try("get", "mutatingwebhookconfigurations,validatingwebhookconfigurations,apiservices", "-o", "name")
@@ -358,19 +360,23 @@ func uninstall(t *testing.T, c *cluster) {
 		}
 		return nil
 	})
-	var pods corev1.PodList
-	if err := c.List(context.Background(), &pods, client.InNamespace(system)); err != nil {
-		t.Fatal(err)
-	}
-	for _, p := range pods.Items {
-		if p.DeletionTimestamp == nil {
-			t.Errorf("pod %s stayed", p.Name)
+	eventually(t, time.Minute, "no pod stays", func() error {
+		var pods corev1.PodList
+		if err := c.List(context.Background(), &pods, client.InNamespace(system)); err != nil {
+			return err
 		}
-	}
+		for _, p := range pods.Items {
+			if p.DeletionTimestamp == nil {
+				return fmt.Errorf("pod %s", p.Name)
+			}
+		}
+		return nil
+	})
 	// Namespace deletion needs complete discovery, and pod creation needs a working admission chain.
 	allowed(t, "a Deployment after the uninstall", c.create(t, "workload.yaml", map[string]any{"Name": "after", "Namespace": c.ns}))
 	c.rolledOut(t, c.ns, "deployment/after")
 	c.kubectl(t, "delete", "namespace", c.ns, "--timeout=60s")
+	c.probePins(t, false)
 	c.kubectl(t, "get", "crd", "cryptomigrationpolicies.valence.isochore.github.io", "workloadcryptosummaries.valence.isochore.github.io", "cryptosunsetrules.valence.isochore.github.io")
 
 	c.install(t)

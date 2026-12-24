@@ -111,3 +111,12 @@ valence-create-signing-key rbac valence-system get secrets/valence-cbom-signing
 # Runs once before an uninstall.
 valence-check-uninstall rbac cluster get,list,watch pods
 valence-check-uninstall rbac cluster get,list,watch cryptomigrationpolicies.valence.isochore.github.io
+
+# Runs on each node after an uninstall and removes the pins of the probe. It has no API token.
+valence-probe-cleanup cleanup not-restricted
+valence-probe-cleanup cleanup seccomp RuntimeDefault
+valence-probe-cleanup cleanup apparmor Unconfined
+valence-probe-cleanup cleanup selinux spc_t
+valence-probe-cleanup cleanup hostPath /sys/fs/bpf rw
+valence-wait-cleanup rbac valence-system get daemonsets.apps/valence-probe-cleanup
+valence-wait-cleanup rbac valence-system list pods

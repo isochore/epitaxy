@@ -313,8 +313,9 @@ func TestPods(t *testing.T) {
 	for name, args := range configs {
 		t.Run(name, func(t *testing.T) {
 			objs := render(t, args...)
-			policies := map[string]bool{}
+			policies, hooks := map[string]bool{}, map[string]bool{}
 			for _, u := range objs {
+				hooks[u.GetName()] = hooks[u.GetName()] || u.GetAnnotations()["helm.sh/hook"] != ""
 				switch u.GetKind() {
 				case "NetworkPolicy":
 					policies[as[networkingv1.NetworkPolicy](t, u).Spec.PodSelector.MatchLabels["app.kubernetes.io/name"]] = true
@@ -323,12 +324,12 @@ func TestPods(t *testing.T) {
 				}
 			}
 			pods := podTemplates(t, objs)
-			if want := map[string]int{"minimal": 7, "every option": 8, "inventory only": 3}[name]; len(pods) != want {
-				t.Fatalf("%d pod templates, want %d: the five components, two hooks and deep discovery when it is on; inventory only has the probe, the engine and one hook", len(pods), want)
+			if want := map[string]int{"minimal": 9, "every option": 10, "inventory only": 5}[name]; len(pods) != want {
+				t.Fatalf("%d pod templates, want %d: the five components, four hooks and deep discovery when it is on; inventory only has the probe, the engine and three hooks", len(pods), want)
 			}
 			for name, s := range pods {
-				hook := s.RestartPolicy == corev1.RestartPolicyNever
-				if !hook && (s.PriorityClassName == "" || !policies[name]) {
+				// A hook can run when the release has no other object.
+				if hooks[name] && s.PriorityClassName != "" || !hooks[name] && (s.PriorityClassName == "" || !policies[name]) {
 					t.Errorf("%s: priority class %q, NetworkPolicy %t", name, s.PriorityClassName, policies[name])
 				}
 				for _, c := range s.Containers {
@@ -350,8 +351,8 @@ func TestInventoryOnly(t *testing.T) {
 		args []string
 		jobs string
 	}{
-		{configs["inventory only"], "Job/valence-create-engine-certificate"},
-		{append(slices.Clone(configs["minimal"]), configs["inventory only"]...), "Job/valence-create-engine-certificate Job/valence-create-signing-key"},
+		{configs["inventory only"], "Job/valence-create-engine-certificate Job/valence-wait-cleanup"},
+		{append(slices.Clone(configs["minimal"]), configs["inventory only"]...), "Job/valence-create-engine-certificate Job/valence-create-signing-key Job/valence-wait-cleanup"},
 	} {
 		var got []string
 		for _, u := range render(t, tc.args...) {
@@ -362,7 +363,7 @@ func TestInventoryOnly(t *testing.T) {
 			}
 		}
 		slices.Sort(got)
-		want := "CustomResourceDefinition/workloadcryptosummaries.valence.isochore.github.io DaemonSet/valence-probe Deployment/valence-cbom-engine " + tc.jobs + " Service/valence-cbom-engine"
+		want := "CustomResourceDefinition/workloadcryptosummaries.valence.isochore.github.io DaemonSet/valence-probe DaemonSet/valence-probe-cleanup Deployment/valence-cbom-engine " + tc.jobs + " Service/valence-cbom-engine"
 		if s := strings.Join(got, " "); s != want {
 			t.Errorf("%v renders\n%s\nwant\n%s", tc.args, s, want)
 		}

@@ -45,3 +45,12 @@ valence-create-engine-certificate rbac valence-system get,update secrets/valence
 valence-create-engine-certificate rbac valence-system get,update secrets/valence-cbom-engine-ca
 valence-create-engine-certificate rbac valence-system get,update configmaps/valence-cbom-engine-tls
 valence-create-engine-certificate rbac valence-system get,update configmaps/valence-cbom-engine-ca
+
+# Runs on each node after an uninstall and removes the pins of the probe. It has no API token.
+valence-probe-cleanup cleanup not-restricted
+valence-probe-cleanup cleanup seccomp RuntimeDefault
+valence-probe-cleanup cleanup apparmor Unconfined
+valence-probe-cleanup cleanup selinux spc_t
+valence-probe-cleanup cleanup hostPath /sys/fs/bpf rw
+valence-wait-cleanup rbac valence-system get daemonsets.apps/valence-probe-cleanup
+valence-wait-cleanup rbac valence-system list pods

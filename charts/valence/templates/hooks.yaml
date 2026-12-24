@@ -1,25 +1,31 @@
 {{- /* SPDX-License-Identifier: Apache-2.0 */ -}}
 {{- $install := "pre-install,pre-upgrade" }}
-{{- $jobs := list }}
+{{- $create := dict "apiGroups" (list "") "resources" (list "secrets" "configmaps") "verbs" (list "create") }}
+{{- $jobs := list (dict "name" "valence-wait-cleanup" "command" "wait-cleanup" "hook" "post-delete" "retries" 0
+  "rules" (list
+    (dict "apiGroups" (list "apps") "resources" (list "daemonsets") "resourceNames" (list "valence-probe-cleanup") "verbs" (list "get"))
+    (dict "apiGroups" (list "") "resources" (list "pods") "verbs" (list "list")))) }}
 {{- if .Values.cbom.ociRepository }}
 {{- $jobs = append $jobs (dict "name" "valence-signing-key" "command" "create-signing-key" "hook" $install "retries" 2
-  "rule" (dict "resources" (list "secrets") "resourceNames" (list "valence-cbom-signing") "verbs" (list "get"))) }}
+  "rules" (list $create (dict "apiGroups" (list "") "resources" (list "secrets") "resourceNames" (list "valence-cbom-signing") "verbs" (list "get")))) }}
 {{- end }}
 {{- if .Values.inventoryOnly }}
 {{- $jobs = append $jobs (dict "name" "valence-engine-certificate" "command" "create-engine-certificate" "hook" $install "retries" 2
-  "rule" (dict "resources" (list "secrets" "configmaps") "resourceNames" (list "valence-cbom-engine-tls" "valence-cbom-engine-ca") "verbs" (list "get" "update"))) }}
+  "rules" (list $create (dict "apiGroups" (list "") "resources" (list "secrets" "configmaps") "resourceNames" (list "valence-cbom-engine-tls" "valence-cbom-engine-ca") "verbs" (list "get" "update")))) }}
 {{- else }}
 {{- $jobs = append $jobs (dict "name" "valence-probe" "command" "check-uninstall" "hook" "pre-delete" "retries" 0) }}
 {{- end }}
 {{- range $jobs }}
-{{- if .rule }}
+{{- if .rules }}
 ---
 {{- if eq .command "create-signing-key" }}
 # Creates the CBOM signing key when Secret valence-cbom-signing does not exist, so the private
 # key is never in the values or in the release Secret. Create the Secret with key key.pem first to
 # use your own key. An uninstall keeps the key, because it verifies the published documents.
-{{- else }}
+{{- else if eq .command "create-engine-certificate" }}
 # Creates the serving certificate of the engine, which cert-manager does in a full installation.
+{{- else }}
+# Waits until DaemonSet valence-probe-cleanup is ready on every node, and names the nodes that are not.
 {{- end }}
 apiVersion: v1
 kind: ServiceAccount
@@ -42,14 +48,7 @@ metadata:
     helm.sh/hook: {{ .hook }}
     helm.sh/hook-weight: "-10"
     helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
-rules:
-- apiGroups: [""]
-  resources: [secrets, configmaps]
-  verbs: [create]
-- apiGroups: [""]
-  resources: {{ toJson .rule.resources }}
-  resourceNames: {{ toJson .rule.resourceNames }}
-  verbs: {{ toJson .rule.verbs }}
+rules: {{- toYaml .rules | nindent 0 }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

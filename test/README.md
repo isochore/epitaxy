@@ -91,9 +91,10 @@ Do not write a second test for a behaviour in these tables. Extend the test that
 | A new proxy waits for its certificate while the operator is away | `operator-outage` | `make e2e E2E_RUN=operator-outage` |
 | The leaders and the node pods stop during a canary | `failover` | `make e2e E2E_RUN=failover` |
 | `helm upgrade` during a canary | `upgrade` | `make e2e E2E_RUN=upgrade` |
-| `helm uninstall` leaves nothing that answers for a deleted Service, and a new install adopts the CRDs | `uninstall` | `make e2e E2E_RUN=uninstall` |
+| `helm uninstall` leaves nothing that answers for a deleted Service and no eBPF program on a node, and a new install adopts the CRDs | `uninstall` | `make e2e E2E_RUN=uninstall` |
 | Istio Ambient carries the traffic of a workload | `ambient` | `make e2e E2E_RUN=ambient` |
 | `inventoryOnly=true` on the oldest Kubernetes, without cert-manager and without a registry: the summary names the classical caller, a policy is refused, and the renewal of the certificate and a new leader keep the caller | `TestInventoryOnly` | `make test-inventory-kind` |
+| A node without a probe is in the summary, and restarts the time without a classical caller | `TestInventoryOnly` | `make test-inventory-kind` |
 | The change from `inventoryOnly=true` to the full installation | `TestInventoryOnly` | `make test-inventory-kind` |
 
 ## Performance

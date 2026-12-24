@@ -130,6 +130,8 @@ kubectl delete crd workloadcryptosummaries.valence.isochore.github.io
 kubectl delete namespace valence-system
 ```
 
+The uninstall also detaches the eBPF programs on each node. See [Programs on the nodes](#programs-on-the-nodes) when it reports a node.
+
 `helm uninstall` keeps the CRD with all summaries, and the objects that the hook Jobs created.
 With a registry, save the ConfigMap `valence-cbom-signing-pub` before you delete the namespace. Without this public key, nobody can verify the published documents.
 
@@ -327,6 +329,27 @@ to keep Valence instead, run: helm rollback valence 1 --namespace valence-system
 ```
 
 Helm 4 prints the list as one log line with `\n` between the entries, and then the error `Job Failed`. Helm marks the release as `uninstalling` at this point, but nothing is removed. To keep Valence, run the `helm rollback` command from the message.
+
+### Programs on the nodes
+
+The eBPF programs of the probe stay attached when a probe stops, because an upgrade must have no gap. After the uninstall of both installations, the DaemonSet `valence-probe-cleanup` detaches them on each node. `helm uninstall` waits up to three minutes for it.
+
+When a node is down, the uninstall is complete, but Helm reports an error. The log of the Job `valence-wait-cleanup` names the node. The DaemonSet then stays, and detaches the programs when the node is back. Delete it after that, and before you install Valence again:
+
+```sh
+kubectl -n valence-system get pods -l app.kubernetes.io/name=valence-probe-cleanup -o wide
+kubectl -n valence-system delete daemonset valence-probe-cleanup
+```
+
+`helm uninstall --no-hooks` does not detach the programs. A node that left the selection of `probe.nodeSelector` before the uninstall also keeps them. A restart of the node removes them, and this command on the node does the same:
+
+```sh
+sudo rm -r /sys/fs/bpf/valence
+```
+
+Attached programs without a probe use some CPU time for each packet, and send nothing. The kernel guard of a policy with a floor also stays active.
+
+### Objects that stay
 
 These objects stay after an uninstall, because a mistake would lose data:
 

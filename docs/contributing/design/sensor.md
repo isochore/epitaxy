@@ -14,7 +14,7 @@ The constants are in `bpf/tls.h`, `bpf/sensor.bpf.c` and `bpf/abi.h`. This page 
 The three sensor programs attach to the root cgroup with BPF links in multi-attach mode, so programs of a CNI continue to run.
 The loader pins the links and the maps below `/sys/fs/bpf/valence`. Three rules follow.
 
-- The hooks continue after the probe exits. An upgrade replaces the program behind a pinned link, so no packet passes without a hook.
+- The hooks continue after the probe exits. An upgrade replaces the program behind a pinned link, so no packet passes without a hook. After an uninstall, `valence-probe --detach` runs on each node and removes the pins. The kernel then detaches the programs.
 - The map directory has the ABI version in its name. A layout change needs a new version. The loader removes the maps of other versions.
 - The loader clears old entries of `cgroup_skip`. Otherwise the entries of earlier probe pods fill the pinned map.
 

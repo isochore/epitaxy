@@ -412,7 +412,7 @@ impl Probe {
         }
         let root = self.pin_root.clone();
         drop(self);
-        remove_dir_if_exists(&root)
+        detach(&root)
     }
 
     /// The pin root of this probe.
@@ -427,6 +427,16 @@ fn not_found_ok(e: libbpf_rs::Error) -> libbpf_rs::Result<()> {
     } else {
         Err(e)
     }
+}
+
+/// Removes the pins of a probe that does not run any more, which detaches its programs. It needs
+/// root and no capability. Other files in `pin_root` stay, because it can be a shared directory.
+pub fn detach(pin_root: &Path) -> Result<()> {
+    for dir in ["links", "maps"] {
+        remove_dir_if_exists(&pin_root.join(dir))?;
+    }
+    let _ = fs::remove_dir(pin_root);
+    Ok(())
 }
 
 pub(crate) fn remove_dir_if_exists(path: &Path) -> Result<()> {
