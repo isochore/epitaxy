@@ -13,19 +13,19 @@ const body = (markdown) => convert(page, `# Title\n${markdown}`).split('---\n')[
 test('the page gets its title and the link to its source', () => {
   assert.equal(
     convert(page, '<!-- Generated. -->\n\n# The `probe`: "one"\n\nText\n'),
-    '---\ntitle: "The probe: \\"one\\""\neditUrl: https://github.com/isochore/valence/edit/main/docs/concepts/rollout.md\n---\n\nText\n',
+    '---\ntitle: "The probe: \\"one\\""\neditUrl: https://github.com/isochore/epitaxy/edit/main/docs/concepts/rollout.md\n---\n\nText\n',
   );
   assert.throws(() => convert(page, 'Text\n'), /does not start with an H1/);
 });
 
 test('links go to the site or to the repository', () => {
   for (const [source, target] of [
-    ['sensor.md', '/valence/concepts/sensor/'],
-    ['sensor.md#outcomes', '/valence/concepts/sensor/#outcomes'],
-    ['../README.md#reference', '/valence/docs/#reference'],
-    ['../contributing/design/README.md', '/valence/contributing/design/'],
-    ['../../SECURITY.md', 'https://github.com/isochore/valence/blob/main/SECURITY.md'],
-    ['../../config/samples/', 'https://github.com/isochore/valence/tree/main/config/samples'],
+    ['sensor.md', '/epitaxy/concepts/sensor/'],
+    ['sensor.md#outcomes', '/epitaxy/concepts/sensor/#outcomes'],
+    ['../README.md#reference', '/epitaxy/docs/#reference'],
+    ['../contributing/design/README.md', '/epitaxy/contributing/design/'],
+    ['../../SECURITY.md', 'https://github.com/isochore/epitaxy/blob/main/SECURITY.md'],
+    ['../../config/samples/', 'https://github.com/isochore/epitaxy/tree/main/config/samples'],
     ['#stages', '#stages'],
     ['https://example.com/a.md', 'https://example.com/a.md'],
   ]) {
@@ -64,12 +64,12 @@ test('the check finds broken links, broken anchors and external files', (t) => {
     writeFileSync(join(dist, 'index.html'), html);
     return check(dist);
   };
-  assert.deepEqual(run('<a href="/valence/a/#one">a</a> <a class="x" href="https://example.com/">b</a> &lt;a href="/none">'), []);
+  assert.deepEqual(run('<a href="/epitaxy/a/#one">a</a> <a class="x" href="https://example.com/">b</a> &lt;a href="/none">'), []);
   for (const html of [
-    '<a href="/valence/b/">a</a>',
+    '<a href="/epitaxy/b/">a</a>',
     '<a href="/a/">a</a>',
     '<a href="a.md">a</a>',
-    '<a href="/valence/a/#two">a</a>',
+    '<a href="/epitaxy/a/#two">a</a>',
     '<script type="module" src="https://example.com/a.js"></script>',
     '<link rel="stylesheet" href="https://example.com/a.css">',
   ]) assert.equal(run(html).length, 1, html);

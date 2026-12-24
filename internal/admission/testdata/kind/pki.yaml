@@ -69,7 +69,7 @@ spec:
         projected:
           sources:
           - podCertificate:
-              signerName: valence.isochore.github.io/workload
+              signerName: epitaxy.isochore.github.io/workload
               keyType: ECDSAP256
               maxExpirationSeconds: 3600
               keyPath: tls.key
@@ -93,7 +93,7 @@ spec:
     projected:
       sources:
       - podCertificate:
-          signerName: valence.isochore.github.io/workload
+          signerName: epitaxy.isochore.github.io/workload
           keyType: ECDSAP256
           credentialBundlePath: bundle.pem
 ---
@@ -115,6 +115,6 @@ spec:
     projected:
       sources:
       - clusterTrustBundle:
-          signerName: valence.isochore.github.io/workload
-          labelSelector: {matchLabels: {valence.isochore.github.io/policy-namespace: pki}}
+          signerName: epitaxy.isochore.github.io/workload
+          labelSelector: {matchLabels: {epitaxy.isochore.github.io/policy-namespace: pki}}
           path: ca.crt

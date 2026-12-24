@@ -36,7 +36,7 @@ var CRDs = []struct{ URL, SHA256 string }{
 }
 
 // OperatorUser is the identity that the operator RBAC binds to in envtest.
-const OperatorUser = "system:serviceaccount:valence-system:valence-operator"
+const OperatorUser = "system:serviceaccount:epitaxy-system:epitaxy-operator"
 
 func repoRoot() string {
 	_, file, _, _ := runtime.Caller(0)
@@ -63,7 +63,7 @@ func Download(url, sha string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	dir = filepath.Join(dir, "valence", "downloads")
+	dir = filepath.Join(dir, "epitaxy", "downloads")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
@@ -105,8 +105,8 @@ type Env struct {
 	Operator *rest.Config // the operator user with the generated RBAC of config/rbac
 }
 
-// Start runs envtest with the Valence CRDs, the pinned released CRDs and a
-// LiveCBOM CRD that stands in for the aggregated API of valence-apiserver.
+// Start runs envtest with the Epitaxy CRDs, the pinned released CRDs and a
+// LiveCBOM CRD that stands in for the aggregated API of epitaxy-apiserver.
 // Each configure function can change the environment before it starts.
 func Start(ctx context.Context, configure ...func(*envtest.Environment)) (*Env, error) {
 	paths, err := Fetch()
@@ -142,7 +142,7 @@ func (e *Env) bindOperatorRBAC(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := c.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "valence-system"}}); err != nil {
+	if err := c.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "epitaxy-system"}}); err != nil {
 		return err
 	}
 	b, err := os.ReadFile(filepath.Join(repoRoot(), "config", "rbac", "role.yaml"))
@@ -164,16 +164,16 @@ func (e *Env) bindOperatorRBAC(ctx context.Context) error {
 	subject := []rbacv1.Subject{{Kind: rbacv1.UserKind, APIGroup: rbacv1.GroupName, Name: OperatorUser}}
 	for _, o := range []client.Object{
 		&rbacv1.ClusterRoleBinding{
-			ObjectMeta: metav1.ObjectMeta{Name: "valence-operator"},
-			RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "valence-operator"}, Subjects: subject,
+			ObjectMeta: metav1.ObjectMeta{Name: "epitaxy-operator"},
+			RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "epitaxy-operator"}, Subjects: subject,
 		},
 		&rbacv1.ClusterRoleBinding{
-			ObjectMeta: metav1.ObjectMeta{Name: "valence-operator-workloads"},
-			RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "valence-operator-workloads"}, Subjects: subject,
+			ObjectMeta: metav1.ObjectMeta{Name: "epitaxy-operator-workloads"},
+			RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "epitaxy-operator-workloads"}, Subjects: subject,
 		},
 		&rbacv1.RoleBinding{
-			ObjectMeta: metav1.ObjectMeta{Name: "valence-operator", Namespace: "valence-system"},
-			RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: "valence-operator"}, Subjects: subject,
+			ObjectMeta: metav1.ObjectMeta{Name: "epitaxy-operator", Namespace: "epitaxy-system"},
+			RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: "epitaxy-operator"}, Subjects: subject,
 		},
 	} {
 		if err := c.Create(ctx, o); err != nil {

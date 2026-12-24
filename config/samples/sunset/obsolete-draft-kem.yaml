@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Template. No framework sets a date for the pre-standard Kyber codepoints,
 # so the rule has no notAfter and applies as soon as you confirm it.
-apiVersion: valence.isochore.github.io/v1alpha1
+apiVersion: epitaxy.isochore.github.io/v1alpha1
 kind: CryptoSunsetRule
 metadata:
   name: obsolete-draft-kem

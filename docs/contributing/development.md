@@ -51,49 +51,49 @@ Keep protoc-gen-go at the version of `google.golang.org/protobuf` in the root `g
 | `make test-bpf` | Run the eBPF unit tests, the real-socket integration tests and the fuzz replay, as root, in the VM or on Linux. |
 | `make test-kernels` | Run the eBPF unit tests on Linux 5.15, 6.1, 6.6, 6.12, 6.18 and 7.2 in QEMU guests. |
 | `make vuln` | Run govulncheck on the Go module and cargo-audit on `Cargo.lock`. |
-| `make image-apiserver` | Build the image `valence-apiserver:dev` in the VM. `APISERVER_IMAGE` sets another tag. |
-| `make test-apiserver-kind` | Build the image, create the kind cluster `APISERVER_KIND_CLUSTER` (default `valence-apiserver-e2e`), run the aggregation tests of `valence-apiserver` and delete the cluster. It also checks the CBOM publication contract against cosign `COSIGN_VERSION`, which it downloads into `bin/` and checks against a pinned SHA-256. |
+| `make image-apiserver` | Build the image `epitaxy-apiserver:dev` in the VM. `APISERVER_IMAGE` sets another tag. |
+| `make test-apiserver-kind` | Build the image, create the kind cluster `APISERVER_KIND_CLUSTER` (default `epitaxy-apiserver-e2e`), run the aggregation tests of `epitaxy-apiserver` and delete the cluster. It also checks the CBOM publication contract against cosign `COSIGN_VERSION`, which it downloads into `bin/` and checks against a pinned SHA-256. |
 | `make reference-peers-images` | Build `reference-ca:dev` and `reference-peer:dev` in the VM. The peer image runs the peer unit tests. |
-| `make test-reference-peers` | Build the images, run the `test/reference-peers` Go tests with real handshakes, run the kind suite in the cluster `valence-reference-peers-e2e` and delete it. See `test/reference-peers/README.md`. |
+| `make test-reference-peers` | Build the images, run the `test/reference-peers` Go tests with real handshakes, run the kind suite in the cluster `epitaxy-reference-peers-e2e` and delete it. See `test/reference-peers/README.md`. |
 | `make fuzz FUZZ_SECONDS=600` | Run each `crates/wire` fuzz target for that time (default 60 s), seeded from the fixtures. Add `-j4` to run the four targets in parallel. Findings go to `crates/wire/fuzz/artifacts/`. |
-| `make test-chart` | Lint the Helm chart, validate the rendered objects with kubeconform, and compare the rendered privileges with `charts/valence/testdata/privileges*.txt`. |
-| `make e2e` | Build all images, create the kind cluster `E2E_CLUSTER` (default `valence-e2e`) with a registry, install the prerequisites and the chart, and run the scenarios of `test/e2e`. The cluster stays for the next run. See "End-to-end tests". |
+| `make test-chart` | Lint the Helm chart, validate the rendered objects with kubeconform, and compare the rendered privileges with `charts/epitaxy/testdata/privileges*.txt`. |
+| `make e2e` | Build all images, create the kind cluster `E2E_CLUSTER` (default `epitaxy-e2e`) with a registry, install the prerequisites and the chart, and run the scenarios of `test/e2e`. The cluster stays for the next run. See "End-to-end tests". |
 | `make e2e-images` | Build the images of `make e2e` with the registry `E2E_REGISTRY` and the tag `E2E_TAG` in their names. |
 | `make e2e-down` | Delete the cluster and the registry of `make e2e`. |
-| `make test-inventory-kind` | Build all images, install the chart with `inventoryOnly=true` in the kind cluster `INVENTORY_KIND_CLUSTER` (default `valence-inventory-e2e`), first on Kubernetes 1.33 and then on 1.37, where the test changes to the full installation. It deletes the cluster. Do not run it at the same time as `make e2e`, because both registries use the port `E2E_REGISTRY_PORT`. |
+| `make test-inventory-kind` | Build all images, install the chart with `inventoryOnly=true` in the kind cluster `INVENTORY_KIND_CLUSTER` (default `epitaxy-inventory-e2e`), first on Kubernetes 1.33 and then on 1.37, where the test changes to the full installation. It deletes the cluster. Do not run it at the same time as `make e2e`, because both registries use the port `E2E_REGISTRY_PORT`. |
 | `make website` | Build the website of `docs/` in `website/dist`, and fail for a broken link or anchor. |
 | `make website-dev` | Serve the website on a local port, and load a page again when its file in `docs/` changes. |
-| `make lima-up` | Create or start the VM `valence-dev`. |
+| `make lima-up` | Create or start the VM `epitaxy-dev`. |
 | `make lima-shell` | Open a shell in the VM, in the repository directory. |
 | `make lima-down` | Stop the VM. |
 | `make vm-run CMD='...'` | Run a command in the VM on macOS, or directly on Linux. |
-| `make operator-image` | Build the `valence-operator` image in the VM (`OPERATOR_IMAGE`, default `valence-operator:dev`). |
-| `make kind-smoke` | Run the operator kind smoke test in the VM: Envoy Gateway v1.10.1 and cert-manager v1.22.0 in cluster `valence-operator-smoke`. Set `VALENCE_KEEP_KIND=1` to keep the cluster. |
-| `make agent-protos` | Download the pinned CSI proto of `valence-credential-agent` again. |
-| `make agent-image` | Build the `valence-credential-agent` image in the VM. |
-| `make cbom-schema` | Check the golden CycloneDX documents of `valence-cbom-engine` and validate them against the CycloneDX 1.7.2 JSON schema in `crates/cbom/schema/`, which the test pins by SHA-256. `UPDATE_GOLDEN=1 cargo test -p cbom golden` rewrites the documents. |
+| `make operator-image` | Build the `epitaxy-operator` image in the VM (`OPERATOR_IMAGE`, default `epitaxy-operator:dev`). |
+| `make kind-smoke` | Run the operator kind smoke test in the VM: Envoy Gateway v1.10.1 and cert-manager v1.22.0 in cluster `epitaxy-operator-smoke`. Set `EPITAXY_KEEP_KIND=1` to keep the cluster. |
+| `make agent-protos` | Download the pinned CSI proto of `epitaxy-credential-agent` again. |
+| `make agent-image` | Build the `epitaxy-credential-agent` image in the VM. |
+| `make cbom-schema` | Check the golden CycloneDX documents of `epitaxy-cbom-engine` and validate them against the CycloneDX 1.7.2 JSON schema in `crates/cbom/schema/`, which the test pins by SHA-256. `UPDATE_GOLDEN=1 cargo test -p cbom golden` rewrites the documents. |
 | `make test-cbom-registry` | In the VM: publish a signed CBOM to zot (referrers API) and to distribution (referrers tag schema) and verify both with cosign. |
 | `make test-cbom-memory` | In the VM: fill the engine model to its default caps in a release build and print the resident memory. |
-| `make cbom-image` | Build the `valence-cbom-engine` image `CBOM_IMAGE` in the VM. |
-| `make test-cbom-kind` | In the VM: create kind cluster `valence-cbom-e2e` with cert-manager, a registry, `valence-apiserver` and two engine replicas, run the probe, Envoy access log and CohortFeed peers, check the summaries, `kubectl get livecboms`, a graceful failover, a crash of the leader, a late CRD, a signing key rotation from ECDSA to ML-DSA and the hostile senders, and delete the cluster. `VALENCE_KEEP_KIND=1` keeps the cluster. |
+| `make cbom-image` | Build the `epitaxy-cbom-engine` image `CBOM_IMAGE` in the VM. |
+| `make test-cbom-kind` | In the VM: create kind cluster `epitaxy-cbom-e2e` with cert-manager, a registry, `epitaxy-apiserver` and two engine replicas, run the probe, Envoy access log and CohortFeed peers, check the summaries, `kubectl get livecboms`, a graceful failover, a crash of the leader, a late CRD, a signing key rotation from ECDSA to ML-DSA and the hostile senders, and delete the cluster. `EPITAXY_KEEP_KIND=1` keeps the cluster. |
 | `make test-agent-root` | Run the agent tests that mount tmpfs volumes and use fanotify, as root in the VM. |
 | `make test-agent-envoy` | Run a real Envoy against the SDS socket of an agent volume, as root in the VM. |
-| `make probe-image` | Build the `valence-probe` image in the VM. |
+| `make probe-image` | Build the `epitaxy-probe` image in the VM. |
 | `make test-probe` | Run the whole probe against rustls, OpenSSL, quic-go and OpenSSH peers in network namespaces, as root in the VM. |
-| `make test-probe-kind` | Create the kind cluster `valence-probe-e2e`, run the probe DaemonSet with the credential agent and delete the cluster. Set `VALENCE_KEEP_KIND=1` to keep it. |
+| `make test-probe-kind` | Create the kind cluster `epitaxy-probe-e2e`, run the probe DaemonSet with the credential agent and delete the cluster. Set `EPITAXY_KEEP_KIND=1` to keep it. |
 | `make test-probe-deep` | Run deep discovery against OpenSSL, Go, rustls and Envoy binaries, as shipped and stripped, and against hostile volumes of a container, as root in the VM. |
-| `make test-probe-deep-kind` | Create the kind cluster `PROBE_DEEP_KIND_CLUSTER` (default `valence-probe-deep-e2e`) with both probe DaemonSets, `valence-cbom-engine` and `valence-apiserver`, check the certificates in the `LiveCBOM` objects, and delete the cluster. `VALENCE_KEEP_KIND=1` keeps it. |
+| `make test-probe-deep-kind` | Create the kind cluster `PROBE_DEEP_KIND_CLUSTER` (default `epitaxy-probe-deep-e2e`) with both probe DaemonSets, `epitaxy-cbom-engine` and `epitaxy-apiserver`, check the certificates in the `LiveCBOM` objects, and delete the cluster. `EPITAXY_KEEP_KIND=1` keeps it. |
 | `make test-agent-kind` | Create the kind cluster `credential-agent` if it does not exist, and run the TokenReview, kubelet volume and cert-manager ML-DSA tests. |
 | `make agent-kind-down` | Delete the kind cluster `credential-agent`. |
-| `make test-alpha-kind` | Build the operator, agent, reference CA and reference peer images, create the Kubernetes 1.37 kind cluster `valence-alpha-e2e`, and move one policy per alpha certificate feature to its terminal stage with real handshakes. `ALPHA_TAG` names the images. |
-| `make test-admission-kind` | Build the operator, `valence-apiserver` and test peer images, create the Kubernetes 1.37 kind cluster `ADMISSION_KIND_CLUSTER` (default `valence-admission-e2e`) with cert-manager v1.22.0, and run the pod certificate, serving rotation, scale-to-zero and runtime injection tests. It takes about 50 minutes, because the kubelet refreshes a 1-hour pod certificate after 40 minutes. Set `VALENCE_KEEP_KIND=1` to keep the cluster. |
+| `make test-alpha-kind` | Build the operator, agent, reference CA and reference peer images, create the Kubernetes 1.37 kind cluster `epitaxy-alpha-e2e`, and move one policy per alpha certificate feature to its terminal stage with real handshakes. `ALPHA_TAG` names the images. |
+| `make test-admission-kind` | Build the operator, `epitaxy-apiserver` and test peer images, create the Kubernetes 1.37 kind cluster `ADMISSION_KIND_CLUSTER` (default `epitaxy-admission-e2e`) with cert-manager v1.22.0, and run the pod certificate, serving rotation, scale-to-zero and runtime injection tests. It takes about 50 minutes, because the kubelet refreshes a 1-hour pod certificate after 40 minutes. Set `EPITAXY_KEEP_KIND=1` to keep the cluster. |
 | `make interop` | Run every cell of the TLS interop matrix with real peers in the VM, and compare the results with `test/interop-matrix/support.json` and with the probe. `CELL='nginx'` selects cells by name, `V=1` prints the output of the peers. `UPDATE=1` accepts the measured results and writes `docs/reference/interoperability.md`. |
 | `make faults` | Run the network faults, the attacks on the prefix quota and the breaker, and the session ticket drain over six Envoy proxies. `FAULT=net:pmtu` selects a part or a case. |
 | `make bench` | Measure the performance targets and write `test/bench/results.json`. It needs an idle machine. `BENCH="parse datapath"` selects parts. |
 
 `test/README.md` lists the behaviours that the suites prove, with the test and the command of each.
 
-`website/` makes the site <https://isochore.github.io/valence/> from `docs/` with Astro Starlight. The sidebar comes from `docs/README.md`, so add each new page to a table there.
+`website/` makes the site <https://isochore.github.io/epitaxy/> from `docs/` with Astro Starlight. The sidebar comes from `docs/README.md`, so add each new page to a table there.
 
 `make test` downloads kube-apiserver and etcd 1.37.0 into `bin/` for envtest.
 The operator suites need 1.37, because `certificates.k8s.io/v1` ClusterTrustBundle is GA there.
@@ -102,7 +102,7 @@ The ABI header check compiles for `-target bpf` only when clang has a BPF backen
 
 ## Development VM
 
-On macOS, the eBPF, kind, interop and fault suites run in the Lima VM `valence-dev`.
+On macOS, the eBPF, kind, interop and fault suites run in the Lima VM `epitaxy-dev`.
 On Linux, run them directly on the host.
 
 `make lima-up` creates the VM from `hack/lima/dev.yaml`:
@@ -115,9 +115,9 @@ On Linux, run them directly on the host.
 - The template pins the bpftool, kind and helm versions and their SHA-256 sums as `param` values.
 
 `make lima-up` is safe to run again. It does nothing when the VM runs, and it starts a stopped VM.
-It does not apply template changes to an existing VM. To apply them, run `limactl delete valence-dev` and then `make lima-up`.
+It does not apply template changes to an existing VM. To apply them, run `limactl delete epitaxy-dev` and then `make lima-up`.
 
-In the VM, Cargo writes to `~/.cache/valence/target`, so Linux and macOS build artifacts stay apart.
+In the VM, Cargo writes to `~/.cache/epitaxy/target`, so Linux and macOS build artifacts stay apart.
 Your user owns the Docker socket and is in the `kvm` group.
 
 ### Run commands in the VM
@@ -152,7 +152,7 @@ All traffic starts inside the cluster, so the suite needs only a kubeconfig and 
 - `make e2e E2E_KUBECONFIG=<file> E2E_REGISTRY=<registry>` uses another cluster. Docker must be able to push to the registry, and the nodes must be able to pull from it.
 - `E2E_PREVIOUS_CHART=<chart>` starts the upgrade scenario from a released chart.
 - A failed scenario keeps its namespace and writes logs and object states to `bin/e2e-artifacts/<namespace>` (`E2E_ARTIFACTS` sets another directory).
-- The `self-cbom` scenario writes the LiveCBOM of the Valence components, without the probe, to `bin/self-cbom` (`E2E_SELF_CBOM` sets another directory).
+- The `self-cbom` scenario writes the LiveCBOM of the Epitaxy components, without the probe, to `bin/self-cbom` (`E2E_SELF_CBOM` sets another directory).
 
 ## Generated code
 
@@ -160,26 +160,26 @@ All traffic starts inside the cluster, so the suite needs only a kubeconfig and 
 | :--- | :--- | :--- |
 | Types and comments in `api/v1alpha1` and `api/agility/v1alpha1` | crd-ref-docs, with `hack/docs/crd-ref-docs.yaml` | `docs/reference/api.md` |
 | `--help` of the five binaries | `go run ./hack/docs` | `docs/reference/command-line.md` |
-| `charts/valence/values.yaml` and its schema | `go run ./hack/docs` | `docs/reference/helm-values.md` |
+| `charts/epitaxy/values.yaml` and its schema | `go run ./hack/docs` | `docs/reference/helm-values.md` |
 | `api/registry/registry.json` | `go run ./hack/docs` | `docs/reference/algorithms.md` |
 | `api/v1alpha1`, `api/agility/v1alpha1` | controller-gen `object` | `zz_generated.deepcopy.go` in each package |
-| Markers in `api/v1alpha1` | controller-gen `crd` | `config/crd/valence.isochore.github.io_*.yaml` |
-| RBAC markers in `cmd/operator` and `internal` | controller-gen `rbac` | `config/rbac/role.yaml`. A write in the namespace of a workload needs `roleName=valence-operator-workloads` |
-| `config/crd`, `config/rbac`, the CSIDriver and the two admission policies in `config/samples` | `cp` in `make generate` | `charts/valence/files`, which the chart renders |
-| `proto/valence/agility/v1/agility.proto` | buf with protoc-gen-go and protoc-gen-go-grpc | `agility.pb.go` and `agility_grpc.pb.go` next to the proto file |
+| Markers in `api/v1alpha1` | controller-gen `crd` | `config/crd/epitaxy.isochore.github.io_*.yaml` |
+| RBAC markers in `cmd/operator` and `internal` | controller-gen `rbac` | `config/rbac/role.yaml`. A write in the namespace of a workload needs `roleName=epitaxy-operator-workloads` |
+| `config/crd`, `config/rbac`, the CSIDriver and the two admission policies in `config/samples` | `cp` in `make generate` | `charts/epitaxy/files`, which the chart renders |
+| `proto/epitaxy/agility/v1/agility.proto` | buf with protoc-gen-go and protoc-gen-go-grpc | `agility.pb.go` and `agility_grpc.pb.go` next to the proto file |
 | The same proto file | `crates/proto/build.rs` with protox and tonic-prost-build | The Rust module `proto::agility::v1`, at build time and not in git |
 | `crates/credential-agent/proto/csi.proto`, a pinned copy of the CSI spec | `crates/credential-agent/build.rs` | The module `credential_agent::csi::pb`, at build time |
 
-The Go protobuf code lives next to the proto file, because the `go_package` option is `github.com/isochore/valence/proto/valence/agility/v1`.
-Import it as `agilityv1 "github.com/isochore/valence/proto/valence/agility/v1"`.
+The Go protobuf code lives next to the proto file, because the `go_package` option is `github.com/isochore/epitaxy/proto/epitaxy/agility/v1`.
+Import it as `agilityv1 "github.com/isochore/epitaxy/proto/epitaxy/agility/v1"`.
 The Rust build compiles the proto file with protox, so it needs no `protoc` binary.
 
 `buf lint` uses the STANDARD rules. `buf.yaml` disables the rules that conflict with the contract names.
 
-The `agility.valence.isochore.github.io` group has no CRD, because `valence-apiserver` serves it. controller-gen generates only its deepcopy code.
+The `agility.epitaxy.isochore.github.io` group has no CRD, because `epitaxy-apiserver` serves it. controller-gen generates only its deepcopy code.
 
 The other pages of `docs/reference` are written by hand. The tests in `hack/docs` compare them with the code,
-so `make test` fails when a metric, condition reason, `valence.isochore.github.io` key or feature gate differs.
+so `make test` fails when a metric, condition reason, `epitaxy.isochore.github.io` key or feature gate differs.
 
 ## Shared contracts
 
@@ -187,7 +187,7 @@ so `make test` fails when a metric, condition reason, `valence.isochore.github.i
 | :--- | :--- | :--- |
 | CRD types | `api/v1alpha1`, `config/crd` | Operator, engine, webhooks, Helm chart |
 | `LiveCBOM` | `api/agility/v1alpha1` | API server |
-| gRPC services | `proto/valence/agility/v1` | All five binaries |
+| gRPC services | `proto/epitaxy/agility/v1` | All five binaries |
 | Kernel ABI | `bpf/abi.h` | BPF programs and the probe |
 | Algorithm registry | `api/registry/registry.json` | Probe, engine, operator and sunset webhook |
 | Samples | `config/samples` | CI and users |
@@ -235,14 +235,14 @@ On Linux, the build compiles `bpf/sensor.bpf.c` with clang and links libbpf, lib
 `make test-bpf` runs `hack/test-bpf.sh`. The script runs three suites, all as root:
 
 - `test/bpf/unit.rs` feeds crafted segments to the production code through `BPF_PROG_TEST_RUN` and the state wrapper `test/bpf/test.bpf.c`.
-- `test/bpf/net.rs` runs rustls and OpenSSL peers in two network namespaces joined by veth. The probe attaches to the cgroup `valence-test-bpf`.
+- `test/bpf/net.rs` runs rustls and OpenSSL peers in two network namespaces joined by veth. The probe attaches to the cgroup `epitaxy-test-bpf`.
 - `test/bpf/fuzz_tls.c` replays the flights that the net tests record. It cuts every segment at every byte position.
 
 The unit suite loads the production object with `CAP_BPF` and `CAP_NET_ADMIN` only, as the DaemonSet does.
 Without `CAP_PERFMON` the verifier has stricter rules, so test a change on the oldest kernel with `hack/test-kernels.sh -k 5.15`.
 
 An argument filters test names, for example `hack/test-bpf.sh quic`.
-To fuzz the cursor and ServerHello parser, build `test/bpf/fuzz_tls.c` with `clang -DVL_FUZZ -fsanitize=fuzzer,address,undefined -Ibpf`.
+To fuzz the cursor and ServerHello parser, build `test/bpf/fuzz_tls.c` with `clang -DEP_FUZZ -fsanitize=fuzzer,address,undefined -Ibpf`.
 
 `make test-kernels` runs `hack/test-kernels.sh`. It boots little-vm-helper kernel images, pinned by digest, in QEMU, with the host root file system as the guest root.
 It uses KVM when `/dev/kvm` is writable, and TCG otherwise.

@@ -30,8 +30,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
-	agilityv1alpha1 "github.com/isochore/valence/api/agility/v1alpha1"
-	valencev1alpha1 "github.com/isochore/valence/api/v1alpha1"
+	agilityv1alpha1 "github.com/isochore/epitaxy/api/agility/v1alpha1"
+	epitaxyv1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
 )
 
 var kubeConfig *restclient.Config
@@ -67,7 +67,7 @@ type storageFixture struct {
 func newStorageFixture(t *testing.T) *storageFixture {
 	t.Helper()
 	s := runtime.NewScheme()
-	if err := valencev1alpha1.AddToScheme(s); err != nil {
+	if err := epitaxyv1alpha1.AddToScheme(s); err != nil {
 		t.Fatal(err)
 	}
 	if err := corev1.AddToScheme(s); err != nil {
@@ -98,21 +98,21 @@ func newStorageFixture(t *testing.T) *storageFixture {
 
 // summary creates the WorkloadCryptoSummary of Deployment workload. With
 // publish, it pushes a signed document and references it in the status.
-func (f *storageFixture) summary(ns, workload string, lbls map[string]string, publish bool) *valencev1alpha1.WorkloadCryptoSummary {
+func (f *storageFixture) summary(ns, workload string, lbls map[string]string, publish bool) *epitaxyv1alpha1.WorkloadCryptoSummary {
 	f.t.Helper()
-	return f.summaryOf(ns, ns, valencev1alpha1.WorkloadReference{Group: "apps", Kind: "Deployment", Name: workload}, lbls, publish)
+	return f.summaryOf(ns, ns, epitaxyv1alpha1.WorkloadReference{Group: "apps", Kind: "Deployment", Name: workload}, lbls, publish)
 }
 
 // summaryOf creates the summary of ref in ns, with a document for ref in namespace docNS.
-func (f *storageFixture) summaryOf(ns, docNS string, ref valencev1alpha1.WorkloadReference, lbls map[string]string, publish bool) *valencev1alpha1.WorkloadCryptoSummary {
+func (f *storageFixture) summaryOf(ns, docNS string, ref epitaxyv1alpha1.WorkloadReference, lbls map[string]string, publish bool) *epitaxyv1alpha1.WorkloadCryptoSummary {
 	f.t.Helper()
 	object := strings.ToLower(ref.Kind) + "-" + ref.Name
 	if err := f.c.Create(f.t.Context(), &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}}); err != nil && !apierrors.IsAlreadyExists(err) {
 		f.t.Fatal(err)
 	}
-	w := &valencev1alpha1.WorkloadCryptoSummary{
+	w := &epitaxyv1alpha1.WorkloadCryptoSummary{
 		ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: object, Labels: lbls},
-		Spec:       valencev1alpha1.WorkloadCryptoSummarySpec{WorkloadRef: ref},
+		Spec:       epitaxyv1alpha1.WorkloadCryptoSummarySpec{WorkloadRef: ref},
 	}
 	if err := f.c.Create(f.t.Context(), w); err != nil {
 		f.t.Fatal(err)
@@ -128,7 +128,7 @@ func (f *storageFixture) summaryOf(ns, docNS string, ref valencev1alpha1.Workloa
 	}
 	digest := posture(ns + "/" + ref.Name)
 	doc := testDocument(docNS, ref.Kind, ref.Name, digest)
-	repo, err := name.NewRepository("example.com/valence/kind-test/"+ns+"/"+object, name.StrictValidation)
+	repo, err := name.NewRepository("example.com/epitaxy/kind-test/"+ns+"/"+object, name.StrictValidation)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -137,7 +137,7 @@ func (f *storageFixture) summaryOf(ns, docNS string, ref valencev1alpha1.Workloa
 	return w
 }
 
-func (f *storageFixture) setStatus(w *valencev1alpha1.WorkloadCryptoSummary, digest, uri string) {
+func (f *storageFixture) setStatus(w *epitaxyv1alpha1.WorkloadCryptoSummary, digest, uri string) {
 	f.t.Helper()
 	w.Status.LatestCbomDigest, w.Status.LatestCbomOciUri = digest, uri
 	if err := f.c.Status().Update(f.t.Context(), w); err != nil {
@@ -199,11 +199,11 @@ func TestStorageGet(t *testing.T) {
 	}
 }
 
-// The document of a node names no namespace. Only the summary in valence-system gives access to it.
+// The document of a node names no namespace. Only the summary in epitaxy-system gives access to it.
 func TestStorageHost(t *testing.T) {
 	f := newStorageFixture(t)
 	for ns, reason := range map[string]string{hostNamespace: "Verified", "get-host": "BindingMismatch"} {
-		f.summaryOf(ns, "", valencev1alpha1.WorkloadReference{Kind: "Host", Name: "node-1"}, nil, true)
+		f.summaryOf(ns, "", epitaxyv1alpha1.WorkloadReference{Kind: "Host", Name: "node-1"}, nil, true)
 		obj, err := f.store.Get(genericapirequest.WithNamespace(t.Context(), ns), "host-node-1", &metav1.GetOptions{})
 		if err != nil {
 			t.Fatal(err)
@@ -308,7 +308,7 @@ func TestStorageServesUnverifiedItemsWithoutBom(t *testing.T) {
 	f := newStorageFixture(t)
 	f.summary("bad-a", "api", nil, true)
 	w := f.summary("bad-a", "unsigned", nil, false)
-	repo, err := name.NewRepository("example.com/valence/kind-test/bad-a/deployment-unsigned", name.StrictValidation)
+	repo, err := name.NewRepository("example.com/epitaxy/kind-test/bad-a/deployment-unsigned", name.StrictValidation)
 	if err != nil {
 		t.Fatal(err)
 	}

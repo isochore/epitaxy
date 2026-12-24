@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Command tlspeer is the Go 1.27 server and the client of the runtime
-// injection test. The server maps VALENCE_TLS_GROUPS to CurvePreferences, as
+// injection test. The server maps EPITAXY_TLS_GROUPS to CurvePreferences, as
 // a Go application must. The client offers only the
 // groups of -groups and prints the group that the server selected.
 package main
@@ -79,10 +79,10 @@ func serve(addr string) {
 		log.Fatal(err)
 	}
 	cfg := &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}, MinVersion: tls.VersionTLS13}
-	if v := os.Getenv("VALENCE_TLS_GROUPS"); v != "" {
+	if v := os.Getenv("EPITAXY_TLS_GROUPS"); v != "" {
 		cfg.CurvePreferences = curves(v)
 	}
-	log.Printf("VALENCE_TLS_GROUPS=%q CurvePreferences=%v", os.Getenv("VALENCE_TLS_GROUPS"), cfg.CurvePreferences)
+	log.Printf("EPITAXY_TLS_GROUPS=%q CurvePreferences=%v", os.Getenv("EPITAXY_TLS_GROUPS"), cfg.CurvePreferences)
 	ln, err := tls.Listen("tcp", addr, cfg)
 	if err != nil {
 		log.Fatal(err)

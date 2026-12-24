@@ -7,7 +7,7 @@
  * Replay mode (default): for each file, cut every segment at every byte
  * position, also with a duplicate first piece and with an overlap, and check
  * that the final state equals one pass over the recorded segments.
- * Fuzz mode (-DVL_FUZZ, libFuzzer): compare the segments of the input with the
+ * Fuzz mode (-DEP_FUZZ, libFuzzer): compare the segments of the input with the
  * same bytes where adjacent segments of one direction are merged.
  * Both modes also run the guard of a strict server: the client segments must not change
  * its decision.
@@ -20,16 +20,16 @@
 #ifndef __always_inline
 #define __always_inline inline __attribute__((always_inline))
 #endif
-#define VL_GLOBAL
+#define EP_GLOBAL
 
-struct vl_buf {
+struct ep_buf {
 	const __u8 *data;
 	__u32 len;
 };
 
-typedef const struct vl_buf *vl_ctx_t;
+typedef const struct ep_buf *ep_ctx_t;
 
-static long vl_load(vl_ctx_t c, __u32 off, void *to, __u32 n)
+static long ep_load(ep_ctx_t c, __u32 off, void *to, __u32 n)
 {
 	if (off > c->len || n > c->len - off)
 		return -1;
@@ -37,10 +37,10 @@ static long vl_load(vl_ctx_t c, __u32 off, void *to, __u32 n)
 	return 0;
 }
 
-#define vl_now() 1ULL
-#define vl_cnt(i) ((void)(i))
+#define ep_now() 1ULL
+#define ep_cnt(i) ((void)(i))
 
-static int vl_group_class(__u16 cp, __u8 *cls)
+static int ep_group_class(__u16 cp, __u8 *cls)
 {
 	switch (cp) {
 	case 0x6399: case 0x639a: *cls = 1; return 0;
@@ -78,7 +78,7 @@ static int parse(const __u8 *b, size_t n, struct seg *s)
 }
 
 struct run {
-	struct valence_conn conn;
+	struct epitaxy_conn conn;
 	__u32 isn[2], off[2];
 };
 
@@ -86,32 +86,32 @@ static int guarded; /* the runs are a strict server socket that must select a hy
 
 static void start(struct run *r)
 {
-	static const struct valence_strict min = { .min_tls_version = 0x0304, .min_class = 2 };
+	static const struct epitaxy_strict min = { .min_tls_version = 0x0304, .min_class = 2 };
 
 	memset(r, 0, sizeof(*r));
-	r->conn.transport = VALENCE_TR_TCP_TLS;
-	r->conn.role = VALENCE_ROLE_CLIENT;
-	r->conn.state = VALENCE_ST_HANDSHAKE;
+	r->conn.transport = EPITAXY_TR_TCP_TLS;
+	r->conn.role = EPITAXY_ROLE_CLIENT;
+	r->conn.state = EPITAXY_ST_HANDSHAKE;
 	r->conn.sh.need = 4;
 	r->isn[0] = 0xfffffff0; /* wraps */
 	r->isn[1] = 77;
 	if (guarded) {
-		r->conn.role = VALENCE_ROLE_SERVER;
-		vl_guard_start(&r->conn, &min, r->isn[1]);
+		r->conn.role = EPITAXY_ROLE_SERVER;
+		ep_guard_start(&r->conn, &min, r->isn[1]);
 	}
 }
 
 /* Feeds bytes [from, to) of a direction stream as one skb. */
 static void feed(struct run *r, __u8 d, const __u8 *data, __u32 from, __u32 to)
 {
-	struct vl_buf b = { .data = data + from, .len = to - from };
-	struct vl_pkt p = { 0 };
+	struct ep_buf b = { .data = data + from, .len = to - from };
+	struct ep_pkt p = { 0 };
 
 	p.seq = r->isn[d] + from;
 	p.end = p.seq + b.len;
 	p.len = b.len;
 	p.dir = d;
-	vl_cursor(&b, &r->conn, &p);
+	ep_cursor(&b, &r->conn, &p);
 }
 
 /* One pass. Segment `cut` is fed in two pieces at `at`, with `mode` 0 (plain),
@@ -144,7 +144,7 @@ static int same(struct run *a, struct run *b)
 {
 	const __u8 *x = (const void *)&a->conn, *y = (const void *)&b->conn;
 
-	if ((a->conn.flags | b->conn.flags) & VALENCE_F_STEP_LIMIT)
+	if ((a->conn.flags | b->conn.flags) & EPITAXY_F_STEP_LIMIT)
 		return 1;
 	memset(a->conn.sh.buf, 0, sizeof(a->conn.sh.buf));
 	memset(b->conn.sh.buf, 0, sizeof(b->conn.sh.buf));
@@ -199,18 +199,18 @@ static int guard_holds(const struct seg *s, int n, const __u8 *stream[2])
 	pass(&b, srv, k, -1, 0, 0, stream);
 	pass(&c, &all, k ? 1 : 0, -1, 0, 0, stream);
 	guarded = 0;
-	ok = a.conn.guard == b.conn.guard && (a.conn.state == VALENCE_ST_BLOCKED) == (b.conn.state == VALENCE_ST_BLOCKED);
-	if (c.conn.guard != VALENCE_GUARD_SEARCH && c.conn.dir[1].isn == c.isn[1] &&
-	    !((b.conn.flags | c.conn.flags) & VALENCE_F_STEP_LIMIT))
+	ok = a.conn.guard == b.conn.guard && (a.conn.state == EPITAXY_ST_BLOCKED) == (b.conn.state == EPITAXY_ST_BLOCKED);
+	if (c.conn.guard != EPITAXY_GUARD_SEARCH && c.conn.dir[1].isn == c.isn[1] &&
+	    !((b.conn.flags | c.conn.flags) & EPITAXY_F_STEP_LIMIT))
 		ok = ok && b.conn.guard == c.conn.guard &&
-		     (b.conn.state == VALENCE_ST_BLOCKED) == (c.conn.state == VALENCE_ST_BLOCKED);
+		     (b.conn.state == EPITAXY_ST_BLOCKED) == (c.conn.state == EPITAXY_ST_BLOCKED);
 	if (!ok)
 		fprintf(stderr, "guard differs: %d/%d, server only %d/%d, one segment %d/%d\n", a.conn.guard,
 			a.conn.state, b.conn.guard, b.conn.state, c.conn.guard, c.conn.state);
 	return ok;
 }
 
-#ifdef VL_FUZZ
+#ifdef EP_FUZZ
 int LLVMFuzzerTestOneInput(const __u8 *data, size_t size)
 {
 	struct seg s[MAX_SEGS], m[MAX_SEGS];
@@ -267,7 +267,7 @@ int main(int argc, char **argv)
 		}
 		buf = streams(s, n, st);
 		pass(&ref, s, n, -1, 0, 0, st);
-		if (!(ref.conn.flags & VALENCE_F_SH_SEEN) || ref.conn.flags & VALENCE_F_DESYNC) {
+		if (!(ref.conn.flags & EPITAXY_F_SH_SEEN) || ref.conn.flags & EPITAXY_F_DESYNC) {
 			fprintf(stderr, "%s: the reference pass did not parse the ServerHello (flags %#x)\n",
 				argv[f], ref.conn.flags);
 			return 1;
@@ -292,7 +292,7 @@ int main(int argc, char **argv)
 			}
 		}
 		guarded = 0;
-		if ((ref.conn.state == VALENCE_ST_BLOCKED) !=
+		if ((ref.conn.state == EPITAXY_ST_BLOCKED) !=
 		    (ref.conn.tls_version < 0x0304 || ref.conn.group_class < 2)) {
 			fprintf(stderr, "%s: wrong decision of the guard\n", argv[f]);
 			return 1;

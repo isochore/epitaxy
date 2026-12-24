@@ -34,7 +34,7 @@ pub fn removes(pod_uid: &str, epoch: u64, reject_bps: u32) -> bool {
     xxh64(format!("{pod_uid}/{epoch}").as_bytes(), 0) % 10_000 < u64::from(reject_bps)
 }
 
-const CANARY_LABEL: &[u8] = b"valence stek canary v1";
+const CANARY_LABEL: &[u8] = b"epitaxy stek canary v1";
 
 struct KeyLen;
 

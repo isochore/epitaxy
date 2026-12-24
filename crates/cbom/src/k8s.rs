@@ -310,7 +310,7 @@ pub fn policy(o: &DynamicObject) -> Policy {
 pub async fn policies(e: Arc<Engine>, client: kube::Client, shutdown: watch::Receiver<bool>) {
     let api = dynamic(
         &client,
-        "valence.isochore.github.io",
+        "epitaxy.isochore.github.io",
         "v1alpha1",
         "CryptoMigrationPolicy",
         "cryptomigrationpolicies",
@@ -366,7 +366,7 @@ pub fn certificate_request(o: &DynamicObject) -> Option<IssuedCert> {
         pem.extend(ca);
     }
     let ann = o.metadata.annotations.clone().unwrap_or_default();
-    let pod_uid = ann.get("valence.isochore.github.io/pod-uid").cloned();
+    let pod_uid = ann.get("epitaxy.isochore.github.io/pod-uid").cloned();
     let certificate = o
         .metadata
         .owner_references
@@ -378,7 +378,7 @@ pub fn certificate_request(o: &DynamicObject) -> Option<IssuedCert> {
     let group = match (&pod_uid, &certificate) {
         (Some(uid), _) => format!(
             "pod/{uid}/{}",
-            ann.get("valence.isochore.github.io/slot")
+            ann.get("epitaxy.isochore.github.io/slot")
                 .cloned()
                 .unwrap_or_default()
         ),
@@ -668,7 +668,7 @@ pub fn sunset_rule(o: &DynamicObject) -> Option<SunsetRule> {
 pub async fn sunset_rules(e: Arc<Engine>, client: kube::Client, shutdown: watch::Receiver<bool>) {
     let api = dynamic(
         &client,
-        "valence.isochore.github.io",
+        "epitaxy.isochore.github.io",
         "v1alpha1",
         "CryptoSunsetRule",
         "cryptosunsetrules",
@@ -993,7 +993,7 @@ type Watch = fn(
     watch::Receiver<bool>,
 ) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>>;
 
-const VALENCE: &str = "valence.isochore.github.io/v1alpha1";
+const EPITAXY: &str = "epitaxy.isochore.github.io/v1alpha1";
 const DISCOVERY_RETRY: Duration = Duration::from_secs(2);
 
 /// Starts the watches of the optional APIs when the API server serves them, and looks again every
@@ -1006,10 +1006,10 @@ pub async fn optional_watches(
     mut shutdown: watch::Receiver<bool>,
 ) {
     let mut pending: Vec<(&str, &str, Watch)> = vec![
-        (VALENCE, "cryptomigrationpolicies", |e, c, s| {
+        (EPITAXY, "cryptomigrationpolicies", |e, c, s| {
             Box::pin(policies(e, c, s))
         }),
-        (VALENCE, "cryptosunsetrules", |e, c, s| {
+        (EPITAXY, "cryptosunsetrules", |e, c, s| {
             Box::pin(sunset_rules(e, c, s))
         }),
         ("cert-manager.io/v1", "certificaterequests", |e, c, s| {
@@ -1041,7 +1041,7 @@ pub async fn optional_watches(
                 }
                 Ok(false) => {}
                 // The summaries are in this group, so it is always there.
-                Err(kube::Error::Api(s)) if s.code == 404 && gv != VALENCE => {}
+                Err(kube::Error::Api(s)) if s.code == 404 && gv != EPITAXY => {}
                 Err(e) => {
                     tracing::warn!(api, error = %e, "API discovery");
                     wait = every.min(DISCOVERY_RETRY);
@@ -1155,7 +1155,7 @@ mod tests {
     #[test]
     fn sunset_rule_parse() {
         let o: DynamicObject = serde_json::from_value(serde_json::json!({
-            "apiVersion": "valence.isochore.github.io/v1alpha1", "kind": "CryptoSunsetRule", "metadata": {"name": "drafts"},
+            "apiVersion": "epitaxy.isochore.github.io/v1alpha1", "kind": "CryptoSunsetRule", "metadata": {"name": "drafts"},
             "spec": {"confirmed": true, "action": "Deny", "source": "x", "match": [{"groupCodepoints": [25497, 25498]}]},
         }))
         .unwrap();
@@ -1186,12 +1186,12 @@ mod tests {
                 serde_json::json!({"kind": "APIResourceList", "groupVersion": "g/v1", "resources": resources})
             };
             let (code, body) = match path.as_str() {
-                "/apis/valence.isochore.github.io/v1alpha1" if age < 1 => (503, Value::Null),
-                "/apis/valence.isochore.github.io/v1alpha1" if age < 40 => (
+                "/apis/epitaxy.isochore.github.io/v1alpha1" if age < 1 => (503, Value::Null),
+                "/apis/epitaxy.isochore.github.io/v1alpha1" if age < 40 => (
                     200,
                     types(&["workloadcryptosummaries", "cryptosunsetrules"]),
                 ),
-                "/apis/valence.isochore.github.io/v1alpha1" => {
+                "/apis/epitaxy.isochore.github.io/v1alpha1" => {
                     (200, types(&["cryptomigrationpolicies"]))
                 }
                 _ => {

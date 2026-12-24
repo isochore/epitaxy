@@ -4,7 +4,7 @@
 apiVersion: storage.k8s.io/v1
 kind: CSIDriver
 metadata:
-  name: csi.valence.isochore.github.io
+  name: csi.epitaxy.isochore.github.io
 spec:
   attachRequired: false
   podInfoOnMount: true
@@ -12,7 +12,7 @@ spec:
   volumeLifecycleModes:
   - Ephemeral
   tokenRequests:
-  - audience: csi.valence.isochore.github.io
+  - audience: csi.epitaxy.isochore.github.io
     expirationSeconds: 3600
   serviceAccountTokenInSecrets: true
   fsGroupPolicy: None

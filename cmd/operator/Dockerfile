@@ -9,9 +9,9 @@ COPY cmd cmd
 COPY internal internal
 COPY proto proto
 ARG SOURCE_DATE_EPOCH=0
-RUN CGO_ENABLED=0 go build -trimpath -ldflags=-buildid= -o /valence-operator ./cmd/operator
+RUN CGO_ENABLED=0 go build -trimpath -ldflags=-buildid= -o /epitaxy-operator ./cmd/operator
 
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
-COPY --from=build /valence-operator /valence-operator
+COPY --from=build /epitaxy-operator /epitaxy-operator
 USER 65532:65532
-ENTRYPOINT ["/valence-operator"]
+ENTRYPOINT ["/epitaxy-operator"]

@@ -25,7 +25,7 @@ const NS: &str = "shop";
 const POLICY: &str = "web-pqc";
 
 fn res(s: &str) -> String {
-    format!("valence/{NS}/{POLICY}/{s}")
+    format!("epitaxy/{NS}/{POLICY}/{s}")
 }
 
 fn bootstrap(node: &str, admin: u16, baseline: u16, canary: u16) -> String {
@@ -65,13 +65,13 @@ fn bootstrap(node: &str, admin: u16, baseline: u16, canary: u16) -> String {
     {{"name": "sds", "type": "STATIC",
       "typed_extension_protocol_options": {{"envoy.extensions.upstreams.http.v3.HttpProtocolOptions": {{
         "@type": "type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions", "explicit_http_config": {{"http2_protocol_options": {{}}}}}}}},
-      "load_assignment": {{"cluster_name": "sds", "endpoints": [{{"lb_endpoints": [{{"endpoint": {{"address": {{"pipe": {{"path": "/var/run/valence/sds/sds.sock"}}}}}}}}]}}]}}}},
+      "load_assignment": {{"cluster_name": "sds", "endpoints": [{{"lb_endpoints": [{{"endpoint": {{"address": {{"pipe": {{"path": "/var/run/epitaxy/sds/sds.sock"}}}}}}}}]}}]}}}},
     {{"name": "telemetry", "type": "STATIC",
       "load_assignment": {{"cluster_name": "telemetry", "endpoints": [{{"lb_endpoints": [{{"endpoint": {{"address": {{"socket_address": {{"address": "127.0.0.1", "port_value": 4317}}}}}}}}]}}]}},
       "transport_socket": {{"name": "envoy.transport_sockets.tls", "typed_config": {{
         "@type": "type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext",
-        "common_tls_context": {{"tls_certificate_sds_secret_configs": [{{"name": "valence/telemetry-client", "sds_config": {sds}}}],
-          "validation_context_sds_secret_config": {{"name": "valence/telemetry-trust", "sds_config": {sds}}}}}}}}}}}]}}}}"#,
+        "common_tls_context": {{"tls_certificate_sds_secret_configs": [{{"name": "epitaxy/telemetry-client", "sds_config": {sds}}}],
+          "validation_context_sds_secret_config": {{"name": "epitaxy/telemetry-trust", "sds_config": {sds}}}}}}}}}}}]}}}}"#,
         listener("baseline", baseline),
         listener("canary", canary),
     )
@@ -343,7 +343,7 @@ impl Side {
         let out = std::process::Command::new("docker")
             .args(["run", "-d", "--network", "host"])
             .arg("-v")
-            .arg(format!("{}:/var/run/valence/sds", spec.target.display()))
+            .arg(format!("{}:/var/run/epitaxy/sds", spec.target.display()))
             .arg("-v")
             .arg(format!("{}:/etc/envoy/envoy.json:ro", boot.display()))
             .args([
@@ -465,7 +465,7 @@ async fn envoy_serves_agent_secrets_and_falls_back_on_a_trip() {
         "Envoy serves the ML-DSA-65 canary certificate"
     );
     // The OTLP cluster has its client certificate and the internal CA to check the engine.
-    for name in ["valence/telemetry-client", "valence/telemetry-trust"] {
+    for name in ["epitaxy/telemetry-client", "epitaxy/telemetry-trust"] {
         assert!(
             one.stat(&format!("sds.{name}.update_success")).unwrap_or(0) >= 1,
             "{name}"

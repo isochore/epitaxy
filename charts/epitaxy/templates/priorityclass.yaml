@@ -1,0 +1,17 @@
+{{- /* SPDX-License-Identifier: Apache-2.0 */ -}}
+# Some clusters allow the system-* classes only in kube-system, so the chart has its own.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: epitaxy-node
+  labels: {{- include "epitaxy.labels" . | nindent 4 }}
+value: 1000000000
+description: The node pods of Epitaxy. In a full installation, pods with a csi.epitaxy.isochore.github.io volume wait for them.
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: epitaxy-control-plane
+  labels: {{- include "epitaxy.labels" . | nindent 4 }}
+value: 900000000
+description: The components of Epitaxy that do not run on each node.

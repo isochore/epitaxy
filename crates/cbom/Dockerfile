@@ -10,6 +10,6 @@ COPY . .
 RUN cargo auditable build --release --locked -p cbom
 
 FROM gcr.io/distroless/cc-debian13@sha256:d3060f1f46d2e4b2e11b5dfc1244df4402ec9f3e3cc2ecca5eae6bd1ee76890a
-COPY --from=build /src/target/release/valence-cbom-engine /usr/bin/valence-cbom-engine
+COPY --from=build /src/target/release/epitaxy-cbom-engine /usr/bin/epitaxy-cbom-engine
 USER 65532:65532
-ENTRYPOINT ["/usr/bin/valence-cbom-engine"]
+ENTRYPOINT ["/usr/bin/epitaxy-cbom-engine"]

@@ -354,24 +354,24 @@ fn close(
     metrics.dropped("owner_unknown", tel.pod_unknown);
     // Not here: a lost capture chunk, because its connection then counts as one without a hybrid
     // offer, and a cursor that stops, because its connection has the outcome `Unknown`.
-    let lost_handshakes = c(Counter::VALENCE_CNT_RB_DROP_EVENTS)
-        + c(Counter::VALENCE_CNT_RB_DROP_QUIC)
-        + c(Counter::VALENCE_CNT_MISSED_ON_LISTENER)
-        + c(Counter::VALENCE_CNT_STORAGE_CREATE_FAILED)
-        + c(Counter::VALENCE_CNT_IPV6_EXT_SKIPPED)
-        + c(Counter::VALENCE_CNT_CB_FLAGS_FAILED)
+    let lost_handshakes = c(Counter::EPITAXY_CNT_RB_DROP_EVENTS)
+        + c(Counter::EPITAXY_CNT_RB_DROP_QUIC)
+        + c(Counter::EPITAXY_CNT_MISSED_ON_LISTENER)
+        + c(Counter::EPITAXY_CNT_STORAGE_CREATE_FAILED)
+        + c(Counter::EPITAXY_CNT_IPV6_EXT_SKIPPED)
+        + c(Counter::EPITAXY_CNT_CB_FLAGS_FAILED)
         + (b.pipe.tcp_evicted - a.pipe.tcp_evicted)
         + (b.pipe.quic_evicted - a.pipe.quic_evicted)
         + keys
         + tel.lost;
     let counters = ProbeCounters {
         lost_handshakes,
-        ringbuf_dropped_events: c(Counter::VALENCE_CNT_RB_DROP_EVENTS)
-            + c(Counter::VALENCE_CNT_RB_DROP_CAPTURE)
-            + c(Counter::VALENCE_CNT_RB_DROP_QUIC),
-        capture_truncated: c(Counter::VALENCE_CNT_CAPTURE_TRUNCATED),
-        cursor_desync: c(Counter::VALENCE_CNT_DESYNC),
-        missed_on_listener: c(Counter::VALENCE_CNT_MISSED_ON_LISTENER),
+        ringbuf_dropped_events: c(Counter::EPITAXY_CNT_RB_DROP_EVENTS)
+            + c(Counter::EPITAXY_CNT_RB_DROP_CAPTURE)
+            + c(Counter::EPITAXY_CNT_RB_DROP_QUIC),
+        capture_truncated: c(Counter::EPITAXY_CNT_CAPTURE_TRUNCATED),
+        cursor_desync: c(Counter::EPITAXY_CNT_DESYNC),
+        missed_on_listener: c(Counter::EPITAXY_CNT_MISSED_ON_LISTENER),
         quic_flows_evicted: b.pipe.quic_evicted - a.pipe.quic_evicted,
     };
     let batch = tel.close(wall, counters);

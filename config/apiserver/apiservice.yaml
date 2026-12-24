@@ -3,13 +3,13 @@
 apiVersion: apiregistration.k8s.io/v1
 kind: APIService
 metadata:
-  name: v1alpha1.agility.valence.isochore.github.io
+  name: v1alpha1.agility.epitaxy.isochore.github.io
 spec:
-  group: agility.valence.isochore.github.io
+  group: agility.epitaxy.isochore.github.io
   version: v1alpha1
   groupPriorityMinimum: 1000
   versionPriority: 15
   service:
-    name: valence-apiserver
-    namespace: valence-system
+    name: epitaxy-apiserver
+    namespace: epitaxy-system
     port: 443

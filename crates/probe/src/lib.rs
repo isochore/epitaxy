@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! valence-probe, the node sensor of Valence.
+//! epitaxy-probe, the node sensor of Epitaxy.
 //!
 //! The kernel half ([`Probe`], Linux only) loads the BPF object and reads its ring
 //! buffers. The user-space half builds on every host:
@@ -37,13 +37,13 @@ pub mod window;
 #[cfg(target_os = "linux")]
 #[allow(clippy::all, clippy::pedantic, unsafe_code, unused_imports)]
 mod skel {
-    include!(concat!(env!("OUT_DIR"), "/valence.skel.rs"));
+    include!(concat!(env!("OUT_DIR"), "/epitaxy.skel.rs"));
 }
 
 #[cfg(target_os = "linux")]
 #[allow(clippy::all, clippy::pedantic, unsafe_code, unused_imports)]
 mod skel_uprobe {
-    include!(concat!(env!("OUT_DIR"), "/valence_uprobe.skel.rs"));
+    include!(concat!(env!("OUT_DIR"), "/epitaxy_uprobe.skel.rs"));
 }
 
 #[cfg(target_os = "linux")]

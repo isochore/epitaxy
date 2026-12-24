@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! PreFlight check `CredentialReload`: rotate the classical slot of a
-//! `ValenceCsiEphemeral` volume and watch for the first open of the new `tls.crt`.
+//! PreFlight check `CredentialReload`: rotate the classical slot of an
+//! `EpitaxyCsiEphemeral` volume and watch for the first open of the new `tls.crt`.
 
 use std::time::{Duration, SystemTime};
 

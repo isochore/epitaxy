@@ -35,18 +35,18 @@ spec:
         resources: {requests: {cpu: 5m, memory: 16Mi}}
         readinessProbe: {tcpSocket: {port: 8443}, periodSeconds: 2}
         volumeMounts:
-        - {name: credentials, mountPath: /var/run/valence/credentials, readOnly: true}
+        - {name: credentials, mountPath: /var/run/epitaxy/credentials, readOnly: true}
       volumes:
       - name: credentials
         {{- if .Keep}}
         secret: {secretName: shop-tls}
         {{- else}}
         csi:
-          driver: csi.valence.isochore.github.io
+          driver: csi.epitaxy.isochore.github.io
           volumeAttributes: {mode: files, policy: {{.NS}}/shop}
         {{- end}}
 ---
-apiVersion: valence.isochore.github.io/v1alpha1
+apiVersion: epitaxy.isochore.github.io/v1alpha1
 kind: CryptoMigrationPolicy
 metadata: {name: shop, namespace: {{.NS}}}
 spec:
@@ -63,7 +63,7 @@ spec:
     {{- if .Keep}}
     deliveryMode: ExistingCertificate
     {{- else}}
-    deliveryMode: ValenceCsiEphemeral
+    deliveryMode: EpitaxyCsiEphemeral
     pqcIssuerRef: {name: e2e-mldsa-ca, kind: ClusterIssuer, group: cert-manager.io}
     classicalFallbackIssuerRef: {name: e2e-ecdsa-ca, kind: ClusterIssuer, group: cert-manager.io}
     {{- end}}

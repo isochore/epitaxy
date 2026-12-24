@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package schema validates the CycloneDX documents of valence-cbom-engine against the official
+// Package schema validates the CycloneDX documents of epitaxy-cbom-engine against the official
 // CycloneDX 1.7.2 JSON schema: the golden documents in testdata/.
 package schema
 

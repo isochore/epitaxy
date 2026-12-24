@@ -9,7 +9,7 @@ import { base, repository, root, site, sync, write } from './sync.mjs';
 mermaid.initialize({ theme: 'redux' });
 let diagrams = 0;
 const docs = {
-  name: 'valence-docs',
+  name: 'epitaxy-docs',
   hooks: {
     'astro:config:setup': ({ config }) => {
       config.markdown.processor.options.mdastPlugins.push({
@@ -43,7 +43,7 @@ export default defineConfig({
   integrations: [
     docs,
     starlight({
-      title: 'Valence',
+      title: 'Epitaxy',
       description: 'Find the clients that still need classical TLS, and enforce post-quantum TLS on Kubernetes.',
       social: [{ icon: 'github', label: 'GitHub', href: repository }],
       customCss: ['./src/diagrams.css'],

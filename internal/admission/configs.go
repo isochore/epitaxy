@@ -10,17 +10,17 @@ import (
 
 // The Helm chart renders the webhook configurations, the APIService and the Services with these names, paths and ports.
 const (
-	MutatingName   = "valence-pods"
-	ValidatingName = "valence-sunset"
-	APIServiceName = "v1alpha1.agility.valence.isochore.github.io"
-	CanaryName     = "v1alpha1.canary.agility.valence.isochore.github.io"
-	CanaryGroup    = "canary.agility.valence.isochore.github.io"
+	MutatingName   = "epitaxy-pods"
+	ValidatingName = "epitaxy-sunset"
+	APIServiceName = "v1alpha1.agility.epitaxy.isochore.github.io"
+	CanaryName     = "v1alpha1.canary.agility.epitaxy.isochore.github.io"
+	CanaryGroup    = "canary.agility.epitaxy.isochore.github.io"
 
-	Namespace     = "valence-system"
-	ServiceName   = "valence-operator"
+	Namespace     = "epitaxy-system"
+	ServiceName   = "epitaxy-operator"
 	WebhookPort   = 9443
 	CanaryPort    = 9444
-	APIServerName = "valence-apiserver"
+	APIServerName = "epitaxy-apiserver"
 
 	PathPods   = "/mutate-pods"
 	PathSunset = "/validate-sunset"

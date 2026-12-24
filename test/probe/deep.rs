@@ -19,7 +19,7 @@ use proto::agility::v1::CertificateUse;
 use wire::x509::from_pem;
 
 fn work(name: &str) -> String {
-    let dir = std::env::var("VALENCE_WORK").expect("run crates/probe/test/deep.sh");
+    let dir = std::env::var("EPITAXY_WORK").expect("run crates/probe/test/deep.sh");
     format!("{dir}/{name}")
 }
 
@@ -254,7 +254,7 @@ impl Drop for Container {
 fn openssl_client_sees_the_server_chain() {
     let want = fingerprints("ec-chain.crt");
     // Node.js links OpenSSL statically and exports its functions.
-    let node = std::env::var("VALENCE_NODE_IMAGE").unwrap();
+    let node = std::env::var("EPITAXY_NODE_IMAGE").unwrap();
     for library in ["shared", "static"] {
         // s_server serves one connection at a time.
         let port = port();
@@ -311,7 +311,7 @@ fn nginx(image: &str, port: u16, chain: &str) -> Container {
 #[ignore = "needs root and deep.sh"]
 fn nginx_workers_report_their_chain() {
     let want = fingerprints("mldsa-chain.crt");
-    for image in std::env::var("VALENCE_NGINX_IMAGES").unwrap().split(' ') {
+    for image in std::env::var("EPITAXY_NGINX_IMAGES").unwrap().split(' ') {
         let port = port();
         let c = nginx(image, port, "mldsa");
         wait_port(port);
@@ -469,7 +469,7 @@ fn rustls_needs_its_symbols() {
 #[test]
 #[ignore = "needs root and deep.sh"]
 fn envoy_is_reported_and_not_instrumented() {
-    let image = std::env::var("VALENCE_ENVOY_IMAGE").unwrap();
+    let image = std::env::var("EPITAXY_ENVOY_IMAGE").unwrap();
     let out = Command::new("docker")
         .args(["create", &image])
         .output()
@@ -688,7 +688,7 @@ fn memory_has(needle: &[u8]) -> bool {
 #[test]
 #[ignore = "needs root and deep.sh"]
 fn hostile_volumes_give_nothing_and_cost_little() {
-    let outside = "/etc/valence-deep-test.crt";
+    let outside = "/etc/epitaxy-deep-test.crt";
     std::fs::copy(work("mldsa-leaf.crt"), outside).unwrap();
     let c = hostile(&format!(
         "cp /w/ec-leaf.crt /etc/inside.crt; cd /vol
@@ -793,8 +793,8 @@ fn cpu(pid: i32) -> f64 {
 #[test]
 #[ignore = "a measurement: deep.sh overhead"]
 fn overhead() {
-    let rate = std::env::var("VALENCE_RATE").unwrap_or_else(|_| "500".into());
-    let nginx_image = std::env::var("VALENCE_NGINX_IMAGES").unwrap();
+    let rate = std::env::var("EPITAXY_RATE").unwrap_or_else(|_| "500".into());
+    let nginx_image = std::env::var("EPITAXY_NGINX_IMAGES").unwrap();
     let nginx_image = nginx_image.split(' ').next().unwrap();
     for library in ["go", "openssl"] {
         let port = port();
@@ -833,7 +833,7 @@ fn overhead() {
             });
             let before = cpu(pid);
             let alpn = if library == "go" {
-                "valence-test"
+                "epitaxy-test"
             } else {
                 "http/1.1"
             };

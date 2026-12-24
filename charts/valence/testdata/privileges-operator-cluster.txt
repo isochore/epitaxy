@@ -1,9 +1,0 @@
-# What the operator can change with an empty operator.namespaces, in addition to privileges.txt.
-valence-operator rbac cluster patch pods
-valence-operator rbac cluster create,patch services
-valence-operator rbac cluster create,patch deployments.apps
-valence-operator rbac cluster patch httproutes.gateway.networking.k8s.io
-valence-operator rbac cluster create,patch envoypatchpolicies.gateway.envoyproxy.io
-valence-operator rbac cluster create,delete certificaterequests.cert-manager.io
-valence-operator rbac cluster update cryptomigrationpolicies.valence.isochore.github.io
-valence-operator rbac cluster update cryptomigrationpolicies/finalizers.valence.isochore.github.io

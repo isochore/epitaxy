@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 [package]
 name = "cbom"
-description = "valence-cbom-engine: telemetry ingest, posture model, CycloneDX 1.7 synthesis and signed OCI publication."
+description = "epitaxy-cbom-engine: telemetry ingest, posture model, CycloneDX 1.7 synthesis and signed OCI publication."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,7 +10,7 @@ repository.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "valence-cbom-engine"
+name = "epitaxy-cbom-engine"
 path = "src/main.rs"
 
 [dependencies]

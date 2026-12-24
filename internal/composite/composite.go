@@ -30,7 +30,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/isochore/valence/api/registry"
+	"github.com/isochore/epitaxy/api/registry"
 )
 
 // Prefix is the RFC 10073 section 2.2 prefix "CompositeAlgorithmSignatures2025".

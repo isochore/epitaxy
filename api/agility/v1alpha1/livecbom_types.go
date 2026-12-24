@@ -7,7 +7,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
-// LiveCBOM serves the signed CycloneDX bill of materials of one workload. valence-apiserver serves it.
+// LiveCBOM serves the signed CycloneDX bill of materials of one workload. epitaxy-apiserver serves it.
 // The name is the name of the WorkloadCryptoSummary.
 // +kubebuilder:object:root=true
 type LiveCBOM struct {

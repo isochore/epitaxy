@@ -101,8 +101,8 @@ impl Rig {
     /// Creates the namespaces and the cgroups of `pods`. `links` are the commands that connect the
     /// namespaces. Further namespaces must have a name that starts with `<name>-`.
     pub fn new(name: &str, links: &[String], pods: &[Pod]) -> T<Self> {
-        let root = PathBuf::from(format!("/sys/fs/cgroup/valence-test-{name}"));
-        let pins = PathBuf::from(format!("/sys/fs/bpf/valence-test-{name}"));
+        let root = PathBuf::from(format!("/sys/fs/cgroup/epitaxy-test-{name}"));
+        let pins = PathBuf::from(format!("/sys/fs/bpf/epitaxy-test-{name}"));
         // State of a run that did not reach its cleanup.
         clean(name, &root, &pins);
         sh(&format!(

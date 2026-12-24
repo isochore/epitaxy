@@ -99,7 +99,7 @@ pub fn credential_list(path: &Path) -> Result<Vec<CertPath>, String> {
 
 /// The trust anchor ID of a certificate whose subject has a single id-rdna-trustAnchorID
 /// attribute (draft-ietf-tls-trust-anchor-ids-08 section 4.1).
-/// Otherwise the ID in the Valence test extension 1.3.6.1.4.1.32473.1.2 (README).
+/// Otherwise the ID in the Epitaxy test extension 1.3.6.1.4.1.32473.1.2 (README).
 pub fn trust_anchor_id(cert: &[u8]) -> Option<Vec<u8>> {
     let (_, c) = x509_parser::certificate::X509Certificate::from_der(cert).ok()?;
     name_trust_anchor_id(c.subject().as_raw()).or_else(|| {

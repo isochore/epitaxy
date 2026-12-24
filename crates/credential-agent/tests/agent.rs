@@ -175,12 +175,12 @@ async fn sds_fence_fuse_and_restart() {
         std::fs::metadata(&sock).unwrap().permissions().mode() & 0o777,
         0o666
     );
-    let res = |s: &str| format!("valence/{NS}/{POLICY}/{s}");
+    let res = |s: &str| format!("epitaxy/{NS}/{POLICY}/{s}");
     let mut canary = SdsWatch::open(&sock, &res("canary")).await;
     let mut baseline = SdsWatch::open(&sock, &res("baseline")).await;
     assert_eq!(leaf_alg(&chain(&canary.next().await)), EC_PUBLIC_KEY);
     assert_eq!(leaf_alg(&chain(&baseline.next().await)), EC_PUBLIC_KEY);
-    for name in [res("stek"), res("trust"), "valence/telemetry-client".into()] {
+    for name in [res("stek"), res("trust"), "epitaxy/telemetry-client".into()] {
         assert_eq!(SdsWatch::open(&sock, &name).await.next().await.name, name);
     }
 
@@ -655,7 +655,7 @@ async fn directives_without_an_sds_plan() {
         n.map(|n| binding(n, TrafficCohort::Unspecified))
             .collect::<Vec<_>>()
     };
-    let res = |s: &str| format!("valence/{NS}/{POLICY}/{s}");
+    let res = |s: &str| format!("epitaxy/{NS}/{POLICY}/{s}");
     let only_telemetry = |op: &FakeOperator| {
         let issued = op.issued();
         !issued.is_empty()
@@ -669,7 +669,7 @@ async fn directives_without_an_sds_plan() {
     node.agent.publish(a.clone()).await.unwrap();
     let sock = a.target.join("sds.sock");
     assert_eq!(result(&op.directive(kept(1)).await), StageResult::Applied);
-    SdsWatch::open(&sock, "valence/telemetry-client")
+    SdsWatch::open(&sock, "epitaxy/telemetry-client")
         .await
         .next()
         .await;
@@ -689,7 +689,7 @@ async fn directives_without_an_sds_plan() {
     let node = Node::start(dir.path(), &op, Duration::from_secs(2)).await;
     op.wait_hellos(2).await;
     op.bindings(NS, POLICY, pods(1..=2)).await;
-    SdsWatch::open(&sock, "valence/telemetry-client")
+    SdsWatch::open(&sock, "epitaxy/telemetry-client")
         .await
         .next()
         .await;
@@ -798,7 +798,7 @@ async fn ticket_keys_need_a_binding() {
     let op = FakeOperator::start(dir.path(), "127.0.0.1:0").await;
     let node = Node::start(dir.path(), &op, Duration::from_secs(20)).await;
     op.wait_hellos(1).await;
-    let names = ["stek", "stek-canary"].map(|s| format!("valence/{NS}/{POLICY}/{s}"));
+    let names = ["stek", "stek-canary"].map(|s| format!("epitaxy/{NS}/{POLICY}/{s}"));
     let nothing = async |w: &mut SdsWatch| {
         let r = tokio::time::timeout(Duration::from_millis(500), w.next()).await;
         assert!(

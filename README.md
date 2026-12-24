@@ -1,17 +1,17 @@
-# Valence
+# Epitaxy
 
-[![CI](https://github.com/isochore/valence/actions/workflows/ci.yaml/badge.svg?branch=main)](https://github.com/isochore/valence/actions/workflows/ci.yaml)
-[![e2e](https://github.com/isochore/valence/actions/workflows/e2e.yaml/badge.svg?branch=main)](https://github.com/isochore/valence/actions/workflows/e2e.yaml)
+[![CI](https://github.com/isochore/epitaxy/actions/workflows/ci.yaml/badge.svg?branch=main)](https://github.com/isochore/epitaxy/actions/workflows/ci.yaml)
+[![e2e](https://github.com/isochore/epitaxy/actions/workflows/e2e.yaml/badge.svg?branch=main)](https://github.com/isochore/epitaxy/actions/workflows/e2e.yaml)
 
 **Find the clients that still need classical TLS, and enforce post-quantum TLS on Kubernetes when none is left.**
-Valence shows which clients of each workload still use classical key exchange. A policy can then refuse classical handshakes, after 24 hours in which every client that Valence saw offered a post-quantum group. Valence also moves servers to ML-DSA certificates in canary steps, and rolls back when clients fail.
+Epitaxy shows which clients of each workload still use classical key exchange. A policy can then refuse classical handshakes, after 24 hours in which every client that Epitaxy saw offered a post-quantum group. Epitaxy also moves servers to ML-DSA certificates in canary steps, and rolls back when clients fail.
 
 [Quickstart](docs/getting-started/quickstart.md) · [Documentation](docs/README.md) · [Architecture](docs/concepts/architecture.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 > [!WARNING]
-> Valence is alpha software. The API is `v1alpha1` and can change without conversion. There's no release and no published image yet, so you build from source.
+> Epitaxy is alpha software. The API is `v1alpha1` and can change without conversion. There's no release and no published image yet, so you build from source.
 
-## Why Valence
+## Why Epitaxy
 
 While TLS 1.3 has support for quantum-safe key exchange, and current releases of Go, OpenSSL, Envoy and the JDK [negotiate the hybrid group `X25519MLKEM768` by default](docs/reference/interoperability.md), an upgrade doesn't finish the migration:
 
@@ -20,7 +20,7 @@ While TLS 1.3 has support for quantum-safe key exchange, and current releases of
 - No default changes a certificate. Many clients can't verify ML-DSA yet, so a server needs a gradual change and a fast way back.
 - A new image or configuration can select a classical group again, and nothing reports it.
 
-Valence starts where the defaults stop. The [overview](docs/overview.md) describes the problem and the limits of Valence in more detail.
+Epitaxy starts where the defaults stop. The [overview](docs/overview.md) describes the problem and the limits of Epitaxy in more detail.
 
 ## Features
 
@@ -31,10 +31,10 @@ Valence starts where the defaults stop. The [overview](docs/overview.md) describ
 | Refusal in the proxy or in the kernel | Envoy Gateway rejects the handshake, or the sensor drops the connection to a pod. The application doesn't take part. |
 | ML-DSA certificates with a way back | A canary gets the new certificate first, and a circuit breaker compares it with the baseline. A local fuse on each node replaces a failing certificate without the control plane. |
 | Hybrid groups where defaults don't reach | The same canary moves an Envoy Gateway listener, a Gateway backend or a Deployment that has a fixed list of classical groups. |
-| Signed CBOM for each workload | Valence writes a CycloneDX 1.7 cryptography bill of materials, signs it and stores it in your OCI registry. You read it with `kubectl get livecboms`. |
-| Protection after the migration | Valence reports downgrades, and denies new uses of an old algorithm after a date that you set. |
+| Signed CBOM for each workload | Epitaxy writes a CycloneDX 1.7 cryptography bill of materials, signs it and stores it in your OCI registry. You read it with `kubectl get livecboms`. |
+| Protection after the migration | Epitaxy reports downgrades, and denies new uses of an old algorithm after a date that you set. |
 
-Valence doesn't need a service mesh. See [Service meshes](docs/overview.md#service-meshes) for what it does in a cluster with one.
+Epitaxy doesn't need a service mesh. See [Service meshes](docs/overview.md#service-meshes) for what it does in a cluster with one.
 The [feature status](docs/overview.md#feature-status) shows what is on by default and what is behind an alpha gate.
 
 ## See it work
@@ -59,7 +59,7 @@ kubectl -n shop get workloadcryptosummary deployment-shop -o json | jq '.status.
 This policy moves the Deployment to `X25519MLKEM768`, first on half of the pods, and then refuses classical handshakes:
 
 ```yaml
-apiVersion: valence.isochore.github.io/v1alpha1
+apiVersion: epitaxy.isochore.github.io/v1alpha1
 kind: CryptoMigrationPolicy
 metadata: {name: shop, namespace: shop}
 spec:
@@ -83,17 +83,17 @@ When a caller offers no hybrid group, the policy doesn't enforce anything. It wa
 You need Linux 5.15 or later with BTF, Docker, kind, kubectl, Helm, jq and make. On macOS, run `make lima-up` and `make lima-shell` first. They give you a VM with all of these tools.
 
 ```sh
-git clone https://github.com/isochore/valence.git
-cd valence
+git clone https://github.com/isochore/epitaxy.git
+cd epitaxy
 
 make e2e-images E2E_TAG=quickstart
-export KUBECONFIG=$HOME/.kube/valence-quickstart
+export KUBECONFIG=$HOME/.kube/epitaxy-quickstart
 export KIND_NODE_IMAGE=kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
-hack/e2e-kind.sh up valence-quickstart $KUBECONFIG
+hack/e2e-kind.sh up epitaxy-quickstart $KUBECONFIG
 hack/e2e-images.sh localhost:5001 quickstart
 ```
 
-Then follow the [quickstart](docs/getting-started/quickstart.md#2-install-what-valence-needs) from step 2. It installs Valence, shows the inventory of a sample service and migrates the service.
+Then follow the [quickstart](docs/getting-started/quickstart.md#2-install-what-epitaxy-needs) from step 2. It installs Epitaxy, shows the inventory of a sample service and migrates the service.
 
 For your own cluster, start with the [inventory-only installation](docs/getting-started/installation.md#inventory-only). It shows the classical callers and can't change a workload. It runs only the probe and the engine, and needs Kubernetes 1.33 or later.
 
@@ -122,11 +122,11 @@ flowchart LR
 
 | Component | Runs as | Language | Role |
 | :--- | :--- | :--- | :--- |
-| `valence-probe` | DaemonSet | Rust, C (eBPF) | Reads handshakes and applies the kernel downgrade guard |
-| `valence-credential-agent` | DaemonSet | Rust | Delivers certificates to pods and Envoy, and applies the local fuse |
-| `valence-cbom-engine` | Deployment | Rust | Builds, signs and publishes the CBOM documents |
-| `valence-operator` | Deployment | Go | Moves policies through their stages, decides on rollbacks and serves the webhooks |
-| `valence-apiserver` | Deployment | Go | Verifies the CBOM documents and serves them as `LiveCBOM` objects |
+| `epitaxy-probe` | DaemonSet | Rust, C (eBPF) | Reads handshakes and applies the kernel downgrade guard |
+| `epitaxy-credential-agent` | DaemonSet | Rust | Delivers certificates to pods and Envoy, and applies the local fuse |
+| `epitaxy-cbom-engine` | Deployment | Rust | Builds, signs and publishes the CBOM documents |
+| `epitaxy-operator` | Deployment | Go | Moves policies through their stages, decides on rollbacks and serves the webhooks |
+| `epitaxy-apiserver` | Deployment | Go | Verifies the CBOM documents and serves them as `LiveCBOM` objects |
 
 The [architecture](docs/concepts/architecture.md) page shows all connections, and what happens when a component stops.
 
@@ -139,18 +139,18 @@ The [architecture](docs/concepts/architecture.md) page shows all connections, an
 | Operations | [Monitoring](docs/operations/monitoring.md), [runbooks](docs/operations/runbooks.md), [troubleshooting](docs/operations/troubleshooting.md) |
 | Reference | [API](docs/reference/api.md), [Helm values](docs/reference/helm-values.md), [metrics](docs/reference/metrics.md), [tested TLS libraries](docs/reference/interoperability.md) |
 
-The [documentation index](docs/README.md) lists all pages and gives a reading path for each role. The same pages are on the [website](https://isochore.github.io/valence/).
+The [documentation index](docs/README.md) lists all pages and gives a reading path for each role. The same pages are on the [website](https://isochore.github.io/epitaxy/).
 
 ## Contributing
 
 Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) has the rules for commits and pull requests, and the [development guide](docs/contributing/development.md) tells you how to build and test. The [design pages](docs/contributing/design/README.md) explain the decisions behind the code.
 
-- To report a bug or ask for a feature, [open an issue](https://github.com/isochore/valence/issues/new/choose).
+- To report a bug or ask for a feature, [open an issue](https://github.com/isochore/epitaxy/issues/new/choose).
 - To report a vulnerability, follow the [security policy](SECURITY.md). Don't open a public issue.
 
 All participants follow the [code of conduct](CODE_OF_CONDUCT.md). [GOVERNANCE.md](GOVERNANCE.md) describes how the project makes decisions, and [MAINTAINERS.md](MAINTAINERS.md) lists the maintainers.
 
 ## License
 
-Valence is licensed under [Apache-2.0](LICENSE).
+Epitaxy is licensed under [Apache-2.0](LICENSE).
 The eBPF sources in `bpf/` are licensed under `(GPL-2.0-only OR BSD-2-Clause)`.

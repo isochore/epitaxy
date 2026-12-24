@@ -17,10 +17,10 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
-	"github.com/isochore/valence/internal/featuregate"
-	"github.com/isochore/valence/internal/rollout"
-	agilityv1 "github.com/isochore/valence/proto/valence/agility/v1"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/featuregate"
+	"github.com/isochore/epitaxy/internal/rollout"
+	agilityv1 "github.com/isochore/epitaxy/proto/epitaxy/agility/v1"
 )
 
 // reach drives the policy to stage and step with its data plane programmed and the breaker Closed.
@@ -181,7 +181,7 @@ func TestBreakerTripsInEveryStage(t *testing.T) {
 	got := map[string]int64{}
 	for _, sm := range rm.ScopeMetrics {
 		for _, m := range sm.Metrics {
-			if m.Name != "valence.rollout.circuit_breaker_trips" {
+			if m.Name != "epitaxy.rollout.circuit_breaker_trips" {
 				continue
 			}
 			for _, dp := range m.Data.(metricdata.Sum[int64]).DataPoints {

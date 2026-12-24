@@ -11,10 +11,10 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/isochore/valence/api/registry"
-	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
-	"github.com/isochore/valence/internal/breaker"
-	agilityv1 "github.com/isochore/valence/proto/valence/agility/v1"
+	"github.com/isochore/epitaxy/api/registry"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/breaker"
+	agilityv1 "github.com/isochore/epitaxy/proto/epitaxy/agility/v1"
 )
 
 const (
@@ -41,33 +41,33 @@ const (
 	Replica    = "ReplicaCanary"
 
 	EnvoySds = "EnvoySds"
-	CSI      = "ValenceCsiEphemeral"
+	CSI      = "EpitaxyCsiEphemeral"
 	PCR      = "ControlPlanePodCertificateRequest"
 	// ExistingCertificate leaves the certificate and its renewal to the user.
 	ExistingCertificate = "ExistingCertificate"
 
 	// CSIDriver is the driver of the credential agent.
-	CSIDriver = "csi.valence.isochore.github.io"
+	CSIDriver = "csi.epitaxy.isochore.github.io"
 
 	classicalStrategy = "ClassicalCertWithHybridKEM"
 )
 
 const (
-	AnnotationAcknowledgeTrip = "valence.isochore.github.io/acknowledge-trip"
-	AnnotationRestartedAt     = "valence.isochore.github.io/restartedAt"
-	AnnotationTrustSynced     = "valence.isochore.github.io/trust-synced"
+	AnnotationAcknowledgeTrip = "epitaxy.isochore.github.io/acknowledge-trip"
+	AnnotationRestartedAt     = "epitaxy.isochore.github.io/restartedAt"
+	AnnotationTrustSynced     = "epitaxy.isochore.github.io/trust-synced"
 	// AnnotationAcceptClassical accepts callers without a hybrid group. The value is status.stageGeneration.
-	AnnotationAcceptClassical = "valence.isochore.github.io/accept-classical-callers"
+	AnnotationAcceptClassical = "epitaxy.isochore.github.io/accept-classical-callers"
 	// AnnotationInjected carries the rollout generation at which the pod webhook changed the pod.
-	AnnotationInjected = "valence.isochore.github.io/injected"
+	AnnotationInjected = "epitaxy.isochore.github.io/injected"
 	// AnnotationReplicaMove is "<from>/<total>" on a canary Deployment: the replicas of the target before the
 	// last move of replicas, and the sum of both Deployments.
-	AnnotationReplicaMove = "valence.isochore.github.io/replica-move"
-	LabelCohort           = "valence.isochore.github.io/cohort"
-	LabelCanaryOf         = "valence.isochore.github.io/canary-of"
+	AnnotationReplicaMove = "epitaxy.isochore.github.io/replica-move"
+	LabelCohort           = "epitaxy.isochore.github.io/cohort"
+	LabelCanaryOf         = "epitaxy.isochore.github.io/canary-of"
 	// LabelPolicyNamespace is the namespace of the policy on each ClusterTrustBundle of SignerName. All tenants
 	// share this signer, so only this label separates the CAs that a pod trusts. The CRD reserves the key.
-	LabelPolicyNamespace = "valence.isochore.github.io/policy-namespace"
+	LabelPolicyNamespace = "epitaxy.isochore.github.io/policy-namespace"
 )
 
 // Condition types other than the PreFlight<Name> checks.
@@ -175,7 +175,7 @@ type Plan struct {
 	ReplicaPercent int32
 	// LabelRollback removes the Service selector labels from canary pods before they scale to 0.
 	LabelRollback bool
-	// RestartKey is the valence.isochore.github.io/restartedAt value of the target pod template. Empty keeps the current value.
+	// RestartKey is the epitaxy.isochore.github.io/restartedAt value of the target pod template. Empty keeps the current value.
 	RestartKey string
 	AckTrip    uint64
 	// Fuse arms the local fuse of the agents.

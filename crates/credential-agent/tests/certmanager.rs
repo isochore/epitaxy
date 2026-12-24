@@ -145,7 +145,7 @@ kind: Certificate
 metadata: {name: mldsa-ca, namespace: cm-mldsa}
 spec:
   isCA: true
-  commonName: valence ML-DSA-65 test CA
+  commonName: epitaxy ML-DSA-65 test CA
   secretName: mldsa-ca
   privateKey: {algorithm: MLDSA, size: 65}
   issuerRef: {name: selfsigned, kind: Issuer}
@@ -179,7 +179,7 @@ kind: CertificateRequest
 metadata:
   name: agent-mldsa
   namespace: cm-mldsa
-  annotations: {{valence.isochore.github.io/pod-uid: 00000001-0000-4000-8000-000000000000, valence.isochore.github.io/slot: pqc, valence.isochore.github.io/policy: web-pqc}}
+  annotations: {{epitaxy.isochore.github.io/pod-uid: 00000001-0000-4000-8000-000000000000, epitaxy.isochore.github.io/slot: pqc, epitaxy.isochore.github.io/policy: web-pqc}}
 spec:
   request: {}
   duration: 24h

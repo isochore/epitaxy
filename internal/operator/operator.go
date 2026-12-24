@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package operator wires the rollout core of valence-operator into a
+// Package operator wires the rollout core of epitaxy-operator into a
 // controller-runtime manager: the AgentSync server with the credential broker,
 // the CohortFeed client and the CryptoMigrationPolicy reconciler.
 package operator
@@ -30,18 +30,18 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
-	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
-	"github.com/isochore/valence/internal/agentsync"
-	"github.com/isochore/valence/internal/channel"
-	"github.com/isochore/valence/internal/cohortfeed"
-	"github.com/isochore/valence/internal/featuregate"
-	"github.com/isochore/valence/internal/rollout"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/agentsync"
+	"github.com/isochore/epitaxy/internal/channel"
+	"github.com/isochore/epitaxy/internal/cohortfeed"
+	"github.com/isochore/epitaxy/internal/featuregate"
+	"github.com/isochore/epitaxy/internal/rollout"
 )
 
 // Fixed endpoints that the components share.
 const (
-	SDSURL        = "unix:///var/run/valence/sds/sds.sock"
-	TelemetryHost = "valence-cbom-engine.valence-system.svc"
+	SDSURL        = "unix:///var/run/epitaxy/sds/sds.sock"
+	TelemetryHost = "epitaxy-cbom-engine.epitaxy-system.svc"
 	TelemetryPort = 4317
 )
 
@@ -64,7 +64,7 @@ type Options struct {
 	// EngineAddr is the CohortFeed address; empty disables the feed. EngineTokenFile is the projected token.
 	EngineAddr, EngineTokenFile string
 	Clock                       clock.Clock
-	// InternalCAIssuer is the cert-manager Issuer of the Valence internal CA in valence-system.
+	// InternalCAIssuer is the cert-manager Issuer of the Epitaxy internal CA in epitaxy-system.
 	// It signs the telemetry client certificates of Envoy pods.
 	InternalCAIssuer string
 }
@@ -86,12 +86,12 @@ func AddToScheme(s *runtime.Scheme) error {
 	return nil
 }
 
-// Cache limits what the manager caches: Secret RBAC exists only in valence-system, and the operator
+// Cache limits what the manager caches: Secret RBAC exists only in epitaxy-system, and the operator
 // reads the EndpointSlices of canary Services only.
 func Cache() cache.Options {
 	canary, _ := labels.NewRequirement(rollout.LabelCanaryOf, selection.Exists, nil)
 	return cache.Options{ByObject: map[client.Object]cache.ByObject{
-		&corev1.Secret{}:             {Namespaces: map[string]cache.Config{"valence-system": {}}},
+		&corev1.Secret{}:             {Namespaces: map[string]cache.Config{"epitaxy-system": {}}},
 		&discoveryv1.EndpointSlice{}: {Label: labels.NewSelector().Add(*canary)},
 	}}
 }

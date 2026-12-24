@@ -2,12 +2,12 @@
 
 ## Supported versions
 
-Valence is alpha software. Only the `main` branch receives security fixes.
+Epitaxy is alpha software. Only the `main` branch receives security fixes.
 
 ## Report a vulnerability
 
 Do not open a public issue for a vulnerability.
-Report it through [GitHub private vulnerability reporting](https://github.com/isochore/valence/security/advisories/new).
+Report it through [GitHub private vulnerability reporting](https://github.com/isochore/epitaxy/security/advisories/new).
 
 Include this information:
 

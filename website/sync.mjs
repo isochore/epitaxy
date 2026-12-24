@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import { dirname, normalize } from 'node:path/posix';
 
 export const site = 'https://isochore.github.io';
-export const base = '/valence';
-export const repository = 'https://github.com/isochore/valence';
+export const base = '/epitaxy';
+export const repository = 'https://github.com/isochore/epitaxy';
 
 export const root = join(import.meta.dirname, '..');
 const out = join(import.meta.dirname, 'src/content/docs');

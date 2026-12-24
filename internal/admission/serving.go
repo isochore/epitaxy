@@ -41,23 +41,23 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	"sigs.k8s.io/controller-runtime/pkg/source"
 
-	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
-	"github.com/isochore/valence/internal/agentsync"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/agentsync"
 )
 
-// Secrets in valence-system that the rotation writes.
+// Secrets in epitaxy-system that the rotation writes.
 const (
-	WebhookSecret   = "valence-operator-webhook-tls"
-	APIServerSecret = "valence-apiserver-tls"
-	StateSecret     = "valence-serving-state"
+	WebhookSecret   = "epitaxy-operator-webhook-tls"
+	APIServerSecret = "epitaxy-apiserver-tls"
+	StateSecret     = "epitaxy-serving-state"
 	// BundleSecret holds the CA bundle in key ca.crt. The cainjector of cert-manager copies it into the
 	// webhook configurations and the APIService, whose annotations name it.
-	BundleSecret = "valence-serving-ca"
+	BundleSecret = "epitaxy-serving-ca"
 
-	// ConditionRotationBlocked is set on APIService v1alpha1.agility.valence.isochore.github.io.
+	// ConditionRotationBlocked is set on APIService v1alpha1.agility.epitaxy.isochore.github.io.
 	ConditionRotationBlocked = "ServingCertificateRotationBlocked"
 
-	fieldOwner = client.FieldOwner("valence-operator")
+	fieldOwner = client.FieldOwner("epitaxy-operator")
 )
 
 // Keys of the state Secret.
@@ -80,18 +80,18 @@ func nextKey(r role) string { return "next-" + r.name + ".key" }
 func nextCrt(r role) string { return "next-" + r.name + ".crt" }
 
 // Serving rotates the serving certificates of the webhooks and of APIService
-// v1alpha1.agility.valence.isochore.github.io through the canary APIService. It writes the trusted CA
-// bundle to Secret valence-serving-ca and only reads the objects that the cainjector writes. It runs on
+// v1alpha1.agility.epitaxy.isochore.github.io through the canary APIService. It writes the trusted CA
+// bundle to Secret epitaxy-serving-ca and only reads the objects that the cainjector writes. It runs on
 // the leader.
 type Serving struct {
 	Client client.Client
-	// APIReader reads the Secrets without a cache, so the CA keys in valence-system never enter an informer.
+	// APIReader reads the Secrets without a cache, so the CA keys in epitaxy-system never enter an informer.
 	APIReader client.Reader
 	Recorder  events.EventRecorder
 	Clock     clock.Clock
 	Log       logr.Logger
 
-	Issuer        *v1alpha1.ExternalIssuerReference // the Valence internal CA, a cert-manager CA issuer
+	Issuer        *v1alpha1.ExternalIssuerReference // the Epitaxy internal CA, a cert-manager CA issuer
 	CASecret      string                            // the Secret of that issuer; a new CA in it starts a rotation
 	ClusterDomain string
 	Duration      time.Duration // lifetime of a serving certificate; renewal at two thirds
@@ -121,7 +121,7 @@ func (s *Serving) secret(ctx context.Context, name string) (secretData, error) {
 }
 
 func (s *Serving) writeSecret(ctx context.Context, name string, data secretData, typ corev1.SecretType) error {
-	ac := corev1ac.Secret(name, Namespace).WithType(typ).WithData(data).WithLabels(map[string]string{"app.kubernetes.io/managed-by": "valence-operator"})
+	ac := corev1ac.Secret(name, Namespace).WithType(typ).WithData(data).WithLabels(map[string]string{"app.kubernetes.io/managed-by": "epitaxy-operator"})
 	if name == BundleSecret {
 		ac.WithAnnotations(map[string]string{"cert-manager.io/allow-direct-injection": "true"})
 	}
@@ -258,7 +258,7 @@ func (s *Serving) startIssue(ctx context.Context, next secretData) error {
 			return fmt.Errorf("encode serving key: %w", err)
 		}
 		sum := sha256.Sum256(der)
-		name := "valence-serving-" + r.name + "-" + hex.EncodeToString(sum[:])[:12]
+		name := "epitaxy-serving-" + r.name + "-" + hex.EncodeToString(sum[:])[:12]
 		cr := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{
 			"request":   base64.StdEncoding.EncodeToString(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der})),
 			"issuerRef": agentsync.IssuerRefObject(s.Issuer),

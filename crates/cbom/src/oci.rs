@@ -37,7 +37,7 @@ pub const PAYLOAD_IN_TOTO: &str = "application/vnd.in-toto+json";
 pub const PREDICATE_CYCLONEDX: &str = "https://cyclonedx.org/bom";
 /// The key hint of the bundle on its referrer manifest. A referrers list shows the annotations,
 /// so one request tells whether a key signed an artifact.
-const ANNOTATION_KEY: &str = "io.github.isochore.valence.cbom.signing-key";
+const ANNOTATION_KEY: &str = "io.github.isochore.epitaxy.cbom.signing-key";
 
 /// Bounds on registry answers: the registry is outside the trust boundary.
 const MAX_RESPONSE: usize = 8 << 20;
@@ -45,10 +45,10 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 
 pub type Error = String;
 
-/// The DSSE signing key of Secret `valence-cbom-signing`, key `key.pem`: ECDSA P-256 in PKCS#8
+/// The DSSE signing key of Secret `epitaxy-cbom-signing`, key `key.pem`: ECDSA P-256 in PKCS#8
 /// or SEC1 PEM (the default, and the only key that cosign verifies), or ML-DSA-44, -65 or -87 in
 /// PKCS#8 PEM, signed in pure mode with an empty context. cosign 3.1.7 rejects ML-DSA keys for
-/// these bundles; `valence-apiserver` verifies both.
+/// these bundles; `epitaxy-apiserver` verifies both.
 pub struct Signer {
     key: Key,
     spki: Vec<u8>,
@@ -87,7 +87,7 @@ impl Signer {
         &self.hint
     }
 
-    /// PEM `PUBLIC KEY` of the key, the form of ConfigMap `valence-cbom-signing-pub`.
+    /// PEM `PUBLIC KEY` of the key, the form of ConfigMap `epitaxy-cbom-signing-pub`.
     pub fn public_pem(&self) -> String {
         let b64 = STANDARD.encode(&self.spki);
         let lines: Vec<&str> = b64
@@ -178,7 +178,7 @@ impl Repository {
         let (host, prefix) = base.split_once('/').unwrap_or((base, ""));
         let ns = if namespace.is_empty() {
             // No namespace has a dot in its name, and a repository path cannot start with "_".
-            "valence.host"
+            "epitaxy.host"
         } else {
             namespace
         };
@@ -753,7 +753,7 @@ mod tests {
     #[test]
     fn repository_names() {
         let r = Repository::for_workload(
-            "registry.example:5000/valence",
+            "registry.example:5000/epitaxy",
             "prod",
             "shop",
             "Deployment",
@@ -762,13 +762,13 @@ mod tests {
         .unwrap();
         assert_eq!(
             r.name(),
-            "registry.example:5000/valence/prod/shop/deployment-api"
+            "registry.example:5000/epitaxy/prod/shop/deployment-api"
         );
         assert_eq!(
             Repository::for_workload("r.io", "prod", "", "Host", "node-1")
                 .unwrap()
                 .path,
-            "prod/valence.host/host-node-1"
+            "prod/epitaxy.host/host-node-1"
         );
         for cluster in ["Prod", "_prod", "prod-", "a..b", "a._b", "a/b/"] {
             assert!(

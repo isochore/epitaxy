@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package apiserver is valence-apiserver: the aggregated API server that
-// serves LiveCBOM in agility.valence.isochore.github.io/v1alpha1.
+// Package apiserver is epitaxy-apiserver: the aggregated API server that
+// serves LiveCBOM in agility.epitaxy.isochore.github.io/v1alpha1.
 package apiserver
 
 import (
@@ -31,8 +31,8 @@ import (
 	"k8s.io/component-base/metrics/legacyregistry"
 	"k8s.io/klog/v2"
 
-	agilityv1alpha1 "github.com/isochore/valence/api/agility/v1alpha1"
-	valencev1alpha1 "github.com/isochore/valence/api/v1alpha1"
+	agilityv1alpha1 "github.com/isochore/epitaxy/api/agility/v1alpha1"
+	epitaxyv1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
 )
 
 // shutdownDelay keeps the server up after SIGTERM while /readyz fails, so
@@ -51,7 +51,7 @@ func init() {
 		&metav1.Status{}, &metav1.APIVersions{}, &metav1.APIGroupList{}, &metav1.APIGroup{}, &metav1.APIResourceList{})
 }
 
-// Options are the command-line options of valence-apiserver.
+// Options are the command-line options of epitaxy-apiserver.
 type Options struct {
 	SecureServing  *genericoptions.SecureServingOptionsWithLoopback
 	Authentication *genericoptions.DelegatingAuthenticationOptions
@@ -68,7 +68,7 @@ func NewOptions() *Options {
 		SecureServing:  genericoptions.NewSecureServingOptions().WithLoopback(),
 		Authentication: genericoptions.NewDelegatingAuthenticationOptions(),
 		Authorization:  genericoptions.NewDelegatingAuthorizationOptions(),
-		SigningKeyFile: "/etc/valence/cbom-signing-pub/cosign.pub",
+		SigningKeyFile: "/etc/epitaxy/cbom-signing-pub/cosign.pub",
 		MetricsAddress: ":9090",
 	}
 	o.SecureServing.BindPort = 6443
@@ -80,7 +80,7 @@ func (o *Options) AddFlags(fs *pflag.FlagSet) {
 	o.Authentication.AddFlags(fs)
 	o.Authorization.AddFlags(fs)
 	fs.StringVar(&o.Kubeconfig, "kubeconfig", o.Kubeconfig, "Kubeconfig file for reading WorkloadCryptoSummaries. Empty means the in-cluster configuration.")
-	fs.StringVar(&o.SigningKeyFile, "cbom-signing-key-file", o.SigningKeyFile, "PEM file with the public keys that verify CBOM attestations (key cosign.pub of ConfigMap valence-cbom-signing-pub).")
+	fs.StringVar(&o.SigningKeyFile, "cbom-signing-key-file", o.SigningKeyFile, "PEM file with the public keys that verify CBOM attestations (key cosign.pub of ConfigMap epitaxy-cbom-signing-pub).")
 	fs.StringVar(&o.RegistryAuthFile, "registry-auth-file", o.RegistryAuthFile, "Docker config.json file with registry pull credentials. Empty or missing means anonymous pull.")
 	fs.StringVar(&o.MetricsAddress, "metrics-bind-address", o.MetricsAddress, "Address of the plain HTTP Prometheus endpoint /metrics.")
 }
@@ -110,9 +110,9 @@ func (o *Options) Run(ctx context.Context) error {
 	cfg.EffectiveVersion = compatibility.DefaultBuildEffectiveVersion()
 	cfg.ShutdownDelayDuration = shutdownDelay
 	cfg.OpenAPIConfig = genericapiserver.DefaultOpenAPIConfig(openAPIDefinitions, openapi.NewDefinitionNamer(scheme))
-	cfg.OpenAPIConfig.Info.Title = "valence-apiserver"
+	cfg.OpenAPIConfig.Info.Title = "epitaxy-apiserver"
 	cfg.OpenAPIV3Config = genericapiserver.DefaultOpenAPIV3Config(openAPIDefinitions, openapi.NewDefinitionNamer(scheme))
-	cfg.OpenAPIV3Config.Info.Title = "valence-apiserver"
+	cfg.OpenAPIV3Config.Info.Title = "epitaxy-apiserver"
 	if err := o.SecureServing.ApplyTo(&cfg.SecureServing, &cfg.LoopbackClientConfig); err != nil {
 		return err
 	}
@@ -122,7 +122,7 @@ func (o *Options) Run(ctx context.Context) error {
 	if err := o.Authorization.ApplyTo(&cfg.Authorization); err != nil {
 		return err
 	}
-	srv, err := cfg.Complete(nil).New("valence-apiserver", genericapiserver.NewEmptyDelegate())
+	srv, err := cfg.Complete(nil).New("epitaxy-apiserver", genericapiserver.NewEmptyDelegate())
 	if err != nil {
 		return err
 	}
@@ -174,14 +174,14 @@ func exportOTLP(ctx context.Context) (func(context.Context) error, error) {
 
 func newStorage(kc *restclient.Config, loader *Loader) (*storage, error) {
 	s := runtime.NewScheme()
-	if err := valencev1alpha1.AddToScheme(s); err != nil {
+	if err := epitaxyv1alpha1.AddToScheme(s); err != nil {
 		return nil, err
 	}
 	c := restclient.CopyConfig(kc)
-	c.GroupVersion = &valencev1alpha1.SchemeGroupVersion
+	c.GroupVersion = &epitaxyv1alpha1.SchemeGroupVersion
 	c.APIPath = "/apis"
 	c.NegotiatedSerializer = serializer.NewCodecFactory(s).WithoutConversion()
-	c.UserAgent = "valence-apiserver"
+	c.UserAgent = "epitaxy-apiserver"
 	// Each LiveCBOM request makes one summary request, and the kube-apiserver
 	// already applies priority and fairness to the LiveCBOM request.
 	c.QPS = -1

@@ -1,0 +1,290 @@
+# SPDX-License-Identifier: Apache-2.0
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: epitaxy-operator
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - namespaces
+  - pods
+  - services
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - admissionregistration.k8s.io
+  resourceNames:
+  - epitaxy-pods
+  resources:
+  - mutatingwebhookconfigurations
+  verbs:
+  - get
+- apiGroups:
+  - admissionregistration.k8s.io
+  resourceNames:
+  - epitaxy-sunset
+  resources:
+  - validatingwebhookconfigurations
+  verbs:
+  - get
+- apiGroups:
+  - agility.epitaxy.isochore.github.io
+  resources:
+  - livecboms
+  verbs:
+  - get
+- apiGroups:
+  - apiregistration.k8s.io
+  resources:
+  - apiservices
+  verbs:
+  - create
+- apiGroups:
+  - apiregistration.k8s.io
+  resourceNames:
+  - v1alpha1.agility.epitaxy.isochore.github.io
+  resources:
+  - apiservices
+  verbs:
+  - get
+- apiGroups:
+  - apiregistration.k8s.io
+  resourceNames:
+  - v1alpha1.canary.agility.epitaxy.isochore.github.io
+  resources:
+  - apiservices
+  verbs:
+  - delete
+  - get
+- apiGroups:
+  - apiregistration.k8s.io
+  resourceNames:
+  - v1alpha1.agility.epitaxy.isochore.github.io
+  resources:
+  - apiservices/status
+  verbs:
+  - update
+- apiGroups:
+  - apps
+  resources:
+  - deployments
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - authentication.k8s.io
+  resources:
+  - tokenreviews
+  verbs:
+  - create
+- apiGroups:
+  - autoscaling
+  resources:
+  - horizontalpodautoscalers
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - cert-manager.io
+  resources:
+  - certificaterequests
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - certificates.k8s.io
+  resources:
+  - clustertrustbundles
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+- apiGroups:
+  - certificates.k8s.io
+  resources:
+  - podcertificaterequests
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - certificates.k8s.io
+  resources:
+  - podcertificaterequests/status
+  verbs:
+  - update
+- apiGroups:
+  - certificates.k8s.io
+  resourceNames:
+  - epitaxy.isochore.github.io/workload
+  resources:
+  - signers
+  verbs:
+  - attest
+  - sign
+- apiGroups:
+  - discovery.k8s.io
+  resources:
+  - endpointslices
+  verbs:
+  - list
+  - watch
+- apiGroups:
+  - epitaxy.isochore.github.io
+  resources:
+  - cryptomigrationpolicies
+  - cryptosunsetrules
+  - workloadcryptosummaries
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - epitaxy.isochore.github.io
+  resources:
+  - cryptomigrationpolicies/status
+  - cryptosunsetrules/status
+  verbs:
+  - update
+- apiGroups:
+  - gateway.envoyproxy.io
+  resources:
+  - clienttrafficpolicies
+  - envoypatchpolicies
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - gateway.networking.k8s.io
+  resources:
+  - gateways
+  - httproutes
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - rbac.authorization.k8s.io
+  resourceNames:
+  - epitaxy-operator
+  resources:
+  - clusterroles
+  verbs:
+  - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: epitaxy-operator-workloads
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - pods
+  verbs:
+  - patch
+- apiGroups:
+  - ""
+  resources:
+  - services
+  verbs:
+  - create
+  - patch
+- apiGroups:
+  - apps
+  resources:
+  - deployments
+  verbs:
+  - create
+  - patch
+- apiGroups:
+  - cert-manager.io
+  resources:
+  - certificaterequests
+  verbs:
+  - create
+  - delete
+- apiGroups:
+  - epitaxy.isochore.github.io
+  resources:
+  - cryptomigrationpolicies
+  - cryptomigrationpolicies/finalizers
+  verbs:
+  - update
+- apiGroups:
+  - gateway.envoyproxy.io
+  resources:
+  - envoypatchpolicies
+  verbs:
+  - create
+  - patch
+- apiGroups:
+  - gateway.networking.k8s.io
+  resources:
+  - httproutes
+  verbs:
+  - patch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: epitaxy-operator
+  namespace: epitaxy-system
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - podtemplates
+  verbs:
+  - create
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - watch
+- apiGroups:
+  - ""
+  - events.k8s.io
+  resources:
+  - events
+  verbs:
+  - create
+  - patch
+- apiGroups:
+  - cert-manager.io
+  resources:
+  - certificaterequests
+  verbs:
+  - create
+  - delete
+- apiGroups:
+  - cert-manager.io
+  resources:
+  - certificates
+  verbs:
+  - create
+  - get
+- apiGroups:
+  - coordination.k8s.io
+  resources:
+  - leases
+  verbs:
+  - create
+  - get
+  - update

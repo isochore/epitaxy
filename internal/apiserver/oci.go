@@ -529,12 +529,12 @@ func parseDocument(raw []byte) (*Document, error) {
 		Components:  len(bom.Components),
 	}
 	for _, p := range bom.Metadata.Component.Properties {
-		if p.Name == "valence:posture:digest" {
+		if p.Name == "epitaxy:posture:digest" {
 			d.PostureDigest = p.Value
 		}
 	}
 	if d.Workload == "" || d.PostureDigest == "" || d.GeneratedAt.IsZero() {
-		return nil, loadErr("InvalidDocument", "document has no metadata.timestamp, metadata.component bom-ref or valence:posture:digest property")
+		return nil, loadErr("InvalidDocument", "document has no metadata.timestamp, metadata.component bom-ref or epitaxy:posture:digest property")
 	}
 	return d, nil
 }

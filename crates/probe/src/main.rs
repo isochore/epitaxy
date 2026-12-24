@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! valence-probe: the node sensor DaemonSet.
+//! epitaxy-probe: the node sensor DaemonSet.
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use clap::Parser;
 
-/// Node sensor of Valence: TLS, QUIC and SSH handshakes of every socket on the node.
+/// Node sensor of Epitaxy: TLS, QUIC and SSH handshakes of every socket on the node.
 #[derive(Parser)]
-#[command(name = "valence-probe", version)]
+#[command(name = "epitaxy-probe", version)]
 struct Args {
     /// Name of the node that the probe runs on.
     #[arg(long, env = "NODE_NAME")]
@@ -27,28 +27,28 @@ struct Args {
     #[arg(long, conflicts_with = "deep_discovery")]
     detach: bool,
     /// bpffs directory for the pinned links and maps.
-    #[arg(long, default_value = "/sys/fs/bpf/valence")]
+    #[arg(long, default_value = "/sys/fs/bpf/epitaxy")]
     bpffs: PathBuf,
     /// `host:port` of the engine leader Service.
-    #[arg(long, default_value = "valence-cbom-engine.valence-system.svc:8443")]
+    #[arg(long, default_value = "epitaxy-cbom-engine.epitaxy-system.svc:8443")]
     engine_address: String,
     /// Name that the certificate of the engine must have.
-    #[arg(long, default_value = "valence-cbom-engine.valence-system.svc")]
+    #[arg(long, default_value = "epitaxy-cbom-engine.epitaxy-system.svc")]
     engine_server_name: String,
-    /// Projected ServiceAccount token with audience valence-cbom-engine.
-    #[arg(long, default_value = "/var/run/secrets/valence/engine/token")]
+    /// Projected ServiceAccount token with audience epitaxy-cbom-engine.
+    #[arg(long, default_value = "/var/run/secrets/epitaxy/engine/token")]
     engine_token_file: PathBuf,
     /// The NodeLocal socket of the credential agent. Empty for a node without an agent.
-    #[arg(long, default_value = "/var/run/valence/agent.sock")]
+    #[arg(long, default_value = "/var/run/epitaxy/agent.sock")]
     agent_socket: String,
     /// Name that the certificate of the credential agent must have.
-    #[arg(long, default_value = "valence-credential-agent.valence-system.svc")]
+    #[arg(long, default_value = "epitaxy-credential-agent.epitaxy-system.svc")]
     agent_server_name: String,
-    /// Projected ServiceAccount token with audience valence-credential-agent.
-    #[arg(long, default_value = "/var/run/secrets/valence/agent/token")]
+    /// Projected ServiceAccount token with audience epitaxy-credential-agent.
+    #[arg(long, default_value = "/var/run/secrets/epitaxy/agent/token")]
     agent_token_file: PathBuf,
-    /// The Valence internal CA bundle.
-    #[arg(long, default_value = "/etc/valence/ca/ca.crt")]
+    /// The Epitaxy internal CA bundle.
+    #[arg(long, default_value = "/etc/epitaxy/ca/ca.crt")]
     ca_file: PathBuf,
     /// Address of `/metrics`, `/healthz` and `/readyz`.
     #[arg(long, default_value = "0.0.0.0:9090")]
@@ -68,7 +68,7 @@ struct Args {
 fn main() -> std::process::ExitCode {
     // Parsed here too, so that `--help` works on every host.
     let _ = Args::parse();
-    eprintln!("valence-probe runs only on Linux");
+    eprintln!("epitaxy-probe runs only on Linux");
     std::process::ExitCode::FAILURE
 }
 
@@ -119,7 +119,7 @@ mod linux {
         match rt.block_on(run(args)) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
-                tracing::error!(error = %e, "valence-probe failed");
+                tracing::error!(error = %e, "epitaxy-probe failed");
                 ExitCode::FAILURE
             }
         }
@@ -129,7 +129,7 @@ mod linux {
         if a.detach {
             return detach(a).await;
         }
-        // kube-rs uses the process provider; Valence channels set their own.
+        // kube-rs uses the process provider; Epitaxy channels set their own.
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let metrics = Arc::new(Metrics::new(a.node_name.clone()));
         let cluster = Arc::new(RwLock::new(Cluster::new(
@@ -219,7 +219,7 @@ mod linux {
             let _ = pods_synced.wait_for(|r| *r).await;
             let _ = pols_synced.wait_for(|r| *r).await;
             ready_tx.send_replace(true);
-            tracing::info!("valence-probe ready");
+            tracing::info!("epitaxy-probe ready");
         });
 
         let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;

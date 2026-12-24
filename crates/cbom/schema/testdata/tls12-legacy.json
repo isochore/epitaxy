@@ -57,7 +57,7 @@
       "type": "cryptographic-asset"
     },
     {
-      "bom-ref": "certificate/95ad3c4a14b30301",
+      "bom-ref": "certificate/425f399485508315",
       "cryptoProperties": {
         "assetType": "certificate",
         "certificateProperties": {
@@ -68,15 +68,15 @@
             },
             {
               "commonExtensionName": "subjectAlternativeName",
-              "commonExtensionValue": "DNS:server.valence.test"
+              "commonExtensionValue": "DNS:server.epitaxy.test"
             }
           ],
           "certificateFormat": "X.509",
           "fingerprint": {
             "alg": "SHA-256",
-            "content": "95ad3c4a14b30301f31317fd020d2b9e64decbfe66a863bd354f8b42e9652ae1"
+            "content": "425f399485508315921ff5f923b82b16265384ec088b0543994a372033e3827b"
           },
-          "issuerName": "CN=Valence test root,O=Valence test",
+          "issuerName": "CN=Epitaxy test root,O=Epitaxy test",
           "notValidAfter": "2036-01-01T00:00:00Z",
           "notValidBefore": "2026-01-01T00:00:00Z",
           "relatedCryptographicAssets": [
@@ -89,21 +89,21 @@
               "type": "publicKeyAlgorithm"
             }
           ],
-          "serialNumber": "142856aef791cdf6",
-          "subjectName": "CN=server.valence.test,O=Valence test"
+          "serialNumber": "2799679b1a1bb7a7",
+          "subjectName": "CN=server.epitaxy.test,O=Epitaxy test"
         }
       },
-      "name": "server.valence.test",
+      "name": "server.epitaxy.test",
       "properties": [
         {
-          "name": "valence:certificate:source",
+          "name": "epitaxy:certificate:source",
           "value": "wire"
         }
       ],
       "type": "cryptographic-asset"
     },
     {
-      "bom-ref": "certificate/a7386e47be7123d8",
+      "bom-ref": "certificate/4f19e00f35d357ab",
       "cryptoProperties": {
         "assetType": "certificate",
         "certificateProperties": {
@@ -120,9 +120,9 @@
           "certificateFormat": "X.509",
           "fingerprint": {
             "alg": "SHA-256",
-            "content": "a7386e47be7123d86581f5ba4dfef316ea0be78a8e103f332357040c40de830f"
+            "content": "4f19e00f35d357ab94eac171b403e1da5270fae5480b188dd3b5a192ff34a956"
           },
-          "issuerName": "CN=Valence test root,O=Valence test",
+          "issuerName": "CN=Epitaxy test root,O=Epitaxy test",
           "notValidAfter": "2036-01-01T00:00:00Z",
           "notValidBefore": "2026-01-01T00:00:00Z",
           "relatedCryptographicAssets": [
@@ -135,14 +135,14 @@
               "type": "publicKeyAlgorithm"
             }
           ],
-          "serialNumber": "0fec65a3a48c6be7",
-          "subjectName": "CN=Valence test root,O=Valence test"
+          "serialNumber": "0ca42d9fa1832aba",
+          "subjectName": "CN=Epitaxy test root,O=Epitaxy test"
         }
       },
-      "name": "Valence test root",
+      "name": "Epitaxy test root",
       "properties": [
         {
-          "name": "valence:certificate:source",
+          "name": "epitaxy:certificate:source",
           "value": "wire"
         }
       ],
@@ -171,7 +171,7 @@
               "type": "algorithm"
             },
             {
-              "ref": "certificate/95ad3c4a14b30301",
+              "ref": "certificate/425f399485508315",
               "type": "certificate"
             }
           ],
@@ -182,23 +182,23 @@
       "name": "TLSv1.2",
       "properties": [
         {
-          "name": "valence:cert:signatureAlgorithm",
+          "name": "epitaxy:cert:signatureAlgorithm",
           "value": "1.2.840.113549.1.1.11"
         },
         {
-          "name": "valence:fips:mode",
+          "name": "epitaxy:fips:mode",
           "value": "Standard"
         },
         {
-          "name": "valence:role",
+          "name": "epitaxy:role",
           "value": "server"
         },
         {
-          "name": "valence:tls:namedGroup",
+          "name": "epitaxy:tls:namedGroup",
           "value": "0x0017"
         },
         {
-          "name": "valence:tunnel",
+          "name": "epitaxy:tunnel",
           "value": "none"
         }
       ],
@@ -211,18 +211,18 @@
         "algorithm/rsa-2048",
         "algorithm/rsa-3072"
       ],
-      "ref": "certificate/95ad3c4a14b30301"
+      "ref": "certificate/425f399485508315"
     },
     {
       "dependsOn": [
         "algorithm/rsa-3072"
       ],
-      "ref": "certificate/a7386e47be7123d8"
+      "ref": "certificate/4f19e00f35d357ab"
     },
     {
       "dependsOn": [
         "algorithm/ecdh-p256",
-        "certificate/95ad3c4a14b30301"
+        "certificate/425f399485508315"
       ],
       "ref": "protocol/billing/1"
     },
@@ -240,12 +240,12 @@
       "name": "billing",
       "properties": [
         {
-          "name": "valence:workload:kind",
+          "name": "epitaxy:workload:kind",
           "value": "Deployment"
         },
         {
-          "name": "valence:posture:digest",
-          "value": "sha256:ffc7e6c0628319b090fc169bcfe5b8c441f01f516c997c5d1d69d4aa023ad014"
+          "name": "epitaxy:posture:digest",
+          "value": "sha256:eac5759d9bb22ce6e7e1cb491ccb107db1cdb73d6890aee57d706e4ba7912ad1"
         }
       ],
       "type": "application"

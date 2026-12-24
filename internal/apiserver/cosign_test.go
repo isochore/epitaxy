@@ -58,7 +58,7 @@ func TestCosign(t *testing.T) {
 
 	writeFile(t, filepath.Join(dir, "zot.json"), []byte(`{"distSpecVersion":"1.1.1","storage":{"rootDirectory":"/tmp/zot"},`+
 		`"http":{"address":"0.0.0.0","port":"5000","tls":{"cert":"/tls/`+filepath.Base(certFile)+`","key":"/tls/`+filepath.Base(keyFile)+`"}},"log":{"level":"warn"}}`))
-	network := "valence-cosign-" + strings.ToLower(rand.Text()[:8])
+	network := "epitaxy-cosign-" + strings.ToLower(rand.Text()[:8])
 	docker(t, "network", "create", network)
 	t.Cleanup(func() { _ = exec.Command("docker", "network", "rm", network).Run() })
 	roots := x509.NewCertPool()
@@ -137,7 +137,7 @@ func testCosignRegistry(t *testing.T, tr *http.Transport, signer crypto.Signer, 
 ) {
 	pub := publisher{signer: signer, opts: []remote.Option{remote.WithTransport(tr)}}
 	repo := func(workload string) name.Repository {
-		r, err := name.NewRepository(cosignRegistry+"/valence/kind/payments/deployment-"+workload, name.StrictValidation)
+		r, err := name.NewRepository(cosignRegistry+"/epitaxy/kind/payments/deployment-"+workload, name.StrictValidation)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 name: Bug report
-description: Valence does not do what the documentation says.
+description: Epitaxy does not do what the documentation says.
 labels: [kind/bug]
 body:
 - type: textarea
@@ -26,6 +26,6 @@ body:
   id: environment
   attributes:
     label: Environment
-    description: Valence version or commit, Kubernetes version, kernel version (uname -r), node OS and CNI.
+    description: Epitaxy version or commit, Kubernetes version, kernel version (uname -r), node OS and CNI.
   validations:
     required: true

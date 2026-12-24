@@ -65,7 +65,7 @@ func ClientTLS(caFile, serverName string) (*tls.Config, error) {
 }
 
 // RedialEngine bounds the time between two connection attempts. Only the leader of
-// valence-cbom-engine listens, so an attempt through the Service can reach a replica that refuses
+// epitaxy-cbom-engine listens, so an attempt through the Service can reach a replica that refuses
 // it. The default backoff of gRPC grows to 2 minutes, and the client misses the leader for that long.
 func RedialEngine() grpc.DialOption {
 	b := backoff.DefaultConfig

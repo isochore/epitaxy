@@ -5,7 +5,7 @@
 # write the measured results to support.json.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-cache=${VALENCE_INTEROP_CACHE:-$HOME/.cache/valence/interop}
+cache=${EPITAXY_INTEROP_CACHE:-$HOME/.cache/epitaxy/interop}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
@@ -34,5 +34,5 @@ cp "$work/jdk11/tmp/Peer.class" "$work/"
 bin=$(cargo test -p probe --test interop --no-run --locked --message-format=json-render-diagnostics |
 	jq -r 'select(.target.name == "interop" and .executable != null) | .executable')
 wait
-sudo VALENCE_GOPEER="$work/gopeer" VALENCE_IMAGES="$work" RUST_LOG="${RUST_LOG:-warn}" \
+sudo EPITAXY_GOPEER="$work/gopeer" EPITAXY_IMAGES="$work" RUST_LOG="${RUST_LOG:-warn}" \
 	PATH="/opt/java/openjdk/bin:$PATH" "$bin" "$@"

@@ -13,7 +13,7 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
 )
 
 // The canary Deployment serves a part of the callers, so a gap on one of its nodes counts. Its

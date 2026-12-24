@@ -11,8 +11,8 @@ import (
 	"k8s.io/utils/ptr"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
-	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
-	"github.com/isochore/valence/internal/xds"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/xds"
 )
 
 func TestGatewayListeners(t *testing.T) {

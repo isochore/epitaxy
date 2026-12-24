@@ -14,4 +14,4 @@ formatters:
   settings:
     goimports:
       local-prefixes:
-      - github.com/isochore/valence
+      - github.com/isochore/epitaxy

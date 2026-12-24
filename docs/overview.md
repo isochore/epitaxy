@@ -1,6 +1,6 @@
 # Overview
 
-This page tells you which problem Valence solves, what it does and does not do, and which features are ready.
+This page tells you which problem Epitaxy solves, what it does and does not do, and which features are ready.
 
 ## The problem
 
@@ -22,22 +22,22 @@ These parts stay open after the upgrades:
 - No default changes a certificate. An ML-DSA certificate is larger, and an old client cannot verify it.
 - A changed image or configuration can go back to a classical group, and nothing reports it.
 
-## What Valence does
+## What Epitaxy does
 
-Valence shows who still needs classical TLS, and enforces post-quantum TLS when the observed traffic permits it.
+Epitaxy shows who still needs classical TLS, and enforces post-quantum TLS when the observed traffic permits it.
 It works in four steps on each workload. You decide how far each workload goes.
 
 1. **Observe.** An eBPF sensor on each node reads the plaintext part of TLS, QUIC and SSH handshakes, and names the callers of each workload. It does not terminate or change a connection. See [Sensor](concepts/sensor.md).
 2. **Record.** An inventory service writes a cryptography bill of materials (CBOM) in CycloneDX 1.7 format for each workload. It signs the document and stores it in your OCI registry. See [Live CBOM](concepts/live-cbom.md).
 3. **Migrate.** A `CryptoMigrationPolicy` moves a Gateway listener, a Gateway backend or a Deployment to hybrid key exchange, and optionally to ML-DSA certificates, in canary steps. A circuit breaker compares the canary with the baseline and rolls back. See [Rollout](concepts/rollout.md) and [Circuit breaker](concepts/circuit-breaker.md).
-4. **Enforce.** A policy can reject classical handshakes, in Envoy or in the kernel. Before that, it waits for 24 hours in which each caller offered a hybrid group. See [Callers that cannot use a hybrid group](concepts/rollout.md#callers-that-cannot-use-a-hybrid-group). Valence also reports a connection that becomes weaker than before, and denies new uses of an algorithm after a date that you set. See [Sunset rules](guides/sunset-rules.md).
+4. **Enforce.** A policy can reject classical handshakes, in Envoy or in the kernel. Before that, it waits for 24 hours in which each caller offered a hybrid group. See [Callers that cannot use a hybrid group](concepts/rollout.md#callers-that-cannot-use-a-hybrid-group). Epitaxy also reports a connection that becomes weaker than before, and denies new uses of an algorithm after a date that you set. See [Sunset rules](guides/sunset-rules.md).
 
 You can use steps 1 and 2 without a policy. They change nothing in your workloads.
 For step 1 alone, there is a smaller [inventory-only installation](getting-started/installation.md#inventory-only). It needs no cert-manager and no registry, and you can change it to the full installation later.
 
 ## Service meshes
 
-Valence needs no service mesh. The sensor reads the handshakes in the kernel, and a policy changes an Envoy Gateway listener or a Deployment.
+Epitaxy needs no service mesh. The sensor reads the handshakes in the kernel, and a policy changes an Envoy Gateway listener or a Deployment.
 
 | Your cluster has | Inventory | Policies |
 | :--- | :--- | :--- |
@@ -54,11 +54,11 @@ To change the groups of a mesh, use the settings of the mesh. The inventory show
 `X25519MLKEM768` and `SecP256r1MLKEM768`, the default of `preferredTlsGroups`, use ML-KEM-768. This is NIST category 3.
 CNSA 2.0, the algorithm suite for US national security systems, requires ML-KEM-1024 and ML-DSA-87. The defaults do not meet it.
 For this level, set `preferredTlsGroups` to `SecP384r1MLKEM1024` or `MLKEM1024`, and `targetSignatureAlgorithm` to `ML-DSA-87`. Envoy offers only `MLKEM1024` of the two groups. Fewer clients support these groups, and the [interoperability tables](reference/interoperability.md#features-as-a-client) show which ones.
-The connections between the components of Valence always use `X25519MLKEM768`.
+The connections between the components of Epitaxy always use `X25519MLKEM768`.
 
-## What Valence does not do
+## What Epitaxy does not do
 
-- It does not implement cryptography for your application. The application, its TLS library or Envoy must support the hybrid group. Valence configures it and measures the result.
+- It does not implement cryptography for your application. The application, its TLS library or Envoy must support the hybrid group. Epitaxy configures it and measures the result.
 - It does not decrypt application data. The sensor reads handshake messages that are plaintext on the wire, and derives the Initial keys of QUIC, which RFC 9001 section 5.2 makes public.
 - It does not issue certificates. cert-manager and your issuers sign them.
 - It does not migrate StatefulSets, DaemonSets or bare pods. They appear in the inventory. A policy accepts a Gateway listener or a Deployment.
@@ -67,7 +67,7 @@ The connections between the components of Valence always use `X25519MLKEM768`.
 
 ## Feature status
 
-Valence is alpha software. The API version is `v1alpha1`, and it can change without conversion.
+Epitaxy is alpha software. The API version is `v1alpha1`, and it can change without conversion.
 No release exists. You build the images from the source.
 
 | Feature | Status | Needs |
@@ -92,7 +92,7 @@ The [feature gates reference](reference/feature-gates.md) lists the names and th
 | Term | Meaning |
 | :--- | :--- |
 | Hybrid group | A TLS key exchange that combines a classical curve with ML-KEM. It is secure when one of the two is secure. |
-| KEM level | The NIST security category (0, 1, 3 or 5) of the key exchange. 0 means that a quantum computer breaks it, or that Valence knows nothing. |
+| KEM level | The NIST security category (0, 1, 3 or 5) of the key exchange. 0 means that a quantum computer breaks it, or that Epitaxy knows nothing. |
 | Signature level | The same scale for certificates and signatures. ML-DSA-44 has level 2. |
 | Posture | The set of algorithms that a workload was seen to use as a server. |
 | Baseline and canary | The two cohorts of a rollout: the old and the new configuration. |

@@ -27,7 +27,7 @@ Create the rule with the action `Warn`. A warning blocks nothing.
 
 ```yaml
 # rule.yaml
-apiVersion: valence.isochore.github.io/v1alpha1
+apiVersion: epitaxy.isochore.github.io/v1alpha1
 kind: CryptoSunsetRule
 metadata: {name: no-new-rsa}
 spec:
@@ -50,7 +50,7 @@ NAME         NOTAFTER               ACTION   CONFIRMED
 no-new-rsa   2026-01-01T00:00:00Z   Warn     true
 ```
 
-Then look at the metric `valence_cbom_sunset_violations{rule="no-new-rsa"}`. It counts the workloads whose CBOM contains a match, after the date of the rule.
+Then look at the metric `epitaxy_cbom_sunset_violations{rule="no-new-rsa"}`. It counts the workloads whose CBOM contains a match, after the date of the rule.
 An RSA rule also matches workloads that use service account tokens with RS256, not only certificates.
 
 For a rule about TLS groups, `status.matchedWorkloads` gives the number of workloads before the date. This field compares only the groups of classical callers. It stays empty for a rule about certificates.
@@ -88,7 +88,7 @@ kubectl patch cryptosunsetrule no-new-rsa --type=merge -p '{"spec":{"action":"De
 Create a second certificate with another name:
 
 ```text
-Error from server (Forbidden): error when creating "STDIN": admission webhook "sunset.valence.isochore.github.io" denied the request:
+Error from server (Forbidden): error when creating "STDIN": admission webhook "sunset.epitaxy.isochore.github.io" denied the request:
 CryptoSunsetRule no-new-rsa (Company crypto policy, section 3): privateKey RSA-2048 is sunset
 ```
 
@@ -123,12 +123,12 @@ Other frameworks have other dates. Write your own rule and cite the source.
 
 ## Pass a rejection in an emergency
 
-A member of the group `valence:break-glass` adds the annotation `valence.isochore.github.io/emergency-bypass: "true"` to the object. The API server rejects the annotation from other people.
+A member of the group `epitaxy:break-glass` adds the annotation `epitaxy.isochore.github.io/emergency-bypass: "true"` to the object. The API server rejects the annotation from other people.
 The steps are in the [runbook](../operations/runbooks.md#a-webhook-blocks-changes).
 
 ## Monitor violations
 
-`valence_cbom_sunset_violations{rule="no-new-rsa"}` is the number of workloads whose observed posture matches after the date.
+`epitaxy_cbom_sunset_violations{rule="no-new-rsa"}` is the number of workloads whose observed posture matches after the date.
 Alert on this number and not on rejections. A rejection stops a new use, and the number shows the old ones.
 
 ## Remove a rule

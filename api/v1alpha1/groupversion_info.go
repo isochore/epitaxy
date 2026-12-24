@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package v1alpha1 holds the valence.isochore.github.io/v1alpha1 API types.
+// Package v1alpha1 holds the epitaxy.isochore.github.io/v1alpha1 API types.
 // +kubebuilder:object:generate=true
-// +groupName=valence.isochore.github.io
+// +groupName=epitaxy.isochore.github.io
 package v1alpha1
 
 import (
@@ -12,7 +12,7 @@ import (
 )
 
 var (
-	SchemeGroupVersion = schema.GroupVersion{Group: "valence.isochore.github.io", Version: "v1alpha1"}
+	SchemeGroupVersion = schema.GroupVersion{Group: "epitaxy.isochore.github.io", Version: "v1alpha1"}
 	SchemeBuilder      = runtime.NewSchemeBuilder(addKnownTypes)
 	AddToScheme        = SchemeBuilder.AddToScheme
 )

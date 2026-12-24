@@ -21,8 +21,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	"sigs.k8s.io/yaml"
 
-	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
-	"github.com/isochore/valence/internal/testenv"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/testenv"
 )
 
 const ns = "default"
@@ -103,7 +103,7 @@ func defaultedSpec() v1alpha1.CryptoMigrationPolicySpec {
 		},
 		CredentialBindings: v1alpha1.CredentialBindingsSpec{
 			DeliveryMode:                  "EnvoySds",
-			PodCertificateSignerName:      "valence.isochore.github.io/workload",
+			PodCertificateSignerName:      "epitaxy.isochore.github.io/workload",
 			RotateSessionTicketsOnEnforce: ptr.To(true),
 			StekDrainDuration:             metav1.Duration{Duration: 20 * time.Minute},
 		},
@@ -131,7 +131,7 @@ func defaultedSpec() v1alpha1.CryptoMigrationPolicySpec {
 func TestMinimalPolicyGetsDefaults(t *testing.T) {
 	var u unstructured.Unstructured
 	readYAMLString(t, `
-apiVersion: valence.isochore.github.io/v1alpha1
+apiVersion: epitaxy.isochore.github.io/v1alpha1
 kind: CryptoMigrationPolicy
 metadata: {name: minimal}
 spec:
@@ -184,7 +184,7 @@ func TestTypedClientKeepsExplicitZeroValues(t *testing.T) {
 func TestSunsetRuleDefaults(t *testing.T) {
 	var u unstructured.Unstructured
 	readYAMLString(t, `
-apiVersion: valence.isochore.github.io/v1alpha1
+apiVersion: epitaxy.isochore.github.io/v1alpha1
 kind: CryptoSunsetRule
 metadata: {name: defaults}
 spec:
@@ -284,13 +284,13 @@ func TestCryptoMigrationPolicySpecRejects(t *testing.T) {
 			p.Spec.CredentialBindings.DeliveryMode = "ExistingCertificate"
 		}, "ExistingCertificate uses no issuer"},
 		{"reserved label in trustBundleSelector", func(p *v1alpha1.CryptoMigrationPolicy) {
-			p.Spec.CredentialBindings.TrustBundleSelector = &metav1.LabelSelector{MatchLabels: map[string]string{"valence.isochore.github.io/policy-namespace": "shop"}}
-		}, "only the operator sets the label valence.isochore.github.io/policy-namespace"},
+			p.Spec.CredentialBindings.TrustBundleSelector = &metav1.LabelSelector{MatchLabels: map[string]string{"epitaxy.isochore.github.io/policy-namespace": "shop"}}
+		}, "only the operator sets the label epitaxy.isochore.github.io/policy-namespace"},
 		{"reserved label in an expression of trustBundleSelector", func(p *v1alpha1.CryptoMigrationPolicy) {
 			p.Spec.CredentialBindings.TrustBundleSelector = &metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{
-				{Key: "valence.isochore.github.io/policy-namespace", Operator: metav1.LabelSelectorOpExists},
+				{Key: "epitaxy.isochore.github.io/policy-namespace", Operator: metav1.LabelSelectorOpExists},
 			}}
-		}, "only the operator sets the label valence.isochore.github.io/policy-namespace"},
+		}, "only the operator sets the label epitaxy.isochore.github.io/policy-namespace"},
 		{
 			"alert cap above handshake cap", ro(func(r *v1alpha1.CanaryRolloutSpec) { r.CallerPrefixAlertCap = 51 }),
 			"callerPrefixAlertCap must not exceed callerPrefixHandshakeCap",
@@ -386,8 +386,8 @@ func TestDeliveryModeTransitions(t *testing.T) {
 	for i, tt := range []struct{ name, execution, from, to, want string }{
 		{"Gateway to a new certificate", "DownstreamListenerWeighted", kept, "EnvoySds", ""},
 		{"Gateway to its own certificate", "DownstreamListenerWeighted", "EnvoySds", kept, "a policy cannot change to ExistingCertificate"},
-		{"pods to a new certificate", "ReplicaCanary", kept, "ValenceCsiEphemeral", "only a policy of a Gateway can change from it"},
-		{"between modes with an issuer", "ReplicaCanary", "ValenceCsiEphemeral", "ControlPlanePodCertificateRequest", ""},
+		{"pods to a new certificate", "ReplicaCanary", kept, "EpitaxyCsiEphemeral", "only a policy of a Gateway can change from it"},
+		{"between modes with an issuer", "ReplicaCanary", "EpitaxyCsiEphemeral", "ControlPlanePodCertificateRequest", ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			p := fresh(base, i)

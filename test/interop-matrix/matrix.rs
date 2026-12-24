@@ -34,7 +34,7 @@ use proto::agility::v1::{FlowCryptoSummary, Role};
 use rig::{Rig, T, brief, handshakes, pod, sh, sum, until};
 use serde::{Deserialize, Serialize};
 
-const NAME: &str = "valence-interop";
+const NAME: &str = "epitaxy-interop";
 const PORT: u16 = 8443;
 const SERVER_UID: &str = "11111111-2222-4333-8444-000000000001";
 const CLIENT_UID: &str = "11111111-2222-4333-8444-000000000002";
@@ -1394,7 +1394,7 @@ fn matrix(args: &[String]) -> T {
         pod(CLIENT_UID, "client-0", "client", "", &[]),
     ];
     let mut rig = Rig::new(NAME, &links(total), &pods)?;
-    let images = std::env::var("VALENCE_IMAGES").map_err(|_| "VALENCE_IMAGES is not set")?;
+    let images = std::env::var("EPITAXY_IMAGES").map_err(|_| "EPITAXY_IMAGES is not set")?;
     let files = Files {
         dir: rig.dir.path().to_owned(),
         images: support
@@ -1407,7 +1407,7 @@ fn matrix(args: &[String]) -> T {
             .map_err(|e| e.to_string())?
             .display()
             .to_string(),
-        gopeer: std::env::var("VALENCE_GOPEER").map_err(|_| "VALENCE_GOPEER is not set")?,
+        gopeer: std::env::var("EPITAXY_GOPEER").map_err(|_| "EPITAXY_GOPEER is not set")?,
     };
     certificates(&files.dir)?;
     fs::copy(

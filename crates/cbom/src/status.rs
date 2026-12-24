@@ -4,7 +4,7 @@
 //! policy.
 //!
 //! Write policy. The engine applies the status with server-side apply, field manager
-//! `valence-cbom-engine`, at most once per `--summary-interval` (60 s) per workload, and only
+//! `epitaxy-cbom-engine`, at most once per `--summary-interval` (60 s) per workload, and only
 //! when a field other than `observedAt` and `callerEvidence.until` changed. These two alone are
 //! refreshed at most every ten intervals. A new publication (`latestCbomDigest`), a raised ratchet mark
 //! (`pendingRatchetMarks`) and a new caller in `callerEvidence` are written at once: a crash must
@@ -392,7 +392,7 @@ pub fn object(
         _ => "",
     };
     let mut o = json!({
-        "apiVersion": "valence.isochore.github.io/v1alpha1",
+        "apiVersion": "epitaxy.isochore.github.io/v1alpha1",
         "kind": "WorkloadCryptoSummary",
         "metadata": {"name": key.summary_name(), "namespace": namespace},
         "spec": {"workloadRef": {"kind": key.kind, "name": key.name}},

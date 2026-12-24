@@ -41,19 +41,19 @@ func commandLine() error {
 	b.WriteString("# Command line\n\n" +
 		"Each section is the `--help` text of one binary. The Helm chart sets the flags that depend on the installation;\n" +
 		"add others with the `extraArgs` value of the component. See [Helm values](helm-values.md).\n\n" +
-		"`valence-operator create-signing-key`, `valence-operator create-engine-certificate`,\n" +
-		"`valence-operator check-uninstall` and `valence-operator wait-cleanup` are subcommands without flags, which the Helm chart runs as hook Jobs.\n\n" +
+		"`epitaxy-operator create-signing-key`, `epitaxy-operator create-engine-certificate`,\n" +
+		"`epitaxy-operator check-uninstall` and `epitaxy-operator wait-cleanup` are subcommands without flags, which the Helm chart runs as hook Jobs.\n\n" +
 		"The Rust binaries read the log filter from the `RUST_LOG` environment variable (default `info`).\n" +
 		"All binaries export metrics as OTLP over gRPC when `OTEL_EXPORTER_OTLP_ENDPOINT` is set.\n")
 	for _, c := range []struct {
 		name string
 		args []string
 	}{
-		{"valence-operator", []string{"go", "run", "./cmd/operator", "--help"}},
-		{"valence-apiserver", []string{"go", "run", "./cmd/apiserver", "--help"}},
-		{"valence-cbom-engine", cargo("cbom", "valence-cbom-engine")},
-		{"valence-credential-agent", cargo("credential-agent", "valence-credential-agent")},
-		{"valence-probe", cargo("probe", "valence-probe")},
+		{"epitaxy-operator", []string{"go", "run", "./cmd/operator", "--help"}},
+		{"epitaxy-apiserver", []string{"go", "run", "./cmd/apiserver", "--help"}},
+		{"epitaxy-cbom-engine", cargo("cbom", "epitaxy-cbom-engine")},
+		{"epitaxy-credential-agent", cargo("credential-agent", "epitaxy-credential-agent")},
+		{"epitaxy-probe", cargo("probe", "epitaxy-probe")},
 	} {
 		var out, errOut bytes.Buffer
 		cmd := exec.Command(c.args[0], c.args[1:]...)
@@ -90,7 +90,7 @@ type schema struct {
 
 // helmValues fails when values.yaml and values.schema.json do not name the same keys.
 func helmValues() error {
-	raw, err := os.ReadFile("charts/valence/values.yaml")
+	raw, err := os.ReadFile("charts/epitaxy/values.yaml")
 	if err != nil {
 		return err
 	}
@@ -99,7 +99,7 @@ func helmValues() error {
 		return fmt.Errorf("values.yaml: %w", err)
 	}
 	var root schema
-	rawSchema, err := os.ReadFile("charts/valence/values.schema.json")
+	rawSchema, err := os.ReadFile("charts/epitaxy/values.schema.json")
 	if err != nil {
 		return err
 	}
@@ -161,8 +161,8 @@ func helmValues() error {
 	if err := walk(&general, "", doc.Content[0], &root); err != nil {
 		return err
 	}
-	return write("helm-values.md", "charts/valence/values.yaml and values.schema.json",
-		"# Helm values\n\nThe chart `charts/valence` takes these values. `values.schema.json` rejects unknown keys.\n\n"+
+	return write("helm-values.md", "charts/epitaxy/values.yaml and values.schema.json",
+		"# Helm values\n\nThe chart `charts/epitaxy` takes these values. `values.schema.json` rejects unknown keys.\n\n"+
 			"## General\n\n"+tableHead+general.String()+sections.String())
 }
 

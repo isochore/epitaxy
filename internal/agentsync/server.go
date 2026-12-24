@@ -28,17 +28,17 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/certwatcher"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 
-	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
-	"github.com/isochore/valence/internal/channel"
-	agilityv1 "github.com/isochore/valence/proto/valence/agility/v1"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/channel"
+	agilityv1 "github.com/isochore/epitaxy/proto/epitaxy/agility/v1"
 )
 
 const (
 	// Audience is the token audience of the operator gRPC server.
-	Audience = "valence-operator"
+	Audience = "epitaxy-operator"
 
-	agentNamespace      = "valence-system"
-	agentServiceAccount = "valence-credential-agent"
+	agentNamespace      = "epitaxy-system"
+	agentServiceAccount = "epitaxy-credential-agent"
 
 	maxFences         = 4096
 	maxInflightIssues = 32

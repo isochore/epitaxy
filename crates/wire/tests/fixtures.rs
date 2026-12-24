@@ -82,10 +82,10 @@ fn tls13_groups() {
     assert_eq!(ch.alpn, [b"h2".to_vec(), b"http/1.1".to_vec()]);
     assert_eq!(
         ch.server_name.as_ref().map(|s| s.local_only()),
-        Some("server.valence.test")
+        Some("server.epitaxy.test")
     );
     assert!(
-        !format!("{hs:?}").contains("valence.test"),
+        !format!("{hs:?}").contains("epitaxy.test"),
         "Debug shows the SNI"
     );
     // Go 1.27 offers ML-DSA signature schemes.
@@ -170,10 +170,10 @@ fn tls12_chains() {
         .map(|c| c.as_ref().unwrap())
         .collect();
     assert_eq!(client.len(), 2);
-    assert_eq!(client[0].subject, "CN=client.valence.test,O=Valence test");
+    assert_eq!(client[0].subject, "CN=client.epitaxy.test,O=Epitaxy test");
     assert_eq!(
         client[1].subject,
-        "CN=Valence test intermediate,O=Valence test"
+        "CN=Epitaxy test intermediate,O=Epitaxy test"
     );
 
     let hs = tls("tls12-rsa.bin");
@@ -206,12 +206,12 @@ fn certificates() {
     let [leaf, inter, root] = &ec[..] else {
         panic!()
     };
-    assert_eq!(leaf.subject, "CN=server.valence.test,O=Valence test");
-    assert_eq!(leaf.issuer, "CN=Valence test intermediate,O=Valence test");
-    assert_eq!(hex(&leaf.serial), "08013AEDE8B063FD");
+    assert_eq!(leaf.subject, "CN=server.epitaxy.test,O=Epitaxy test");
+    assert_eq!(leaf.issuer, "CN=Epitaxy test intermediate,O=Epitaxy test");
+    assert_eq!(hex(&leaf.serial), "316A99F864D5B4B9");
     assert_eq!(
         hex(&leaf.sha256),
-        "72B1513E2238B0839318AD2295DEFEFA5C1B9DF432EED806634F12906EB5052B"
+        "D80F2872F5B909E3C931F9EDC52AF0CA7C7A0B19D2FEE3C45AB6B821754D87E8"
     );
     assert_eq!((leaf.not_before, leaf.not_after), (1767225600, 2082758400));
     assert_eq!(leaf.signature_algorithm_oid, "1.2.840.10045.4.3.2");
@@ -236,7 +236,7 @@ fn certificates() {
         rsa.iter().map(|c| c.rsa_modulus_bits).collect::<Vec<_>>(),
         [Some(2048), Some(3072)]
     );
-    assert_eq!(hex(&rsa[0].serial), "142856AEF791CDF6");
+    assert_eq!(hex(&rsa[0].serial), "2799679B1A1BB7A7");
 
     for (name, alg, oid) in [
         ("mldsa44-go.pem", "ml-dsa-44", "2.16.840.1.101.3.4.3.17"),
@@ -267,10 +267,10 @@ fn certificates() {
         }
     }
     let mldsa = &pem("mldsa65-openssl.pem")[0];
-    assert_eq!(mldsa.subject, "O=Valence test,CN=mldsa65.valence.test");
+    assert_eq!(mldsa.subject, "O=Epitaxy test,CN=mldsa65.epitaxy.test");
     assert_eq!(
         hex(&mldsa.sha256),
-        "1C06A655B1B2E6503F02A6D9DB2F230E3C2C06B35D81BDF9282617A13F99ED93"
+        "E60B0F8689C4C4ED684D9D232D66FA1700202A6668106F0BC4B19F406405FA55"
     );
     assert!(mldsa.is_ca);
 }
@@ -444,7 +444,7 @@ fn quic_flights() {
             );
             let ch = &r.tls.client_hellos[0];
             assert_eq!(ch.key_share_groups[0], 0x11EC, "{name}");
-            assert_eq!(ch.alpn, [b"valence".to_vec()]);
+            assert_eq!(ch.alpn, [b"epitaxy".to_vec()]);
             let sh = r.tls.server_hello.as_ref().unwrap();
             assert_eq!(
                 (sh.version, sh.selected_group),

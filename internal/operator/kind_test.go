@@ -48,17 +48,17 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
-	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
-	"github.com/isochore/valence/internal/agentsync"
-	"github.com/isochore/valence/internal/operator"
-	"github.com/isochore/valence/internal/rollout"
-	"github.com/isochore/valence/internal/testenv"
-	"github.com/isochore/valence/internal/xds"
-	agilityv1 "github.com/isochore/valence/proto/valence/agility/v1"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/agentsync"
+	"github.com/isochore/epitaxy/internal/operator"
+	"github.com/isochore/epitaxy/internal/rollout"
+	"github.com/isochore/epitaxy/internal/testenv"
+	"github.com/isochore/epitaxy/internal/xds"
+	agilityv1 "github.com/isochore/epitaxy/proto/epitaxy/agility/v1"
 )
 
 // clusterName is the kind cluster of the running suite. Each suite runs in its own test process.
-var clusterName = "valence-operator-smoke"
+var clusterName = "epitaxy-operator-smoke"
 
 const (
 	seed      = uint64(0x5eed5eed5eed5eed)
@@ -113,7 +113,7 @@ func setupCluster(t *testing.T) kube {
 			t.Fatalf("kind create cluster: %v\n%s", err, out)
 		}
 	}
-	if os.Getenv("VALENCE_KEEP_KIND") == "" {
+	if os.Getenv("EPITAXY_KEEP_KIND") == "" {
 		t.Cleanup(func() {
 			_ = exec.Command("kind", "delete", "cluster", "--name", clusterName).Run()
 			_ = exec.Command("docker", "network", "rm", clusterName).Run()
@@ -135,7 +135,7 @@ func setupCluster(t *testing.T) kube {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Valence needs the gates enableEnvoyPatchPolicy and enableSDSSecretRef.
+	// Epitaxy needs the gates enableEnvoyPatchPolicy and enableSDSSecretRef.
 	b, err := os.ReadFile(eg)
 	if err != nil {
 		t.Fatal(err)
@@ -265,7 +265,7 @@ func supportPatch(t *testing.T) *unstructured.Unstructured {
 
 func apply(t *testing.T, c client.Client, u *unstructured.Unstructured) {
 	t.Helper()
-	if err := c.Apply(context.Background(), client.ApplyConfigurationFromUnstructured(u.DeepCopy()), client.FieldOwner("valence-operator"), client.ForceOwnership); err != nil {
+	if err := c.Apply(context.Background(), client.ApplyConfigurationFromUnstructured(u.DeepCopy()), client.FieldOwner("epitaxy-operator"), client.ForceOwnership); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -421,7 +421,7 @@ func envoyPatch(t *testing.T, k kube, c client.Client) {
 	gen := rollout.GeneratedListeners(&gw, 443, []gwapiv1.SectionName{"https"}, false)
 	cfg := xds.Config{
 		Namespace: "smoke", Policy: "gw", Gateway: "edge", Listeners: gen,
-		// A kubernetes.io/tls Secret gets the xDS name <namespace>/<name>; the agent Secret of production is valence/<namespace>/<policy>/baseline.
+		// A kubernetes.io/tls Secret gets the xDS name <namespace>/<name>; the agent Secret of production is epitaxy/<namespace>/<policy>/baseline.
 		BaselineSecret: "smoke/edge-tls", Seed: seed,
 		SDSURL: operator.SDSURL, TelemetryHost: operator.TelemetryHost, TelemetryPort: operator.TelemetryPort,
 	}
@@ -451,7 +451,7 @@ func envoyPatch(t *testing.T, k kube, c client.Client) {
 		return false, fmt.Sprintf("%d pods", len(pods.Items))
 	})
 	base := admin(t, k, envoyPod)
-	out := os.Getenv("VALENCE_SMOKE_OUT")
+	out := os.Getenv("EPITAXY_SMOKE_OUT")
 	if out == "" {
 		out = t.TempDir()
 	}
@@ -467,7 +467,7 @@ func envoyPatch(t *testing.T, k kube, c client.Client) {
 	}
 	poll(t, time.Minute, "weight 0 listener", func() (bool, string) {
 		l := listeners(t, base)
-		return strings.Contains(string(l[gen[0].Name]), "valence.downstream_tls_group"), fmt.Sprint(len(l))
+		return strings.Contains(string(l[gen[0].Name]), "epitaxy.downstream_tls_group"), fmt.Sprint(len(l))
 	})
 	save("listeners-weight-0.json")
 
@@ -482,7 +482,7 @@ func envoyPatch(t *testing.T, k kube, c client.Client) {
 		return func() (bool, string) {
 			l := listeners(t, base)
 			for _, n := range names {
-				if !strings.Contains(string(l[n]), "valence-canary-gw-0") || !strings.Contains(string(l[n]), "consistent_hashing") {
+				if !strings.Contains(string(l[n]), "epitaxy-canary-gw-0") || !strings.Contains(string(l[n]), "consistent_hashing") {
 					return false, n
 				}
 			}
@@ -609,7 +609,7 @@ func envoyPatch(t *testing.T, k kube, c client.Client) {
 		return half.Match(l[gen[0].Name]) && half.Match(l[gen[1].Name]), string(l[gen[0].Name])
 	})
 	for name, l := range listeners(t, base) {
-		if bytes.Contains(l, []byte(`"valence/smoke/gw/`)) {
+		if bytes.Contains(l, []byte(`"epitaxy/smoke/gw/`)) {
 			t.Errorf("listener %s waits for a secret of the agent: %s", name, l)
 		}
 	}
@@ -675,7 +675,7 @@ func broker(t *testing.T, cfg *rest.Config, c client.Client, scheme *runtime.Sch
 			WorkloadSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "web"}},
 			TargetProfile:    v1alpha1.TargetCryptoProfileSpec{CertificateStrategy: "ClassicalCertWithHybridKEM"},
 			CredentialBindings: v1alpha1.CredentialBindingsSpec{
-				DeliveryMode:               "ValenceCsiEphemeral",
+				DeliveryMode:               "EpitaxyCsiEphemeral",
 				ClassicalFallbackIssuerRef: &v1alpha1.ExternalIssuerReference{Name: "classical-ca", Kind: "Issuer", Group: "cert-manager.io"},
 			},
 			RolloutStrategy: v1alpha1.CanaryRolloutSpec{ExecutionMode: "ReplicaCanary"},

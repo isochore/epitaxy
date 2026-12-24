@@ -1,6 +1,6 @@
 # Circuit breaker
 
-This page explains when Valence stops a canary, why it uses these statistics, and why a stopped canary cannot come back without you.
+This page explains when Epitaxy stops a canary, why it uses these statistics, and why a stopped canary cannot come back without you.
 Read it before you change a threshold.
 
 ## Two breakers
@@ -108,8 +108,8 @@ When the agent cannot write the file, it stops. A node without a reliable fence 
 | `HybridEnforced` after `Complete`; `HybridEnforced` and `TrustSync` after `classicalSunsetDeadline` | None. The condition `RollbackHeld` reports the failures. | Not necessary |
 | `PurePQCEnforced` | Stage `RolledBack`: hybrid groups with the classical certificate | `PurePQCCanary`, step 1 |
 
-The breaker state is first `Tripped`, and then `HoldForReview` when all nodes applied the rollback. Valence never resumes by itself, because the cause is still there.
-You resume with the annotation `valence.isochore.github.io/acknowledge-trip` and the exact generation of the trip. A wrong number has no effect. The [runbook](../operations/runbooks.md#a-breaker-tripped) has the commands.
+The breaker state is first `Tripped`, and then `HoldForReview` when all nodes applied the rollback. Epitaxy never resumes by itself, because the cause is still there.
+You resume with the annotation `epitaxy.isochore.github.io/acknowledge-trip` and the exact generation of the trip. A wrong number has no effect. The [runbook](../operations/runbooks.md#a-breaker-tripped) has the commands.
 
 A trip report that arrives after the stage changed belongs to an old generation. The operator ignores it, and no condition or metric shows it.
 
@@ -119,7 +119,7 @@ A client can make handshakes fail on purpose. During a canary, a rollback costs 
 After the migration, the same rollback would give all clients classical groups again. An attacker could then cause a downgrade from a distance, and record traffic that a quantum computer can read later.
 
 For this reason, the breaker only reports when the condition `Progressing` has the reason `Complete` in `HybridEnforced`, and in `HybridEnforced` and `TrustSync` after `classicalSunsetDeadline`. The local fuse is off there.
-The condition `RollbackHeld` is `True` while the failures continue, and the metric `valence.rollout.rollback_held` is 1. The [runbook](../operations/runbooks.md#failures-after-a-finished-migration) tells you what to do.
+The condition `RollbackHeld` is `True` while the failures continue, and the metric `epitaxy.rollout.rollback_held` is 1. The [runbook](../operations/runbooks.md#failures-after-a-finished-migration) tells you what to do.
 A trip in `PurePQCEnforced` rolls back in each case, because the target of that rollback still has hybrid key exchange.
 
 ## Change a threshold

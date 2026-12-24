@@ -15,14 +15,14 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
-	"github.com/isochore/valence/internal/agentsync"
-	"github.com/isochore/valence/internal/xds"
-	agilityv1 "github.com/isochore/valence/proto/valence/agility/v1"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/agentsync"
+	"github.com/isochore/epitaxy/internal/xds"
+	agilityv1 "github.com/isochore/epitaxy/proto/epitaxy/agility/v1"
 )
 
-var uninjectedPods, _ = otel.Meter("valence-operator").Int64Gauge("valence.admission.uninjected_pods",
-	metric.WithDescription("Pods of a policy without the valence.isochore.github.io/injected annotation. The operator counts them as baseline."))
+var uninjectedPods, _ = otel.Meter("epitaxy-operator").Int64Gauge("epitaxy.admission.uninjected_pods",
+	metric.WithDescription("Pods of a policy without the epitaxy.isochore.github.io/injected annotation. The operator counts them as baseline."))
 
 // directive builds the StageDirective of the plan and the hex digest of its content.
 // Every node with pods of the policy gets the same directive.

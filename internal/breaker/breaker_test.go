@@ -12,7 +12,7 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	agilityv1 "github.com/isochore/valence/proto/valence/agility/v1"
+	agilityv1 "github.com/isochore/epitaxy/proto/epitaxy/agility/v1"
 )
 
 // Newcombe (1998), method 10, example (a): 56/70 against 48/80 at 95 percent two-sided.

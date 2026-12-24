@@ -94,7 +94,7 @@ jobs:
           ~/.cargo/git
           target
         key: cargo-suite-${{ matrix.target }}-${{ matrix.runner }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
-    - name: Install the libraries that valence-probe links
+    - name: Install the libraries that epitaxy-probe links
       if: startsWith(matrix.target, 'test-probe-')
       run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang libelf-dev zlib1g-dev libzstd-dev
     - run: hack/ci-tools.sh

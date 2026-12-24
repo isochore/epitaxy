@@ -2,14 +2,14 @@
 
 This guide moves an HTTPS listener of an existing Envoy Gateway to hybrid post-quantum key exchange.
 At the end, clients that support `X25519MLKEM768` use it, and you decide what happens to the others.
-The listener keeps its certificate. Valence can also issue and renew the certificate; [a later section](#let-valence-issue-the-certificate) shows this.
+The listener keeps its certificate. Epitaxy can also issue and renew the certificate; [a later section](#let-epitaxy-issue-the-certificate) shows this.
 
 The example has the Gateway `edge` with the listener `https` in the namespace `edge`. Replace these names and `edge.example.com` with your own.
 
 ## Requirements
 
 - Envoy Gateway v1.10 with the setting `enableEnvoyPatchPolicy`. See [Installation](../getting-started/installation.md#2-install-envoy-gateway).
-- The Helm value `envoyGatewayNamespace` of Valence names the namespace of the Envoy Gateway controller. The default is `envoy-gateway-system`.
+- The Helm value `envoyGatewayNamespace` of Epitaxy names the namespace of the Envoy Gateway controller. The default is `envoy-gateway-system`.
 - A listener with the protocol HTTPS and `mode: Terminate`.
 - Real client addresses. Set `externalTrafficPolicy: Local`, or use a load balancer that keeps the source address.
 - No PROXY protocol on the listener. Envoy then sees an address that the probe cannot see, and the two cohorts would be mixed. The policy stops in `PreFlight` with the reason `ProxyProtocolListener`.
@@ -23,13 +23,13 @@ kubectl get clienttrafficpolicies -A
 When a `ClientTrafficPolicy` sets `ecdhCurves` without a hybrid group, the listener is classical now. Without this setting, Envoy Gateway v1.10 offers `X25519MLKEM768` already.
 The policy then still adds the protection against downgrades.
 
-Leave the `ClientTrafficPolicy` as it is. Valence changes the groups in the canary chain, and in the other chain at enforcement.
+Leave the `ClientTrafficPolicy` as it is. Epitaxy changes the groups in the canary chain, and in the other chain at enforcement.
 
 ## 1. Create the policy
 
 ```yaml
 # policy.yaml
-apiVersion: valence.isochore.github.io/v1alpha1
+apiVersion: epitaxy.isochore.github.io/v1alpha1
 kind: CryptoMigrationPolicy
 metadata: {name: edge, namespace: edge}
 spec:
@@ -72,8 +72,8 @@ You can add a listener later. It gets the configuration of the current stage at 
 
 ## 2. Give Envoy the telemetry volume
 
-Envoy reports the handshakes of the listener to Valence in its access log. For this connection, it needs a client certificate from the credential agent.
-Valence does not change pods in the namespace of Envoy Gateway. You add the volume in the `EnvoyProxy` object of your Gateway. When your Gateway has none, create the object and name it in `spec.infrastructure.parametersRef` of the Gateway.
+Envoy reports the handshakes of the listener to Epitaxy in its access log. For this connection, it needs a client certificate from the credential agent.
+Epitaxy does not change pods in the namespace of Envoy Gateway. You add the volume in the `EnvoyProxy` object of your Gateway. When your Gateway has none, create the object and name it in `spec.infrastructure.parametersRef` of the Gateway.
 
 ```yaml
 # envoyproxy.yaml
@@ -87,13 +87,13 @@ spec:
       envoyDeployment:
         pod:
           volumes:
-          - name: valence-sds
+          - name: epitaxy-sds
             csi:
-              driver: csi.valence.isochore.github.io
+              driver: csi.epitaxy.isochore.github.io
               volumeAttributes: {mode: telemetry, policy: edge/edge}      # <namespace>/<policy>
         container:
           volumeMounts:
-          - {name: valence-sds, mountPath: /var/run/valence/sds}
+          - {name: epitaxy-sds, mountPath: /var/run/epitaxy/sds}
 ```
 
 ```sh
@@ -111,7 +111,7 @@ Without the volume, the policy stops in `PreFlight` with the reason `TelemetryVo
 kubectl -n edge get cryptomigrationpolicy edge -w
 ```
 
-The policy goes through `PreFlight` and the steps of `HybridCanary`. Valence creates an `EnvoyPatchPolicy` that adds a second filter chain. It belongs to the operator; do not edit it.
+The policy goes through `PreFlight` and the steps of `HybridCanary`. Epitaxy creates an `EnvoyPatchPolicy` that adds a second filter chain. It belongs to the operator; do not edit it.
 
 ```sh
 kubectl -n edge get envoypatchpolicy
@@ -119,7 +119,7 @@ kubectl -n edge get envoypatchpolicy
 
 ```text
 NAME           ACCEPTED   PROGRAMMED   AGE
-valence-edge   True       True         3m12s
+epitaxy-edge   True       True         3m12s
 ```
 
 To see the reason for a wait, read the conditions:
@@ -163,7 +163,7 @@ When you set the mode before the rollout, the policy waits before enforcement un
 
 ```sh
 G=$(kubectl -n edge get cryptomigrationpolicy edge -o jsonpath='{.status.stageGeneration}')
-kubectl -n edge annotate cryptomigrationpolicy/edge valence.isochore.github.io/accept-classical-callers="$G" --overwrite
+kubectl -n edge annotate cryptomigrationpolicy/edge epitaxy.isochore.github.io/accept-classical-callers="$G" --overwrite
 ```
 
 When you set it in the stage `HybridEnforced`, it is active at once. Read [Callers that cannot use a hybrid group](../concepts/rollout.md#callers-that-cannot-use-a-hybrid-group) first.
@@ -186,15 +186,15 @@ kubectl -n edge delete cryptomigrationpolicy edge
 
 The operator removes its `EnvoyPatchPolicy`, and the listener has its old groups again. Then remove the volume from the `EnvoyProxy`.
 
-## Let Valence issue the certificate
+## Let Epitaxy issue the certificate
 
 With `deliveryMode: ExistingCertificate`, these tasks stay with you:
 
 - You renew the certificate, for example with cert-manager.
-- Valence does not manage the session ticket keys. Each Envoy pod makes its own keys, so a client cannot resume its session on another pod.
+- Epitaxy does not manage the session ticket keys. Each Envoy pod makes its own keys, so a client cannot resume its session on another pod.
 - ML-DSA certificates are not possible.
 
-With `deliveryMode: EnvoySds`, Valence does these tasks. It requests a certificate for the hostnames of all listeners of the policy, and renews it every 16 hours.
+With `deliveryMode: EnvoySds`, Epitaxy does these tasks. It requests a certificate for the hostnames of all listeners of the policy, and renews it every 16 hours.
 This mode has more requirements:
 
 - An issuer of cert-manager that signs a certificate with the hostname and a SPIFFE URI name. Public ACME CAs reject the URI name. Your clients must trust this issuer.
@@ -223,8 +223,8 @@ You can change a policy in the stage `HybridEnforced`, or start with this mode. 
    metadata: {name: edge-sds, namespace: edge}
    type: gateway.envoyproxy.io/sds
    stringData:
-     url: unix:///var/run/valence/sds/sds.sock
-     secretName: valence/edge/edge/baseline      # valence/<namespace>/<policy>/baseline
+     url: unix:///var/run/epitaxy/sds/sds.sock
+     secretName: epitaxy/edge/edge/baseline      # epitaxy/<namespace>/<policy>/baseline
    ```
 
 4. Change each listener of the policy from your certificate Secret to this Secret.

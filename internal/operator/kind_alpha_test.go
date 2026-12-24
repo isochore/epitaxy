@@ -29,11 +29,11 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
-	"github.com/isochore/valence/internal/operator"
-	"github.com/isochore/valence/internal/rollout"
-	"github.com/isochore/valence/internal/testenv"
-	agilityv1 "github.com/isochore/valence/proto/valence/agility/v1"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/operator"
+	"github.com/isochore/epitaxy/internal/rollout"
+	"github.com/isochore/epitaxy/internal/testenv"
+	agilityv1 "github.com/isochore/epitaxy/proto/epitaxy/agility/v1"
 )
 
 const (
@@ -82,7 +82,7 @@ var alphaFeatures = []alphaFeature{
 // of the operator that come from the engine: the cohort slices, which count the handshakes in the logs
 // of the server pods, and the LiveCBOM with the caller.
 func TestKindAlpha(t *testing.T) {
-	clusterName = "valence-alpha-e2e"
+	clusterName = "epitaxy-alpha-e2e"
 	k, c := alphaCluster(t)
 	engine := alphaPlatform(t, k, c)
 	for _, f := range alphaFeatures {
@@ -104,7 +104,7 @@ func alphaCluster(t *testing.T) (kube, client.Client) {
 			t.Fatalf("kind create cluster: %v\n%s", err, out)
 		}
 	}
-	if os.Getenv("VALENCE_KEEP_KIND") == "" {
+	if os.Getenv("EPITAXY_KEEP_KIND") == "" {
 		t.Cleanup(func() {
 			_ = exec.Command("kind", "delete", "cluster", "--name", clusterName, "--kubeconfig", k.kubeconfig).Run()
 			_ = exec.Command("docker", "network", "rm", clusterName).Run()
@@ -166,15 +166,15 @@ func alphaPlatform(t *testing.T, k kube, c client.Client) *testenv.Engine {
 		return string(b)
 	}
 	k.apply(strings.Replace(read("test", "reference-peers", "deploy", "reference-ca.yaml"), "image: reference-ca:dev", "image: "+image(t, "REFERENCE_CA_IMAGE"), 1))
-	k.apply("apiVersion: v1\nkind: Namespace\nmetadata: {name: valence-system}\n")
+	k.apply("apiVersion: v1\nkind: Namespace\nmetadata: {name: epitaxy-system}\n")
 	k.apply(read("config", "rbac", "role.yaml"))
 	manifest := read("internal", "admission", "testdata", "kind", "operator.yaml")
 	manifest = strings.NewReplacer(
-		"image: valence-operator:admission-e2e", "image: "+operatorImage,
+		"image: epitaxy-operator:admission-e2e", "image: "+operatorImage,
 		"        - --cbom-engine-address=\n", "",
 		"PodCertificateMLDSA=true", "CompositeMLDSA=true,TrustAnchorIDs=true,MerkleTreeCertificates=true",
-		"          readOnly: true\n      volumes:\n", "          readOnly: true\n        - {name: engine-token, mountPath: /var/run/secrets/valence/cbom-engine, readOnly: true}\n      volumes:\n"+
-			"      - name: engine-token\n        projected: {sources: [{serviceAccountToken: {audience: valence-cbom-engine, path: token}}]}\n",
+		"          readOnly: true\n      volumes:\n", "          readOnly: true\n        - {name: engine-token, mountPath: /var/run/secrets/epitaxy/cbom-engine, readOnly: true}\n      volumes:\n"+
+			"      - name: engine-token\n        projected: {sources: [{serviceAccountToken: {audience: epitaxy-cbom-engine, path: token}}]}\n",
 	).Replace(manifest)
 	if !strings.Contains(manifest, "engine-token") || !strings.Contains(manifest, "CompositeMLDSA") || strings.Contains(manifest, "--cbom-engine-address=") {
 		t.Fatal("the operator manifest of the admission suite has another form")
@@ -187,7 +187,7 @@ func alphaPlatform(t *testing.T, k kube, c client.Client) *testenv.Engine {
 	k.apply(webhooks)
 	var secret corev1.Secret
 	poll(t, 2*time.Minute, "the internal CA", func() (bool, string) {
-		err := c.Get(ctx, client.ObjectKey{Namespace: "valence-system", Name: "valence-internal-ca"}, &secret)
+		err := c.Get(ctx, client.ObjectKey{Namespace: "epitaxy-system", Name: "epitaxy-internal-ca"}, &secret)
 		return err == nil && len(secret.Data["tls.key"]) > 0, fmt.Sprint(err)
 	})
 	internal, err := testenv.LoadCA(secret.Data["tls.crt"], secret.Data["tls.key"])
@@ -197,7 +197,7 @@ func alphaPlatform(t *testing.T, k kube, c client.Client) *testenv.Engine {
 
 	// The engine and the LiveCBOM API run in the test process, behind Services of the cluster.
 	dir := t.TempDir()
-	if err := internal.WriteServingDir(dir, "valence-cbom-engine.valence-system.svc", "valence-apiserver.valence-system.svc", "valence-credential-agent.valence-system.svc"); err != nil {
+	if err := internal.WriteServingDir(dir, "epitaxy-cbom-engine.epitaxy-system.svc", "epitaxy-apiserver.epitaxy-system.svc", "epitaxy-credential-agent.epitaxy-system.svc"); err != nil {
 		t.Fatal(err)
 	}
 	host := gatewayIP(t)
@@ -217,24 +217,24 @@ func alphaPlatform(t *testing.T, k kube, c client.Client) *testenv.Engine {
 	api := &http.Server{Handler: liveCBOMs(), ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = api.Serve(l) }()
 	t.Cleanup(func() { _ = api.Close() })
-	k.apply(external("valence-cbom-engine", 8443, engine.Addr) + "---\n" + external("valence-apiserver", 443, l.Addr().String()))
+	k.apply(external("epitaxy-cbom-engine", 8443, engine.Addr) + "---\n" + external("epitaxy-apiserver", 443, l.Addr().String()))
 
 	crt, _ := os.ReadFile(filepath.Join(dir, "tls.crt"))
 	key, _ := os.ReadFile(filepath.Join(dir, "tls.key"))
 	if _, err := tls.X509KeyPair(crt, key); err != nil {
 		t.Fatal(err)
 	}
-	k.apply(strings.NewReplacer("image: IMAGE", "image: "+agentImage, "OPERATOR", "valence-operator.valence-system.svc:8443").Replace(read("crates", "credential-agent", "test", "agent.yaml")))
-	k.run("-n", "valence-system", "delete", "configmap/valence-internal-ca", "secret/valence-credential-agent-tls", "--ignore-not-found")
-	k.run("-n", "valence-system", "create", "configmap", "valence-internal-ca", "--from-file=ca.crt="+writeTemp(t, internal.PEM))
-	k.run("-n", "valence-system", "create", "secret", "tls", "valence-credential-agent-tls", "--cert="+writeTemp(t, crt), "--key="+writeTemp(t, key))
+	k.apply(strings.NewReplacer("image: IMAGE", "image: "+agentImage, "OPERATOR", "epitaxy-operator.epitaxy-system.svc:8443").Replace(read("crates", "credential-agent", "test", "agent.yaml")))
+	k.run("-n", "epitaxy-system", "delete", "configmap/epitaxy-internal-ca", "secret/epitaxy-credential-agent-tls", "--ignore-not-found")
+	k.run("-n", "epitaxy-system", "create", "configmap", "epitaxy-internal-ca", "--from-file=ca.crt="+writeTemp(t, internal.PEM))
+	k.run("-n", "epitaxy-system", "create", "secret", "tls", "epitaxy-credential-agent-tls", "--cert="+writeTemp(t, crt), "--key="+writeTemp(t, key))
 	k.apply(read("config", "samples", "csidriver.yaml"))
-	k.run("-n", "valence-system", "rollout", "status", "deployment/valence-operator", "--timeout=300s")
-	k.run("-n", "valence-system", "rollout", "status", "daemonset/valence-credential-agent", "--timeout=300s")
+	k.run("-n", "epitaxy-system", "rollout", "status", "deployment/epitaxy-operator", "--timeout=300s")
+	k.run("-n", "epitaxy-system", "rollout", "status", "daemonset/epitaxy-credential-agent", "--timeout=300s")
 	k.run("-n", "reference-ca", "rollout", "status", "deployment/reference-ca", "--timeout=300s")
 	// A ready operator has no webhook certificate at first, and a pod that starts then gets no credentials.
 	poll(t, 5*time.Minute, "the pod webhook and the LiveCBOM API", func() (bool, string) {
-		for _, path := range []string{"/api/v1/namespaces/valence-system/services/https:valence-operator:9443/proxy/mutate-pods", "/apis/agility.valence.isochore.github.io/v1alpha1"} {
+		for _, path := range []string{"/api/v1/namespaces/epitaxy-system/services/https:epitaxy-operator:9443/proxy/mutate-pods", "/apis/agility.epitaxy.isochore.github.io/v1alpha1"} {
 			cmd := exec.Command("kubectl", "get", "--raw", path)
 			cmd.Env = append(os.Environ(), "KUBECONFIG="+k.kubeconfig)
 			if out, err := cmd.CombinedOutput(); err != nil {
@@ -251,12 +251,12 @@ func external(name string, port int, addr string) string {
 	host, p, _ := net.SplitHostPort(addr)
 	return fmt.Sprintf(`apiVersion: v1
 kind: Service
-metadata: {name: %[1]s, namespace: valence-system}
+metadata: {name: %[1]s, namespace: epitaxy-system}
 spec: {ports: [{name: tls, port: %[2]d, targetPort: %[4]s}]}
 ---
 apiVersion: discovery.k8s.io/v1
 kind: EndpointSlice
-metadata: {name: %[1]s, namespace: valence-system, labels: {kubernetes.io/service-name: %[1]s}}
+metadata: {name: %[1]s, namespace: epitaxy-system, labels: {kubernetes.io/service-name: %[1]s}}
 addressType: IPv4
 endpoints: [{addresses: [%[3]q]}]
 ports: [{name: tls, port: %[4]s}]
@@ -266,22 +266,22 @@ ports: [{name: tls, port: %[4]s}]
 // liveCBOMs serves a LiveCBOM whose only caller is pod <namespace>/client.
 func liveCBOMs() http.Handler {
 	mux := http.NewServeMux()
-	const root = "/apis/agility.valence.isochore.github.io/v1alpha1"
+	const root = "/apis/agility.epitaxy.isochore.github.io/v1alpha1"
 	reply := func(w http.ResponseWriter, v any) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(v)
 	}
 	mux.HandleFunc("GET "+root, func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, metav1.APIResourceList{
-			TypeMeta: metav1.TypeMeta{Kind: "APIResourceList", APIVersion: "v1"}, GroupVersion: "agility.valence.isochore.github.io/v1alpha1",
+			TypeMeta: metav1.TypeMeta{Kind: "APIResourceList", APIVersion: "v1"}, GroupVersion: "agility.epitaxy.isochore.github.io/v1alpha1",
 			APIResources: []metav1.APIResource{{Name: "livecboms", Kind: "LiveCBOM", Namespaced: true, Verbs: metav1.Verbs{"get"}}},
 		})
 	})
 	mux.HandleFunc("GET "+root+"/namespaces/{ns}/livecboms/{name}", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, map[string]any{
-			"apiVersion": "agility.valence.isochore.github.io/v1alpha1", "kind": "LiveCBOM", "metadata": map[string]any{"namespace": r.PathValue("ns"), "name": r.PathValue("name")},
+			"apiVersion": "agility.epitaxy.isochore.github.io/v1alpha1", "kind": "LiveCBOM", "metadata": map[string]any{"namespace": r.PathValue("ns"), "name": r.PathValue("name")},
 			"bom": map[string]any{"components": []any{map[string]any{"properties": []any{
-				map[string]any{"name": "valence:role", "value": "server"}, map[string]any{"name": "valence:edge:peer", "value": r.PathValue("ns") + "/client"},
+				map[string]any{"name": "epitaxy:role", "value": "server"}, map[string]any{"name": "epitaxy:edge:peer", "value": r.PathValue("ns") + "/client"},
 			}}}},
 		})
 	})
@@ -293,7 +293,7 @@ func alphaWorkload(f alphaFeature, peer string) string {
 kind: Namespace
 metadata: {name: %[1]s}
 ---
-apiVersion: reference-ca.valence.isochore.github.io/v1alpha1
+apiVersion: reference-ca.epitaxy.isochore.github.io/v1alpha1
 kind: ReferenceClusterIssuer
 metadata: {name: %[1]s}
 spec: %[2]s
@@ -306,7 +306,7 @@ spec:
   commonName: classical CA
   secretName: classical-ca
   privateKey: {algorithm: ECDSA, size: 256}
-  issuerRef: {name: valence-selfsigned, kind: ClusterIssuer, group: cert-manager.io}
+  issuerRef: {name: epitaxy-selfsigned, kind: ClusterIssuer, group: cert-manager.io}
 ---
 apiVersion: cert-manager.io/v1
 kind: Issuer
@@ -333,7 +333,7 @@ spec:
       - name: server
         image: %[3]s
         imagePullPolicy: Never
-        args: [serve, --tls, %[1]s, --listen, "0.0.0.0:8443", --credentials, /var/run/valence/credentials/%[4]s, --fallback, /var/run/valence/credentials/tls.crt, --key, /var/run/valence/credentials/tls.key]
+        args: [serve, --tls, %[1]s, --listen, "0.0.0.0:8443", --credentials, /var/run/epitaxy/credentials/%[4]s, --fallback, /var/run/epitaxy/credentials/tls.crt, --key, /var/run/epitaxy/credentials/tls.key]
         readinessProbe: {tcpSocket: {port: 8443}}
 ---
 apiVersion: v1
@@ -353,7 +353,7 @@ spec:
   - name: trust
     projected:
       sources:
-      - clusterTrustBundle: {signerName: valence.isochore.github.io/workload, labelSelector: {matchLabels: {valence.isochore.github.io/policy-namespace: %[1]s}}, path: bundle.pem, optional: true}
+      - clusterTrustBundle: {signerName: epitaxy.isochore.github.io/workload, labelSelector: {matchLabels: {epitaxy.isochore.github.io/policy-namespace: %[1]s}}, path: bundle.pem, optional: true}
 `, f.name, f.issuer, peer, f.credentials)
 }
 
@@ -433,7 +433,7 @@ func alphaRollout(t *testing.T, k kube, c client.Client, engine *testenv.Engine,
 			TargetProfile:    f.profile,
 			CredentialBindings: v1alpha1.CredentialBindingsSpec{
 				DeliveryMode: rollout.CSI, ClassicalFallbackIssuerRef: &v1alpha1.ExternalIssuerReference{Name: "classical-ca"},
-				PqcIssuerRef: &v1alpha1.ExternalIssuerReference{Name: f.name, Kind: "ReferenceClusterIssuer", Group: "reference-ca.valence.isochore.github.io"},
+				PqcIssuerRef: &v1alpha1.ExternalIssuerReference{Name: f.name, Kind: "ReferenceClusterIssuer", Group: "reference-ca.epitaxy.isochore.github.io"},
 			},
 			RolloutStrategy: v1alpha1.CanaryRolloutSpec{
 				ExecutionMode: rollout.Replica, CanaryStepsPercent: []int32{50}, StepSoakDuration: metav1.Duration{Duration: 15 * time.Second},

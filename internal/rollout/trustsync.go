@@ -28,12 +28,12 @@ import (
 	certificatesv1ac "k8s.io/client-go/applyconfigurations/certificates/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
 )
 
 const (
-	// SignerName is the signer of the pod certificates and the ClusterTrustBundles of Valence.
-	SignerName = "valence.isochore.github.io/workload"
+	// SignerName is the signer of the pod certificates and the ClusterTrustBundles of Epitaxy.
+	SignerName = "epitaxy.isochore.github.io/workload"
 	// maxUnsynced bounds status.unsyncedTrustCallers.
 	maxUnsynced = 100
 	// trustPropagation is the time from a new trust bundle to its content in running pods: the
@@ -43,10 +43,10 @@ const (
 
 // TrustBundleName is the signer-linked ClusterTrustBundle that carries the PQC anchors of a policy.
 func TrustBundleName(p *v1alpha1.CryptoMigrationPolicy) string {
-	return "valence.isochore.github.io:workload:" + p.Namespace + "." + p.Name + ".pqc"
+	return "epitaxy.isochore.github.io:workload:" + p.Namespace + "." + p.Name + ".pqc"
 }
 
-// BundleDigest is the value of annotation valence.isochore.github.io/trust-synced for an anchor bundle.
+// BundleDigest is the value of annotation epitaxy.isochore.github.io/trust-synced for an anchor bundle.
 func BundleDigest(anchors []byte) string {
 	sum := sha256.Sum256(anchors)
 	return "sha256:" + hex.EncodeToString(sum[:])
@@ -100,14 +100,14 @@ func (r *Reconciler) applyTrustBundle(ctx context.Context, p *v1alpha1.CryptoMig
 }
 
 // trustCallers returns the in-cluster callers of the workload from the edges of
-// its LiveCBOM: properties valence:edge:peer of server components. ok is false
+// its LiveCBOM: properties epitaxy:edge:peer of server components. ok is false
 // when the document is not available.
 func (r *Reconciler) trustCallers(ctx context.Context, t *target) (callers []string, ok bool, err error) {
 	if t.summaryName == "" {
 		return nil, false, nil
 	}
 	lc := &unstructured.Unstructured{}
-	lc.SetAPIVersion("agility.valence.isochore.github.io/v1alpha1")
+	lc.SetAPIVersion("agility.epitaxy.isochore.github.io/v1alpha1")
 	lc.SetKind("LiveCBOM")
 	if err := r.Client.Get(ctx, client.ObjectKey{Namespace: t.summaryNamespace, Name: t.summaryName}, lc); err != nil {
 		if client.IgnoreNotFound(err) == nil {
@@ -132,9 +132,9 @@ func (r *Reconciler) trustCallers(ctx context.Context, t *target) (callers []str
 		var peer, role string
 		for _, pr := range c.Properties {
 			switch pr.Name {
-			case "valence:edge:peer":
+			case "epitaxy:edge:peer":
 				peer = pr.Value
-			case "valence:role":
+			case "epitaxy:role":
 				role = pr.Value
 			}
 		}
@@ -244,11 +244,11 @@ func podSynced(pod *corev1.Pod, bundles []certificatesv1.ClusterTrustBundle, dig
 		}
 	}
 	// A SPIRE workload gets the bundle that the k8s_clustertrustbundle BundlePublisher writes. A bundle of
-	// Valence shows only that the operator published the anchors, not that SPIRE has them.
+	// Epitaxy shows only that the operator published the anchors, not that SPIRE has them.
 	return spire && slices.ContainsFunc(bundles, func(b certificatesv1.ClusterTrustBundle) bool { return b.Spec.SignerName != SignerName })
 }
 
-// projects reports whether ref selects b. For a bundle of Valence, a label selector must also require
+// projects reports whether ref selects b. For a bundle of Epitaxy, a label selector must also require
 // LabelPolicyNamespace: without it, the pod would trust the CA of each tenant that copies the other labels.
 func projects(ref *corev1.ClusterTrustBundleProjection, b *certificatesv1.ClusterTrustBundle) bool {
 	if ref.Name != nil {

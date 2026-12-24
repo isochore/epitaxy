@@ -4,7 +4,7 @@
 //! namespaces joined by veth, all peers in one test cgroup, the probe attached
 //! to that cgroup. The peers are rustls with aws-lc-rs (in-process) and the
 //! OpenSSL 3.5 command line tools. The tests need root; run them with
-//! `make test-bpf`. An argument filters by name. With VALENCE_FLIGHTS=<dir>
+//! `make test-bpf`. An argument filters by name. With EPITAXY_FLIGHTS=<dir>
 //! the rustls and OpenSSL tests record their byte streams there for the fuzz
 //! harness in test/bpf/fuzz_tls.c.
 
@@ -28,14 +28,14 @@ use std::sync::atomic::{AtomicU16, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-const NS_S: &str = "valence-bpf-a";
-const NS_C: &str = "valence-bpf-b";
+const NS_S: &str = "epitaxy-bpf-a";
+const NS_C: &str = "epitaxy-bpf-b";
 const IF_S: &str = "vpk0";
 const IF_C: &str = "vpk1";
 const ADDR_S: &str = "10.231.0.1";
 const ADDR6_S: &str = "fd00:231::1";
-const CGROUP: &str = "/sys/fs/cgroup/valence-test-bpf";
-const PINS: &str = "/sys/fs/bpf/valence-test-bpf";
+const CGROUP: &str = "/sys/fs/cgroup/epitaxy-test-bpf";
+const PINS: &str = "/sys/fs/bpf/epitaxy-test-bpf";
 
 type T = Result<(), String>;
 
@@ -156,7 +156,7 @@ impl Env {
         fs::create_dir_all(CGROUP).map_err(|e| format!("{CGROUP}: {e}"))?;
         fs::write(format!("{CGROUP}/cgroup.procs"), "0")
             .map_err(|e| format!("join cgroup: {e}"))?;
-        let certs = std::env::temp_dir().join("valence-test-bpf");
+        let certs = std::env::temp_dir().join("epitaxy-test-bpf");
         make_certs(&certs)?;
         let probe = Probe::load(&Options {
             cgroup: CGROUP.into(),
@@ -165,7 +165,7 @@ impl Env {
         })
         .map_err(|e| e.to_string())?;
         let events = probe.events().map_err(|e| e.to_string())?;
-        let flights = std::env::var_os("VALENCE_FLIGHTS").map(PathBuf::from);
+        let flights = std::env::var_os("EPITAXY_FLIGHTS").map(PathBuf::from);
         if let Some(d) = &flights {
             fs::create_dir_all(d).map_err(|e| e.to_string())?;
         }
@@ -697,23 +697,23 @@ struct Want {
 }
 
 const OK13: Want = Want {
-    outcome: Outcome::VALENCE_OUT_OK,
+    outcome: Outcome::EPITAXY_OUT_OK,
     version: 0x0304,
     group: 0x11ec,
     class: 2,
     alert_from: 0,
     hrr: 0,
     set: &[
-        Flag::VALENCE_F_SH_SEEN,
-        Flag::VALENCE_F_TLS13,
-        Flag::VALENCE_F_C_FLIGHT,
-        Flag::VALENCE_F_DECIDED,
+        Flag::EPITAXY_F_SH_SEEN,
+        Flag::EPITAXY_F_TLS13,
+        Flag::EPITAXY_F_C_FLIGHT,
+        Flag::EPITAXY_F_DECIDED,
     ],
     clear: &[
-        Flag::VALENCE_F_DESYNC,
-        Flag::VALENCE_F_MALFORMED,
-        Flag::VALENCE_F_GROUP_UNKNOWN,
-        Flag::VALENCE_F_STEP_LIMIT,
+        Flag::EPITAXY_F_DESYNC,
+        Flag::EPITAXY_F_MALFORMED,
+        Flag::EPITAXY_F_GROUP_UNKNOWN,
+        Flag::EPITAXY_F_STEP_LIMIT,
     ],
 };
 
@@ -888,14 +888,14 @@ fn large_flight_rejected(env: &mut Env) -> T {
     // OpenSSL 3.5 sends this alert before it installs its handshake write key,
     // so the alert is plaintext and the kernel reads unknown_ca (48).
     let w = Want {
-        outcome: Outcome::VALENCE_OUT_ABORT_CLIENT_ALERT,
+        outcome: Outcome::EPITAXY_OUT_ABORT_CLIENT_ALERT,
         alert_from: 1,
         set: &[
-            Flag::VALENCE_F_SH_SEEN,
-            Flag::VALENCE_F_TLS13,
-            Flag::VALENCE_F_ALERT_PLAINTEXT,
+            Flag::EPITAXY_F_SH_SEEN,
+            Flag::EPITAXY_F_TLS13,
+            Flag::EPITAXY_F_ALERT_PLAINTEXT,
         ],
-        clear: &[Flag::VALENCE_F_C_FLIGHT, Flag::VALENCE_F_DESYNC],
+        clear: &[Flag::EPITAXY_F_C_FLIGHT, Flag::EPITAXY_F_DESYNC],
         ..OK13
     };
     expect_pair(env, p, &w)?;
@@ -922,14 +922,14 @@ fn server_rejects_client_cert(env: &mut Env) -> T {
         );
         check!(c.err.is_some() && s.err.is_some());
         let w = Want {
-            outcome: Outcome::VALENCE_OUT_ABORT_SERVER_ALERT,
+            outcome: Outcome::EPITAXY_OUT_ABORT_SERVER_ALERT,
             alert_from: 2,
             set: &[
-                Flag::VALENCE_F_SH_SEEN,
-                Flag::VALENCE_F_TLS13,
-                Flag::VALENCE_F_C_FLIGHT,
+                Flag::EPITAXY_F_SH_SEEN,
+                Flag::EPITAXY_F_TLS13,
+                Flag::EPITAXY_F_C_FLIGHT,
             ],
-            clear: &[Flag::VALENCE_F_DESYNC],
+            clear: &[Flag::EPITAXY_F_DESYNC],
             ..OK13
         };
         expect_pair(env, p, &w).map_err(|e| format!("{name}: {e}"))?;
@@ -980,14 +980,14 @@ fn half_rtt(env: &mut Env) -> T {
     );
     check!(c.err.is_some() && s.err.is_some());
     let w = Want {
-        outcome: Outcome::VALENCE_OUT_ABORT_SERVER_ALERT,
+        outcome: Outcome::EPITAXY_OUT_ABORT_SERVER_ALERT,
         alert_from: 2,
         set: &[
-            Flag::VALENCE_F_SH_SEEN,
-            Flag::VALENCE_F_TLS13,
-            Flag::VALENCE_F_C_FLIGHT,
+            Flag::EPITAXY_F_SH_SEEN,
+            Flag::EPITAXY_F_TLS13,
+            Flag::EPITAXY_F_C_FLIGHT,
         ],
-        clear: &[Flag::VALENCE_F_DESYNC],
+        clear: &[Flag::EPITAXY_F_DESYNC],
         ..OK13
     };
     expect_pair(env, p, &w)
@@ -1008,12 +1008,12 @@ fn close_without_alert(env: &mut Env) -> T {
     srv.join().expect("server");
     check!(c.err.is_some());
     let w = Want {
-        outcome: Outcome::VALENCE_OUT_ABORT_CLOSE,
+        outcome: Outcome::EPITAXY_OUT_ABORT_CLOSE,
         version: 0,
         group: 0,
         class: 0,
         set: &[],
-        clear: &[Flag::VALENCE_F_SH_SEEN],
+        clear: &[Flag::EPITAXY_F_SH_SEEN],
         ..OK13
     };
     expect_pair(env, p, &w)
@@ -1070,9 +1070,9 @@ fn hello_retry(env: &mut Env) -> T {
     let w = Want {
         hrr: 1,
         clear: &[
-            Flag::VALENCE_F_CCS_C2S,
-            Flag::VALENCE_F_CCS_S2C,
-            Flag::VALENCE_F_DESYNC,
+            Flag::EPITAXY_F_CCS_C2S,
+            Flag::EPITAXY_F_CCS_S2C,
+            Flag::EPITAXY_F_DESYNC,
         ],
         ..OK13
     };
@@ -1091,9 +1091,9 @@ fn hello_retry(env: &mut Env) -> T {
     let w = Want {
         hrr: 1,
         set: &[
-            Flag::VALENCE_F_SH_SEEN,
-            Flag::VALENCE_F_CCS_C2S,
-            Flag::VALENCE_F_CCS_S2C,
+            Flag::EPITAXY_F_SH_SEEN,
+            Flag::EPITAXY_F_CCS_C2S,
+            Flag::EPITAXY_F_CCS_S2C,
         ],
         ..OK13
     };
@@ -1113,10 +1113,10 @@ fn resumption(env: &mut Env) -> T {
     env.record("rustls-resumed", &c.log);
     let w = Want {
         set: &[
-            Flag::VALENCE_F_SH_SEEN,
-            Flag::VALENCE_F_TLS13,
-            Flag::VALENCE_F_PSK_SELECTED,
-            Flag::VALENCE_F_DECIDED,
+            Flag::EPITAXY_F_SH_SEEN,
+            Flag::EPITAXY_F_TLS13,
+            Flag::EPITAXY_F_PSK_SELECTED,
+            Flag::EPITAXY_F_DECIDED,
         ],
         ..OK13
     };
@@ -1136,16 +1136,16 @@ fn tls12(env: &mut Env) -> T {
         group: 0,
         class: 0,
         set: &[
-            Flag::VALENCE_F_SH_SEEN,
-            Flag::VALENCE_F_CCS_C2S,
-            Flag::VALENCE_F_CCS_S2C,
-            Flag::VALENCE_F_FIN_C2S,
-            Flag::VALENCE_F_FIN_S2C,
+            Flag::EPITAXY_F_SH_SEEN,
+            Flag::EPITAXY_F_CCS_C2S,
+            Flag::EPITAXY_F_CCS_S2C,
+            Flag::EPITAXY_F_FIN_C2S,
+            Flag::EPITAXY_F_FIN_S2C,
         ],
         clear: &[
-            Flag::VALENCE_F_TLS13,
-            Flag::VALENCE_F_DESYNC,
-            Flag::VALENCE_F_PSK_SELECTED,
+            Flag::EPITAXY_F_TLS13,
+            Flag::EPITAXY_F_DESYNC,
+            Flag::EPITAXY_F_PSK_SELECTED,
         ],
         ..OK13
     };
@@ -1181,7 +1181,7 @@ fn tls12(env: &mut Env) -> T {
         &c,
         1,
         &Want {
-            set: &[Flag::VALENCE_F_CAPTURE_TRUNC],
+            set: &[Flag::EPITAXY_F_CAPTURE_TRUNC],
             ..w
         },
     )?;
@@ -1189,15 +1189,15 @@ fn tls12(env: &mut Env) -> T {
         &s,
         2,
         &Want {
-            set: &[Flag::VALENCE_F_CAPTURE_TRUNC],
+            set: &[Flag::EPITAXY_F_CAPTURE_TRUNC],
             ..w
         },
     )?;
     eq!(env.chunks(s.sock_cookie, 1).len(), 16384);
     eq!(env.chunks(c.sock_cookie, 1).len(), 16384);
     eq!(
-        env.counters().get(Counter::VALENCE_CNT_CAPTURE_TRUNCATED),
-        before.get(Counter::VALENCE_CNT_CAPTURE_TRUNCATED) + 2
+        env.counters().get(Counter::EPITAXY_CNT_CAPTURE_TRUNCATED),
+        before.get(Counter::EPITAXY_CNT_CAPTURE_TRUNCATED) + 2
     );
     Ok(())
 }
@@ -1291,9 +1291,9 @@ fn netem(env: &mut Env) -> T {
             res = Err(format!("server side must be exact: {e}"));
             break;
         }
-        if cs.outcome == out(Outcome::VALENCE_OUT_OK) {
+        if cs.outcome == out(Outcome::EPITAXY_OUT_OK) {
             ok += 1;
-        } else if cs.outcome == out(Outcome::VALENCE_OUT_UNKNOWN) && cs.has(Flag::VALENCE_F_DESYNC)
+        } else if cs.outcome == out(Outcome::EPITAXY_OUT_UNKNOWN) && cs.has(Flag::EPITAXY_F_DESYNC)
         {
             desync += 1;
         } else {
@@ -1309,7 +1309,7 @@ fn netem(env: &mut Env) -> T {
     ));
     res?;
     let d =
-        env.counters().get(Counter::VALENCE_CNT_DESYNC) - before.get(Counter::VALENCE_CNT_DESYNC);
+        env.counters().get(Counter::EPITAXY_CNT_DESYNC) - before.get(Counter::EPITAXY_CNT_DESYNC);
     println!("     netem: client OK {ok}, client desync {desync}, DESYNC counter +{d}");
     eq!(d, desync as u64);
     check!(ok + desync >= 8);
@@ -1444,21 +1444,21 @@ fn kernel_guard(env: &mut Env) -> T {
         check!(c.elapsed < Duration::from_secs(3));
         let (_, ss) = env.pair(p)?;
         let w = Want {
-            outcome: Outcome::VALENCE_OUT_BLOCKED,
+            outcome: Outcome::EPITAXY_OUT_BLOCKED,
             group: 0x001d,
             class: 0,
             set: &[
-                Flag::VALENCE_F_SH_SEEN,
-                Flag::VALENCE_F_TLS13,
-                Flag::VALENCE_F_STRICT,
+                Flag::EPITAXY_F_SH_SEEN,
+                Flag::EPITAXY_F_TLS13,
+                Flag::EPITAXY_F_STRICT,
             ],
-            clear: &[Flag::VALENCE_F_C_FLIGHT],
+            clear: &[Flag::EPITAXY_F_C_FLIGHT],
             ..OK13
         };
         expect(&ss, 2, &w)?;
         eq!(
-            env.counters().get(Counter::VALENCE_CNT_GUARD_BLOCKED),
-            before.get(Counter::VALENCE_CNT_GUARD_BLOCKED) + 1
+            env.counters().get(Counter::EPITAXY_CNT_GUARD_BLOCKED),
+            before.get(Counter::EPITAXY_CNT_GUARD_BLOCKED) + 1
         );
         // A hybrid client passes the same strict server.
         let p = port();
@@ -1476,7 +1476,7 @@ fn kernel_guard(env: &mut Env) -> T {
             &ss,
             2,
             &Want {
-                set: &[Flag::VALENCE_F_STRICT, Flag::VALENCE_F_DECIDED],
+                set: &[Flag::EPITAXY_F_STRICT, Flag::EPITAXY_F_DECIDED],
                 ..OK13
             },
         )
@@ -1639,7 +1639,7 @@ fn shaped_pair(
         env.poll();
         let mut ss = env.summaries(p).1;
         // With loss, a report of a lost first segment can come before the summary.
-        ss.retain(|s| !s.has(Flag::VALENCE_F_HEAD_LOST));
+        ss.retain(|s| !s.has(Flag::EPITAXY_F_HEAD_LOST));
         assert!(ss.len() <= 1, "{ss:?}");
         if !ss.is_empty() || Instant::now() > deadline {
             return (c, s, ss.pop());
@@ -1649,13 +1649,13 @@ fn shaped_pair(
 
 /// The guard of a strict server does not depend on what the client controls.
 fn guard_client_shapes(env: &mut Env) -> T {
-    let blocked = out(Outcome::VALENCE_OUT_BLOCKED);
+    let blocked = out(Outcome::EPITAXY_OUT_BLOCKED);
     strict(env, |env| {
         let mut failed = Vec::new();
         for shape in shapes() {
-            let before = env.counters().get(Counter::VALENCE_CNT_GUARD_BLOCKED);
+            let before = env.counters().get(Counter::EPITAXY_CNT_GUARD_BLOCKED);
             let (c, s, sum) = shaped_pair(env, &[aws::kx_group::X25519], &shape);
-            let n = env.counters().get(Counter::VALENCE_CNT_GUARD_BLOCKED) - before;
+            let n = env.counters().get(Counter::EPITAXY_CNT_GUARD_BLOCKED) - before;
             println!(
                 "     classical, {}: client {:?}, server {:?}, server read {} bytes",
                 shape.name, c.err, s.err, s.app_bytes
@@ -1694,7 +1694,7 @@ fn guard_reordered(env: &mut Env) -> T {
             };
             let (c, s, sum) = shaped_pair(env, &[], &shape);
             check!(c.err.is_none() && s.err.is_none());
-            check!(sum.is_some_and(|s| s.outcome != out(Outcome::VALENCE_OUT_BLOCKED)));
+            check!(sum.is_some_and(|s| s.outcome != out(Outcome::EPITAXY_OUT_BLOCKED)));
         }
         Ok(())
     });
@@ -1707,8 +1707,8 @@ fn guard_reordered(env: &mut Env) -> T {
 /// A client that closes its direction early can still read data that the server sends with its
 /// first flight, so the guard stays until the ServerHello.
 fn guard_half_closed(env: &mut Env) -> T {
-    half_closed(env, &[aws::kx_group::X25519], Outcome::VALENCE_OUT_BLOCKED)?;
-    half_closed(env, &[], Outcome::VALENCE_OUT_ABORT_CLOSE)
+    half_closed(env, &[aws::kx_group::X25519], Outcome::EPITAXY_OUT_BLOCKED)?;
+    half_closed(env, &[], Outcome::EPITAXY_OUT_ABORT_CLOSE)
 }
 
 fn half_closed(env: &mut Env, groups: &[&'static dyn SupportedKxGroup], want: Outcome) -> T {
@@ -1936,8 +1936,8 @@ fn hello_on_listener(env: &mut Env) -> T {
         }
     }
     eq!(
-        env.counters().get(Counter::VALENCE_CNT_MISSED_ON_LISTENER),
-        before.get(Counter::VALENCE_CNT_MISSED_ON_LISTENER)
+        env.counters().get(Counter::EPITAXY_CNT_MISSED_ON_LISTENER),
+        before.get(Counter::EPITAXY_CNT_MISSED_ON_LISTENER)
     );
 
     // Too many connections at the same time push the state out of the map.
@@ -1967,8 +1967,8 @@ fn hello_on_listener(env: &mut Env) -> T {
     let (c, s) = (cli.join().expect("client"), srv.join().expect("server"));
     check!(c.err.is_none() && s.err.is_none());
     eq!(
-        env.counters().get(Counter::VALENCE_CNT_MISSED_ON_LISTENER),
-        before.get(Counter::VALENCE_CNT_MISSED_ON_LISTENER) + 1
+        env.counters().get(Counter::EPITAXY_CNT_MISSED_ON_LISTENER),
+        before.get(Counter::EPITAXY_CNT_MISSED_ON_LISTENER) + 1
     );
     Ok(())
 }
@@ -1996,7 +1996,7 @@ fn hello_after_listener(env: &mut Env) -> T {
             let mut early = abi::Conn {
                 role: 2,
                 transport: 1,
-                state: abi::ConnState::VALENCE_ST_HANDSHAKE.0 as u8,
+                state: abi::ConnState::EPITAXY_ST_HANDSHAKE.0 as u8,
                 early: 1,
                 start_ns: 1,
                 ..abi::Conn::default()
@@ -2088,7 +2088,7 @@ fn upgrade(env: &mut Env, c: Vec<u8>, s: Vec<u8>) -> Result<u16, String> {
     Ok(p)
 }
 
-/// The fast path skips sockets that moved more than VALENCE_PREAMBLE_MAX
+/// The fast path skips sockets that moved more than EPITAXY_PREAMBLE_MAX
 /// (16,384) bytes. A STARTTLS preamble stays below it.
 fn starttls_preamble(env: &mut Env) -> T {
     // PostgreSQL: 8-byte SSLRequest, 1-byte 'S'.
@@ -2112,9 +2112,9 @@ fn starttls_preamble(env: &mut Env) -> T {
 fn ssh_capture(env: &mut Env) -> T {
     let p = port();
     let l = listen(NS_S, ADDR_S, p);
-    let mut sb = b"SSH-2.0-OpenSSH_9.9 valence\r\n".to_vec();
+    let mut sb = b"SSH-2.0-OpenSSH_9.9 epitaxy\r\n".to_vec();
     sb.extend(vec![0x21; 10000]);
-    let mut cb = b"SSH-2.0-valence-test\r\n".to_vec();
+    let mut cb = b"SSH-2.0-epitaxy-test\r\n".to_vec();
     cb.extend(vec![0x43; 10000]);
     let (sb2, cb2) = (sb.clone(), cb.clone());
     let srv = in_ns(NS_S, move || {
@@ -2157,15 +2157,15 @@ fn ssh_capture(env: &mut Env) -> T {
     };
     eq!(all.len(), 2);
     let (mut sbr, mut cbr) = (
-        b"SSH-2.0-OpenSSH_9.9 valence\r\n".to_vec(),
-        b"SSH-2.0-valence-test\r\n".to_vec(),
+        b"SSH-2.0-OpenSSH_9.9 epitaxy\r\n".to_vec(),
+        b"SSH-2.0-epitaxy-test\r\n".to_vec(),
     );
     sbr.extend(vec![0x21; 10000]);
     cbr.extend(vec![0x43; 10000]);
     for s in &all {
         eq!(
             (s.role, s.outcome, s.close_kind),
-            (0, out(Outcome::VALENCE_OUT_UNKNOWN), 0)
+            (0, out(Outcome::EPITAXY_OUT_UNKNOWN), 0)
         );
         let (sent, recv) = if s.local_port == p {
             (&sbr, &cbr)
@@ -2310,17 +2310,17 @@ fn quic_sampling(env: &mut Env) -> T {
         "     quic: ingress gso_size {:?}",
         server_rx.iter().map(|q| q.gso_size).collect::<Vec<_>>()
     );
-    let short = abi::QuicPkt::VALENCE_QUIC_SHORT.0 as u8;
+    let short = abi::QuicPkt::EPITAXY_QUIC_SHORT.0 as u8;
     eq!(
         server_tx
             .iter()
             .map(|q| (q.pkt_type, q.version))
             .collect::<Vec<_>>(),
-        vec![(abi::QuicPkt::VALENCE_QUIC_RETRY.0 as u8, v2), (short, 0)]
+        vec![(abi::QuicPkt::EPITAXY_QUIC_RETRY.0 as u8, v2), (short, 0)]
     );
     eq!(
         client_rx.iter().map(|q| q.pkt_type).collect::<Vec<_>>(),
-        vec![abi::QuicPkt::VALENCE_QUIC_RETRY.0 as u8, short]
+        vec![abi::QuicPkt::EPITAXY_QUIC_RETRY.0 as u8, short]
     );
     // A v2 Initial on a new flow.
     let rx2 = in_ns(NS_C, move || {
@@ -2353,7 +2353,7 @@ fn verifier_cost(env: &mut Env) -> T {
     for v in env.probe().verified_insns().map_err(|e| e.to_string())? {
         println!("     verified_insns {} {}", v.program, v.verified_insns);
         // Twice the cost of the first implementation. A larger value needs review.
-        let budget = if v.program == "valence_sockops" {
+        let budget = if v.program == "epitaxy_sockops" {
             2000
         } else {
             50000

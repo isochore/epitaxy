@@ -80,11 +80,11 @@
       "name": "X25519MLKEM768",
       "properties": [
         {
-          "name": "valence:hybrid:secretOrder",
+          "name": "epitaxy:hybrid:secretOrder",
           "value": "ML-KEM-768,X25519"
         },
         {
-          "name": "valence:tls:namedGroup",
+          "name": "epitaxy:tls:namedGroup",
           "value": "0x11EC"
         }
       ],
@@ -123,23 +123,23 @@
       "name": "TLSv1.3",
       "properties": [
         {
-          "name": "valence:edge:peer",
+          "name": "epitaxy:edge:peer",
           "value": "spiffe://cluster.local/ns/payments-prod/sa/checkout"
         },
         {
-          "name": "valence:fips:mode",
+          "name": "epitaxy:fips:mode",
           "value": "Standard"
         },
         {
-          "name": "valence:role",
+          "name": "epitaxy:role",
           "value": "server"
         },
         {
-          "name": "valence:tls:namedGroup",
+          "name": "epitaxy:tls:namedGroup",
           "value": "0x11EC"
         },
         {
-          "name": "valence:tunnel",
+          "name": "epitaxy:tunnel",
           "value": "hbone"
         }
       ],
@@ -175,12 +175,12 @@
       "name": "orders",
       "properties": [
         {
-          "name": "valence:workload:kind",
+          "name": "epitaxy:workload:kind",
           "value": "Deployment"
         },
         {
-          "name": "valence:posture:digest",
-          "value": "sha256:4ec031a7ab22978630c9c639bb3f01c67c861307c9fa3b51ca0038b95456f5c2"
+          "name": "epitaxy:posture:digest",
+          "value": "sha256:076cd396edecf0a89e0a0396ea28325205ecaf3f1d01bd3126143637022fb900"
         }
       ],
       "type": "application"

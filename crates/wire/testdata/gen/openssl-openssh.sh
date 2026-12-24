@@ -7,10 +7,10 @@ cd "$(dirname "$0")"
 tmp=$(mktemp -d)
 trap 'kill $(jobs -p) 2>/dev/null || true; rm -rf "$tmp"' EXIT
 go build -o "$tmp/gen" .
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=server.valence.test \
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=server.epitaxy.test \
 	-days 3650 -keyout "$tmp/key.pem" -out "$tmp/cert.pem" 2>/dev/null
 for p in mldsa65 slh-dsa-sha2-128s; do
-	openssl req -x509 -newkey "$p" -nodes -subj "/CN=$p.valence.test/O=Valence test" -days 3650 \
+	openssl req -x509 -newkey "$p" -nodes -subj "/CN=$p.epitaxy.test/O=Epitaxy test" -days 3650 \
 		-keyout "$tmp/$p.key" -out "../certs/$p-openssl.pem" 2>/dev/null
 done
 
@@ -25,7 +25,7 @@ tls() {
 	"$tmp/gen" proxy 127.0.0.1:44331 127.0.0.1:44330 "$1" &
 	local proxy=$!
 	wait_port 44331
-	sleep 1 | openssl s_client -connect 127.0.0.1:44331 -servername server.valence.test $3 >/dev/null 2>&1 || true
+	sleep 1 | openssl s_client -connect 127.0.0.1:44331 -servername server.epitaxy.test $3 >/dev/null 2>&1 || true
 	wait "$proxy"
 }
 

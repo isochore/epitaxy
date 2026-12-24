@@ -8,9 +8,9 @@ COPY api api
 COPY internal/apiserver internal/apiserver
 COPY cmd/apiserver cmd/apiserver
 ARG SOURCE_DATE_EPOCH=0
-RUN CGO_ENABLED=0 go build -trimpath -ldflags=-buildid= -o /valence-apiserver ./cmd/apiserver
+RUN CGO_ENABLED=0 go build -trimpath -ldflags=-buildid= -o /epitaxy-apiserver ./cmd/apiserver
 
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
-COPY --from=build /valence-apiserver /valence-apiserver
+COPY --from=build /epitaxy-apiserver /epitaxy-apiserver
 USER 65532:65532
-ENTRYPOINT ["/valence-apiserver"]
+ENTRYPOINT ["/epitaxy-apiserver"]

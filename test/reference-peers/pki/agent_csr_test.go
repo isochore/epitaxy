@@ -11,17 +11,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/isochore/valence/internal/composite"
-	"github.com/isochore/valence/internal/tai"
+	"github.com/isochore/epitaxy/internal/composite"
+	"github.com/isochore/epitaxy/internal/tai"
 )
 
 // The CSRs of the credential agent (Rust, aws-lc-rs) verify in this CA (Go, crypto/mldsa).
-// VALENCE_AGENT_CSR names the composite-csr example of crates/credential-agent;
+// EPITAXY_AGENT_CSR names the composite-csr example of crates/credential-agent;
 // make test-reference-peers sets it.
 func TestAgentCompositeCSR(t *testing.T) {
-	bin := os.Getenv("VALENCE_AGENT_CSR")
+	bin := os.Getenv("EPITAXY_AGENT_CSR")
 	if bin == "" {
-		t.Skip("VALENCE_AGENT_CSR is not set")
+		t.Skip("EPITAXY_AGENT_CSR is not set")
 	}
 	h, err := NewHierarchy("id-MLDSA65-ECDSA-P256-SHA512", tai.MustParse("32473.14"), time.Hour, time.Hour, now)
 	if err != nil {

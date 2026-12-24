@@ -46,7 +46,7 @@ func main() {
 	flag.StringVar(&o.cert, "cert", "", "server certificate (PEM)")
 	flag.StringVar(&o.key, "key", "", "server key (PEM)")
 	flag.StringVar(&o.ca, "ca", "", "client trust (PEM)")
-	flag.StringVar(&o.alpn, "alpn", "valence-test", "application protocol")
+	flag.StringVar(&o.alpn, "alpn", "epitaxy-test", "application protocol")
 	flag.IntVar(&o.n, "n", 1, "QUIC server: connections to serve before exit")
 	flag.IntVar(&o.count, "count", 1, "client: handshakes; hold: connections")
 	flag.IntVar(&o.rate, "rate", 0, "tls-client: handshakes per second, 0 for one after the other")

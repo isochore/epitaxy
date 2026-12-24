@@ -4,11 +4,11 @@ A tag `vMAJOR.MINOR.PATCH`, with an optional `-PRERELEASE` suffix, starts
 `.github/workflows/release.yaml`. It runs `make e2e`, then `release-build.yaml`:
 
 - five images for `linux/amd64` and `linux/arm64`, each built on a native runner, pushed to
-  `ghcr.io/isochore/valence/<image>` and signed with cosign,
+  `ghcr.io/isochore/epitaxy/<image>` and signed with cosign,
 - SLSA provenance for each manifest list, and an SPDX SBOM attestation for each platform image,
-- the Helm chart at `ghcr.io/isochore/valence/charts/valence`, with the image digests in its values,
+- the Helm chart at `ghcr.io/isochore/epitaxy/charts/epitaxy`, with the image digests in its values,
   signed and attested,
-- a draft GitHub release with the CRDs, the chart, the SBOMs, the CBOM of Valence and `checksums.txt`.
+- a draft GitHub release with the CRDs, the chart, the SBOMs, the CBOM of Epitaxy and `checksums.txt`.
 
 ## Make a release
 
@@ -23,10 +23,10 @@ repository owner. GHCR creates them as private.
 
 If a job fails, run the failed jobs again. Do not move a tag that pushed images: make a new version.
 
-## The CBOM of Valence
+## The CBOM of Epitaxy
 
-The `self-cbom` scenario of `make e2e` reads the LiveCBOM documents that Valence made for its own
-workloads in `valence-system`. The sensor skips its own connections, so `valence-probe` has no document. The release attaches one CycloneDX 1.7 file for each. The
+The `self-cbom` scenario of `make e2e` reads the LiveCBOM documents that Epitaxy made for its own
+workloads in `epitaxy-system`. The sensor skips its own connections, so `epitaxy-probe` has no document. The release attaches one CycloneDX 1.7 file for each. The
 documents come from a build of the tagged commit in the test cluster, not from the pushed images.
 They hold what the probe and the engine observed during the tests.
 
@@ -36,8 +36,8 @@ You need `cosign` 3, `gh`, `helm`, `jq` and `docker` with buildx.
 
 ```sh
 VERSION=1.2.3
-REPO=isochore/valence
-IMAGE=ghcr.io/$REPO/valence-operator
+REPO=isochore/epitaxy
+IMAGE=ghcr.io/$REPO/epitaxy-operator
 ID=https://github.com/$REPO/.github/workflows/release-build.yaml@refs/tags/v$VERSION
 ISSUER=https://token.actions.githubusercontent.com
 SIGNER=$REPO/.github/workflows/release-build.yaml
@@ -63,13 +63,13 @@ gh attestation verify oci://$IMAGE@$PLATFORM --repo $REPO --signer-workflow $SIG
 ```
 
 The SBOM lists the packages of the base image and the Go modules or Rust crates of the binary. It
-does not list the C libraries that `valence-probe` links statically (libbpf, libelf, zlib, zstd).
+does not list the C libraries that `epitaxy-probe` links statically (libbpf, libelf, zlib, zstd).
 
 Chart. `helm pull` prints the digest:
 
 ```sh
-helm pull oci://ghcr.io/$REPO/charts/valence --version $VERSION
-CHART=ghcr.io/$REPO/charts/valence@sha256:...
+helm pull oci://ghcr.io/$REPO/charts/epitaxy --version $VERSION
+CHART=ghcr.io/$REPO/charts/epitaxy@sha256:...
 cosign verify $CHART --certificate-identity $ID --certificate-oidc-issuer $ISSUER
 gh attestation verify oci://$CHART --repo $REPO --signer-workflow $SIGNER \
   --source-ref refs/tags/v$VERSION

@@ -18,8 +18,8 @@ import (
 	"k8s.io/utils/ptr"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
-	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
-	"github.com/isochore/valence/internal/rollout"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/rollout"
 )
 
 const envoyNamespace = "envoy-gateway-system"
@@ -58,11 +58,11 @@ func summaries(t *testing.T, ns, name string, callers ...string) {
 	var comps []any
 	for _, c := range callers {
 		comps = append(comps, map[string]any{"type": "cryptographic-asset", "name": "edge", "properties": []any{
-			map[string]any{"name": "valence:role", "value": "server"}, map[string]any{"name": "valence:edge:peer", "value": c},
+			map[string]any{"name": "epitaxy:role", "value": "server"}, map[string]any{"name": "epitaxy:edge:peer", "value": c},
 		}})
 	}
 	lc := &unstructured.Unstructured{Object: map[string]any{
-		"apiVersion": "agility.valence.isochore.github.io/v1alpha1", "kind": "LiveCBOM",
+		"apiVersion": "agility.epitaxy.isochore.github.io/v1alpha1", "kind": "LiveCBOM",
 		"metadata": map[string]any{"namespace": ns, "name": name},
 		"spec":     map[string]any{},
 		"bom":      map[string]any{"bomFormat": "CycloneDX", "specVersion": "1.7", "components": comps},
@@ -81,7 +81,7 @@ func projectingPod(ns string, ref corev1.ClusterTrustBundleProjection) *corev1.P
 // spireBundle is the bundle with the new root that the SPIRE k8s_clustertrustbundle BundlePublisher writes.
 func spireBundle(ns string) *certificatesv1.ClusterTrustBundle {
 	return &certificatesv1.ClusterTrustBundle{
-		ObjectMeta: metav1.ObjectMeta{Name: "spire-" + ns, Labels: map[string]string{"valence.isochore.github.io/trust": ns}},
+		ObjectMeta: metav1.ObjectMeta{Name: "spire-" + ns, Labels: map[string]string{"epitaxy.isochore.github.io/trust": ns}},
 		Spec:       certificatesv1.ClusterTrustBundleSpec{TrustBundle: string(kube.Issuers["pqc-ca"].PEM)},
 	}
 }
@@ -97,7 +97,7 @@ func callerPods(t *testing.T, ns string) []string {
 			Spec:       corev1.PodSpec{Containers: container()},
 		},
 		projectingPod(ns, corev1.ClusterTrustBundleProjection{
-			SignerName: ptr.To("valence.isochore.github.io/workload"), LabelSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"valence.isochore.github.io/policy-namespace": ns}},
+			SignerName: ptr.To("epitaxy.isochore.github.io/workload"), LabelSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"epitaxy.isochore.github.io/policy-namespace": ns}},
 		}),
 		&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "spire-client"}},
 		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "spire"}, Spec: corev1.PodSpec{
@@ -114,7 +114,7 @@ func callerPods(t *testing.T, ns string) []string {
 func gatewayFixture(t *testing.T, ns string, mutate func(*v1alpha1.CryptoMigrationPolicy)) types.NamespacedName {
 	t.Helper()
 	namespace(t, ns)
-	tls := &gwapiv1.ListenerTLSConfig{Mode: ptr.To(gwapiv1.TLSModeTerminate), CertificateRefs: []gwapiv1.SecretObjectReference{{Name: "valence-sds"}}}
+	tls := &gwapiv1.ListenerTLSConfig{Mode: ptr.To(gwapiv1.TLSModeTerminate), CertificateRefs: []gwapiv1.SecretObjectReference{{Name: "epitaxy-sds"}}}
 	create(t, &gwapiv1.Gateway{
 		ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "edge"},
 		Spec: gwapiv1.GatewaySpec{GatewayClassName: "eg", Listeners: []gwapiv1.Listener{
@@ -146,7 +146,7 @@ func gatewayFixture(t *testing.T, ns string, mutate func(*v1alpha1.CryptoMigrati
 			},
 			CredentialBindings: v1alpha1.CredentialBindingsSpec{
 				DeliveryMode: "EnvoySds", PqcIssuerRef: issuer("pqc-ca"), ClassicalFallbackIssuerRef: issuer("classical-ca"),
-				TrustBundleSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"valence.isochore.github.io/trust": ns}},
+				TrustBundleSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"epitaxy.isochore.github.io/trust": ns}},
 				StekDrainDuration:   metav1.Duration{Duration: time.Minute},
 			},
 			RolloutStrategy:     v1alpha1.CanaryRolloutSpec{ExecutionMode: "DownstreamListenerWeighted", StepSoakDuration: metav1.Duration{Duration: soak}},
@@ -192,8 +192,8 @@ func deploymentFixture(t *testing.T, ns string, replicas int32, mutate func(*v1a
 			WorkloadSelector: &metav1.LabelSelector{MatchLabels: labels},
 			TargetProfile:    v1alpha1.TargetCryptoProfileSpec{CertificateStrategy: "ClassicalCertWithHybridKEM"},
 			CredentialBindings: v1alpha1.CredentialBindingsSpec{
-				DeliveryMode: "ValenceCsiEphemeral", ClassicalFallbackIssuerRef: issuer("classical-ca"),
-				TrustBundleSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"valence.isochore.github.io/trust": ns}},
+				DeliveryMode: "EpitaxyCsiEphemeral", ClassicalFallbackIssuerRef: issuer("classical-ca"),
+				TrustBundleSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"epitaxy.isochore.github.io/trust": ns}},
 			},
 			RolloutStrategy: v1alpha1.CanaryRolloutSpec{ExecutionMode: "UpstreamBackendWeighted", StepSoakDuration: metav1.Duration{Duration: soak}},
 		},

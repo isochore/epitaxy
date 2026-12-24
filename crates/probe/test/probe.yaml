@@ -1,59 +1,59 @@
 # SPDX-License-Identifier: Apache-2.0
 # The probe DaemonSet for the kind test. The kind test replaces IMAGE and ENGINE.
 # Privileges: CAP_BPF and CAP_NET_ADMIN only, a read-only root filesystem, the seccomp
-# profile valence-probe.json, no hostPID and no hostNetwork. RBAC: pods and
+# profile epitaxy-probe.json, no hostPID and no hostNetwork. RBAC: pods and
 # cryptomigrationpolicies, read only; the probe lists pods with spec.nodeName=<node>.
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: valence-system
+  name: epitaxy-system
 ---
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: valence-probe
-  namespace: valence-system
+  name: epitaxy-probe
+  namespace: epitaxy-system
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: valence-probe
+  name: epitaxy-probe
 rules:
 - apiGroups: [""]
   resources: [pods]
   verbs: [get, list, watch]
-- apiGroups: [valence.isochore.github.io]
+- apiGroups: [epitaxy.isochore.github.io]
   resources: [cryptomigrationpolicies]
   verbs: [get, list, watch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: valence-probe
+  name: epitaxy-probe
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: valence-probe
+  name: epitaxy-probe
 subjects:
 - kind: ServiceAccount
-  name: valence-probe
-  namespace: valence-system
+  name: epitaxy-probe
+  namespace: epitaxy-system
 ---
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
-  name: valence-probe
-  namespace: valence-system
+  name: epitaxy-probe
+  namespace: epitaxy-system
 spec:
   selector:
     matchLabels:
-      app.kubernetes.io/name: valence-probe
+      app.kubernetes.io/name: epitaxy-probe
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: valence-probe
+        app.kubernetes.io/name: epitaxy-probe
     spec:
-      serviceAccountName: valence-probe
+      serviceAccountName: epitaxy-probe
       hostNetwork: false
       hostPID: false
       containers:
@@ -68,7 +68,7 @@ spec:
             fieldRef:
               fieldPath: spec.nodeName
         - name: RUST_LOG
-          value: info,probe=debug,valence_probe=debug
+          value: info,probe=debug,epitaxy_probe=debug
         ports:
         - name: metrics
           containerPort: 9090
@@ -90,7 +90,7 @@ spec:
             add: [BPF, NET_ADMIN]
           seccompProfile:
             type: Localhost
-            localhostProfile: valence-probe.json
+            localhostProfile: epitaxy-probe.json
           appArmorProfile:
             type: Unconfined
           seLinuxOptions:
@@ -102,16 +102,16 @@ spec:
         - name: bpffs
           mountPath: /sys/fs/bpf
         - name: run
-          mountPath: /var/run/valence
+          mountPath: /var/run/epitaxy
           readOnly: true
         - name: engine-token
-          mountPath: /var/run/secrets/valence/engine
+          mountPath: /var/run/secrets/epitaxy/engine
           readOnly: true
         - name: agent-token
-          mountPath: /var/run/secrets/valence/agent
+          mountPath: /var/run/secrets/epitaxy/agent
           readOnly: true
         - name: ca
-          mountPath: /etc/valence/ca
+          mountPath: /etc/epitaxy/ca
           readOnly: true
       volumes:
       - name: cgroup
@@ -125,22 +125,22 @@ spec:
       # The NodeLocal socket of the agent. A socket on a read-only mount still accepts connects.
       - name: run
         hostPath:
-          path: /var/run/valence
+          path: /var/run/epitaxy
           type: DirectoryOrCreate
       - name: engine-token
         projected:
           sources:
           - serviceAccountToken:
-              audience: valence-cbom-engine
+              audience: epitaxy-cbom-engine
               expirationSeconds: 3600
               path: token
       - name: agent-token
         projected:
           sources:
           - serviceAccountToken:
-              audience: valence-credential-agent
+              audience: epitaxy-credential-agent
               expirationSeconds: 3600
               path: token
       - name: ca
         configMap:
-          name: valence-internal-ca
+          name: epitaxy-internal-ca

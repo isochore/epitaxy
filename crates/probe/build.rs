@@ -22,10 +22,10 @@ mod linux {
         // verifier rejects a 4-byte spill into a slot that holds a pointer or another value.
         let args = ["-I../../bpf", &multiarch, "-mcpu=v2", "-Wall", "-Werror"];
         for (src, name) in [
-            ("../../bpf/sensor.bpf.c", "valence"),
-            ("../../bpf/uprobe.bpf.c", "valence_uprobe"),
-            ("../../test/bpf/test.bpf.c", "valence_test"),
-            ("../../test/bench/timing.bpf.c", "valence_timing"),
+            ("../../bpf/sensor.bpf.c", "epitaxy"),
+            ("../../bpf/uprobe.bpf.c", "epitaxy_uprobe"),
+            ("../../test/bpf/test.bpf.c", "epitaxy_test"),
+            ("../../test/bench/timing.bpf.c", "epitaxy_timing"),
         ] {
             SkeletonBuilder::new()
                 .source(src)

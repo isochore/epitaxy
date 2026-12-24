@@ -23,12 +23,12 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
-	"github.com/isochore/valence/api/registry"
-	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
+	"github.com/isochore/epitaxy/api/registry"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
 )
 
-var bypassCounter, _ = otel.Meter("valence-operator").Int64Counter("valence.admission.emergency_bypass",
-	metric.WithDescription("Uses of the break-glass annotation valence.isochore.github.io/emergency-bypass."))
+var bypassCounter, _ = otel.Meter("epitaxy-operator").Int64Counter("epitaxy.admission.emergency_bypass",
+	metric.WithDescription("Uses of the break-glass annotation epitaxy.isochore.github.io/emergency-bypass."))
 
 // use is one algorithm that an object names or that a workload was observed with.
 type use struct {
@@ -94,7 +94,7 @@ func namedUses(obj *unstructured.Unstructured) (uses []use, ok bool) {
 		return curveUses(obj, "spec", "tls", "ecdhCurves"), true
 	case "EnvoyProxy.gateway.envoyproxy.io":
 		return curveUses(obj, "spec", "backendTLS", "ecdhCurves"), true
-	case "CryptoMigrationPolicy.valence.isochore.github.io":
+	case "CryptoMigrationPolicy.epitaxy.isochore.github.io":
 		groups, _, _ := unstructured.NestedStringSlice(obj.Object, "spec", "targetProfile", "preferredTlsGroups")
 		for _, name := range groups {
 			if g, ok := registry.GroupByName(name); ok {
@@ -205,7 +205,7 @@ func Rules(ctx context.Context, r client.Reader, namespace string, now time.Time
 	return out, nil
 }
 
-// Sunset is the validating webhook sunset.valence.isochore.github.io.
+// Sunset is the validating webhook sunset.epitaxy.isochore.github.io.
 type Sunset struct {
 	Reader    client.Reader
 	Protected []string
@@ -282,7 +282,7 @@ func decode(raw []byte) (*unstructured.Unstructured, error) {
 	return u, nil
 }
 
-// Bypass is the webhook bypass.valence.isochore.github.io. It matches only objects with the
+// Bypass is the webhook bypass.epitaxy.isochore.github.io. It matches only objects with the
 // break-glass annotation, always allows them and counts the use.
 type Bypass struct{}
 

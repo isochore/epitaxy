@@ -20,9 +20,9 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
-	"github.com/isochore/valence/internal/rollout"
-	"github.com/isochore/valence/internal/testenv"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/rollout"
+	"github.com/isochore/epitaxy/internal/testenv"
 )
 
 // The release archive of any platform holds the same charts.
@@ -72,7 +72,7 @@ func sunset(t *testing.T, c *cluster) {
 		switch err := c.create(t, "certificate.yaml", rsa("new", false), "--dry-run=server"); {
 		case err == nil:
 			return errors.New("a new RSA certificate passed")
-		case !strings.Contains(err.Error(), "sunset.valence.isochore.github.io"):
+		case !strings.Contains(err.Error(), "sunset.epitaxy.isochore.github.io"):
 			return err
 		}
 		return nil
@@ -86,8 +86,8 @@ func sunset(t *testing.T, c *cluster) {
 	// A developer with edit rights, with and without the break-glass group.
 	c.kubectl(t, "create", "rolebinding", "developers", "-n", c.ns, "--clusterrole=edit", "--group=developers")
 	as := []string{"--dry-run=server", "--as=dev", "--as-group=developers", "--as-group=system:authenticated"}
-	denied(t, "the annotation without the group", "valence-emergency-bypass", c.create(t, "certificate.yaml", rsa("urgent", true), as...))
-	allowed(t, "the annotation with the group", c.create(t, "certificate.yaml", rsa("urgent", true), append(as, "--as-group=valence:break-glass")...))
+	denied(t, "the annotation without the group", "epitaxy-emergency-bypass", c.create(t, "certificate.yaml", rsa("urgent", true), as...))
+	allowed(t, "the annotation with the group", c.create(t, "certificate.yaml", rsa("urgent", true), append(as, "--as-group=epitaxy:break-glass")...))
 }
 
 // lockout: neither a stopped operator nor expired rules for every algorithm stop the namespaces
@@ -107,16 +107,16 @@ func lockout(t *testing.T, c *cluster) {
 		return err
 	}
 	t.Cleanup(func() {
-		c.kubectl(t, "scale", "-n", system, "deployment/valence-operator", "--replicas=2")
-		c.valence(t)
+		c.kubectl(t, "scale", "-n", system, "deployment/epitaxy-operator", "--replicas=2")
+		c.epitaxy(t)
 	})
 	for _, policy := range []string{"Ignore", "Fail"} {
 		t.Run(policy, func(t *testing.T) {
 			webhook := func(field string) string {
-				return c.kubectl(t, "get", "validatingwebhookconfiguration", "valence-sunset", "-o", "jsonpath={.webhooks[0]."+field+"}")
+				return c.kubectl(t, "get", "validatingwebhookconfiguration", "epitaxy-sunset", "-o", "jsonpath={.webhooks[0]."+field+"}")
 			}
 			bundle := webhook("clientConfig.caBundle")
-			c.valence(t, "--set=webhooks.sunset.failurePolicy="+policy)
+			c.epitaxy(t, "--set=webhooks.sunset.failurePolicy="+policy)
 			if got := webhook("failurePolicy"); got != policy {
 				t.Fatalf("failurePolicy = %s, want %s", got, policy)
 			}
@@ -134,8 +134,8 @@ func lockout(t *testing.T, c *cluster) {
 				allowed(t, "an RSA certificate in "+ns, create("certificate.yaml", ns, rsa))
 			}
 
-			c.kubectl(t, "scale", "-n", system, "deployment/valence-operator", "--replicas=0")
-			c.kubectl(t, "wait", "--for=delete", "pod", "-l", "app.kubernetes.io/name=valence-operator", "-n", system, "--timeout=60s")
+			c.kubectl(t, "scale", "-n", system, "deployment/epitaxy-operator", "--replicas=0")
+			c.kubectl(t, "wait", "--for=delete", "pod", "-l", "app.kubernetes.io/name=epitaxy-operator", "-n", system, "--timeout=60s")
 			for _, ns := range append(infra, c.ns) {
 				allowed(t, "a pod in "+ns+" without the operator", pod(ns))
 			}
@@ -147,8 +147,8 @@ func lockout(t *testing.T, c *cluster) {
 				t.Errorf("a Deployment in a user namespace without the operator and failurePolicy %s: %v", policy, err)
 			}
 			// The operator comes back through the same API that the webhook guards.
-			c.kubectl(t, "scale", "-n", system, "deployment/valence-operator", "--replicas=2")
-			c.rolledOut(t, system, "deployment/valence-operator")
+			c.kubectl(t, "scale", "-n", system, "deployment/epitaxy-operator", "--replicas=2")
+			c.rolledOut(t, system, "deployment/epitaxy-operator")
 			eventually(t, 30*time.Second, "the webhook decides again", func() error { return create("workload.yaml", c.ns, nil) })
 		})
 	}
@@ -217,9 +217,9 @@ func operatorOutage(t *testing.T, c *cluster) {
 	}
 	old := proxies()
 
-	t.Cleanup(func() { c.kubectl(t, "scale", "-n", system, "deployment/valence-operator", "--replicas=2") })
-	c.kubectl(t, "scale", "-n", system, "deployment/valence-operator", "--replicas=0")
-	c.kubectl(t, "wait", "--for=delete", "pod", "-l", "app.kubernetes.io/name=valence-operator", "-n", system, "--timeout=60s")
+	t.Cleanup(func() { c.kubectl(t, "scale", "-n", system, "deployment/epitaxy-operator", "--replicas=2") })
+	c.kubectl(t, "scale", "-n", system, "deployment/epitaxy-operator", "--replicas=0")
+	c.kubectl(t, "wait", "--for=delete", "pod", "-l", "app.kubernetes.io/name=epitaxy-operator", "-n", system, "--timeout=60s")
 	for name := range old {
 		c.kubectl(t, "delete", "pod", "-n", "envoy-gateway-system", name, "--timeout=2m")
 		break
@@ -239,8 +239,8 @@ func operatorOutage(t *testing.T, c *cluster) {
 		return fmt.Errorf("proxies %v", now)
 	})
 
-	c.kubectl(t, "scale", "-n", system, "deployment/valence-operator", "--replicas=2")
-	c.rolledOut(t, system, "deployment/valence-operator")
+	c.kubectl(t, "scale", "-n", system, "deployment/epitaxy-operator", "--replicas=2")
+	c.rolledOut(t, system, "deployment/epitaxy-operator")
 	eventually(t, 2*time.Minute, "two ready proxies", func() error {
 		now := proxies()
 		for _, p := range now {
@@ -257,12 +257,12 @@ func operatorOutage(t *testing.T, c *cluster) {
 	c.healthy(t, "modern", since)
 }
 
-// failover: both leaders and every node pod of Valence go away during a canary. The leaders stop on
+// failover: both leaders and every node pod of Epitaxy go away during a canary. The leaders stop on
 // SIGTERM and release their Leases, as in a node drain. The loss of a node, where the Lease must
 // expire, needs a cluster whose nodes the test can stop.
 func failover(t *testing.T, c *cluster) {
 	c.canaryUnder(t, func() {
-		for _, lease := range []string{"valence-cbom-engine", "valence-operator"} {
+		for _, lease := range []string{"epitaxy-cbom-engine", "epitaxy-operator"} {
 			old, start := c.leader(t, lease), time.Now()
 			c.kubectl(t, "delete", "pod", "-n", system, old, "--wait=false")
 			eventually(t, time.Minute, "a new leader of "+lease, func() error {
@@ -273,16 +273,16 @@ func failover(t *testing.T, c *cluster) {
 			})
 			t.Logf("%s: new leader after %s", lease, time.Since(start).Round(time.Second))
 		}
-		c.kubectl(t, "rollout", "restart", "-n", system, "daemonset/valence-credential-agent", "daemonset/valence-probe")
-		c.rolledOut(t, system, "daemonset/valence-credential-agent", "daemonset/valence-probe")
+		c.kubectl(t, "rollout", "restart", "-n", system, "daemonset/epitaxy-credential-agent", "daemonset/epitaxy-probe")
+		c.rolledOut(t, system, "daemonset/epitaxy-credential-agent", "daemonset/epitaxy-probe")
 	})
 }
 
 // namespaces: with operator.namespaces, the operator needs only the RoleBinding of a namespace for a
 // complete rollout, and it cannot change a workload in another namespace.
 func namespaces(t *testing.T, c *cluster) {
-	t.Cleanup(func() { c.valence(t) })
-	c.valence(t, "--set=operator.namespaces={"+c.ns+"}")
+	t.Cleanup(func() { c.epitaxy(t) })
+	c.epitaxy(t, "--set=operator.namespaces={"+c.ns+"}")
 	other := c.in(t, c.ns+"-other")
 	other.apply(t, "replica.yaml", map[string]any{"Steps": "[50]", "Keep": true})
 	other.reaches(t, "shop", "NamespaceNotListed", time.Minute, func(p *v1alpha1.CryptoMigrationPolicy) bool {
@@ -291,7 +291,7 @@ func namespaces(t *testing.T, c *cluster) {
 	})
 	for ns, want := range map[string]string{c.ns: "yes", other.ns: "no", "kube-system": "no"} {
 		// kubectl exits with 1 for "no".
-		out, err := c.try("auth", "can-i", "patch", "deployments.apps", "-n", ns, "--as=system:serviceaccount:"+system+":valence-operator")
+		out, err := c.try("auth", "can-i", "patch", "deployments.apps", "-n", ns, "--as=system:serviceaccount:"+system+":epitaxy-operator")
 		if strings.TrimSpace(out) != want {
 			t.Errorf("the operator can patch Deployments in %s: got %q (%v), want %q", ns, out, err, want)
 		}
@@ -305,7 +305,7 @@ func namespaces(t *testing.T, c *cluster) {
 func upgrade(t *testing.T, c *cluster) {
 	previous := os.Getenv("E2E_PREVIOUS_CHART")
 	if previous == "" {
-		previous = filepath.Join(t.TempDir(), "valence")
+		previous = filepath.Join(t.TempDir(), "epitaxy")
 		if err := os.CopyFS(previous, os.DirFS(chart)); err != nil {
 			t.Fatal(err)
 		}
@@ -319,15 +319,15 @@ func upgrade(t *testing.T, c *cluster) {
 			}
 		}
 		replace("Chart.yaml", "version: 0.1.0", "version: 0.0.9")
-		replace("files/valence.isochore.github.io_workloadcryptosummaries.yaml", "    - wcs\n", "    - wcsold\n")
+		replace("files/epitaxy.isochore.github.io_workloadcryptosummaries.yaml", "    - wcs\n", "    - wcsold\n")
 	}
-	c.valenceFrom(t, previous, "--set=operator.resources.requests.cpu=49m,apiserver.resources.requests.cpu=49m,engine.resources.requests.cpu=99m,agent.resources.requests.cpu=19m,probe.resources.requests.cpu=49m")
+	c.epitaxyFrom(t, previous, "--set=operator.resources.requests.cpu=49m,apiserver.resources.requests.cpu=49m,engine.resources.requests.cpu=99m,agent.resources.requests.cpu=19m,probe.resources.requests.cpu=49m")
 	c.canaryUnder(t, func() {
-		c.valence(t)
-		c.rolledOut(t, system, "deployment/valence-operator", "deployment/valence-cbom-engine", "deployment/valence-apiserver",
-			"daemonset/valence-credential-agent", "daemonset/valence-probe")
+		c.epitaxy(t)
+		c.rolledOut(t, system, "deployment/epitaxy-operator", "deployment/epitaxy-cbom-engine", "deployment/epitaxy-apiserver",
+			"daemonset/epitaxy-credential-agent", "daemonset/epitaxy-probe")
 	})
-	if names := c.kubectl(t, "get", "crd", "workloadcryptosummaries.valence.isochore.github.io", "-o", "jsonpath={.spec.names.shortNames}"); names != `["wcs"]` {
+	if names := c.kubectl(t, "get", "crd", "workloadcryptosummaries.epitaxy.isochore.github.io", "-o", "jsonpath={.spec.names.shortNames}"); names != `["wcs"]` {
 		t.Errorf("the upgrade did not update the CRD: short names %s", names)
 	}
 }
@@ -336,7 +336,7 @@ func upgrade(t *testing.T, c *cluster) {
 // answers for a deleted Service. A new install adopts the CRDs that stayed.
 func uninstall(t *testing.T, c *cluster) {
 	uninstall := func() error {
-		out, err := run(nil, "helm", "uninstall", "valence", "--namespace", system, "--wait", "--timeout", "3m")
+		out, err := run(nil, "helm", "uninstall", "epitaxy", "--namespace", system, "--wait", "--timeout", "3m")
 		if err != nil {
 			err = fmt.Errorf("%w\n%s", err, out)
 		}
@@ -353,19 +353,19 @@ func uninstall(t *testing.T, c *cluster) {
 	c.rolledOut(t, c.ns, "deployment/shop")
 	err := uninstall()
 	if err == nil {
-		t.Fatal("the uninstall went through while a policy and csi.valence.isochore.github.io volumes were in use")
+		t.Fatal("the uninstall went through while a policy and csi.epitaxy.isochore.github.io volumes were in use")
 	}
 	// A user who changes their mind follows the message, and the release works again.
-	keep := regexp.MustCompile(`helm rollback valence \d+ --namespace valence-system`).FindString(err.Error())
+	keep := regexp.MustCompile(`helm rollback epitaxy \d+ --namespace epitaxy-system`).FindString(err.Error())
 	if keep == "" || !strings.Contains(err.Error(), "CryptoMigrationPolicy "+c.ns+"/shop") {
 		t.Fatalf("the refusal does not tell what is in use and how to keep the release: %v", err)
 	}
 	helm(t, append(strings.Fields(keep)[1:], "--wait", "--timeout", "5m")...)
-	c.valence(t)
-	c.rolledOut(t, system, "deployment/valence-operator", "daemonset/valence-credential-agent")
+	c.epitaxy(t)
+	c.rolledOut(t, system, "deployment/epitaxy-operator", "daemonset/epitaxy-credential-agent")
 	c.kubectl(t, "delete", "cryptomigrationpolicy", "--all", "-n", c.ns, "--timeout=60s")
 	if err := uninstall(); err == nil {
-		t.Fatal("the uninstall went through while csi.valence.isochore.github.io volumes were in use")
+		t.Fatal("the uninstall went through while csi.epitaxy.isochore.github.io volumes were in use")
 	}
 	c.kubectl(t, "delete", "deployment", "--all", "-n", c.ns, "--timeout=120s")
 	c.kubectl(t, "wait", "--for=delete", "pod", "--all", "-n", c.ns, "--timeout=120s")
@@ -379,7 +379,7 @@ func uninstall(t *testing.T, c *cluster) {
 			return err
 		}
 		for line := range strings.Lines(out) {
-			if strings.Contains(line, "/valence-") || strings.Contains(line, "agility.valence.isochore.github.io") {
+			if strings.Contains(line, "/epitaxy-") || strings.Contains(line, "agility.epitaxy.isochore.github.io") {
 				return fmt.Errorf("%s is still there", strings.TrimSpace(line))
 			}
 		}
@@ -402,7 +402,7 @@ func uninstall(t *testing.T, c *cluster) {
 	c.rolledOut(t, c.ns, "deployment/after")
 	c.kubectl(t, "delete", "namespace", c.ns, "--timeout=60s")
 	c.probePins(t, false)
-	c.kubectl(t, "get", "crd", "cryptomigrationpolicies.valence.isochore.github.io", "workloadcryptosummaries.valence.isochore.github.io", "cryptosunsetrules.valence.isochore.github.io")
+	c.kubectl(t, "get", "crd", "cryptomigrationpolicies.epitaxy.isochore.github.io", "workloadcryptosummaries.epitaxy.isochore.github.io", "cryptosunsetrules.epitaxy.isochore.github.io")
 
 	c.install(t)
 }

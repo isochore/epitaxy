@@ -3,7 +3,7 @@
 //! CycloneDX 1.7 synthesis from the posture model, the posture digest, and the parse that a new
 //! leader uses to restore the model from its latest published document.
 //!
-//! The `cyclonedx-bom` crate holds the document model and its 1.7 serialization. Valence adds
+//! The `cyclonedx-bom` crate holds the document model and its 1.7 serialization. Epitaxy adds
 //! the RFC 8785 serialization for the digest and the compact output form, because the crate
 //! writes only indented JSON.
 
@@ -29,7 +29,7 @@ use wire::x509::CertSummary;
 
 use crate::model::{Cert, MAX_CERTS, Mark, Model, Posture, Secs, TokenAlg, WorkloadKey};
 
-/// The document bound that `valence-apiserver` enforces.
+/// The document bound that `epitaxy-apiserver` enforces.
 pub const MAX_DOCUMENT_BYTES: usize = 4 << 20;
 
 /// One protocol component: a posture with its verified peer, or without a peer for callers
@@ -405,9 +405,9 @@ impl Graph {
         let cp = format!("0x{codepoint:04X}");
         match registry::group(codepoint) {
             Some(g) => {
-                let mut props = vec![property("valence:tls:namedGroup", &cp)];
+                let mut props = vec![property("epitaxy:tls:namedGroup", &cp)];
                 if let Some(order) = &g.secret_order {
-                    props.push(property("valence:hybrid:secretOrder", order));
+                    props.push(property("epitaxy:hybrid:secretOrder", order));
                 }
                 self.key_exchange(
                     &g.name,
@@ -426,7 +426,7 @@ impl Graph {
                         "unknown",
                         None,
                         0,
-                        vec![property("valence:tls:namedGroup", &cp)],
+                        vec![property("epitaxy:tls:namedGroup", &cp)],
                     )
                 });
                 r
@@ -457,7 +457,7 @@ impl Graph {
                 p.iter().map(|a| a.quantum_level).max().unwrap_or(0),
             ),
         };
-        let props = vec![property("valence:ssh:hostKeyAlgorithm", name)];
+        let props = vec![property("epitaxy:ssh:hostKeyAlgorithm", name)];
         self.components
             .entry(r.clone())
             .or_insert_with(|| bare_algorithm(&r, name, "signature", classical, quantum, props));
@@ -525,22 +525,22 @@ impl Graph {
             related_cryptographic_assets: Some(related).filter(|r| !r.is_empty()),
             ..CertificateProperties::default()
         });
-        let mut cert_props = vec![property("valence:certificate:source", cert.source.name())];
+        let mut cert_props = vec![property("epitaxy:certificate:source", cert.source.name())];
         if peer {
-            cert_props.push(property("valence:certificate:role", "peer"));
+            cert_props.push(property("epitaxy:certificate:role", "peer"));
         }
         // RFC 10073 section 5.2 restricts the KeyUsage of composite ML-DSA keys; peers reject others.
         match c.check_composite_key_usage() {
             Ok(()) => {}
             Err(wire::x509::KeyUsageError::Forbidden(bits)) => {
                 cert_props.push(property(
-                    "valence:certificate:keyUsageViolation",
+                    "epitaxy:certificate:keyUsageViolation",
                     &format!("forbidden 0x{bits:03x}"),
                 ));
             }
             Err(wire::x509::KeyUsageError::NoSignatureBit) => {
                 cert_props.push(property(
-                    "valence:certificate:keyUsageViolation",
+                    "epitaxy:certificate:keyUsageViolation",
                     "no signature bit",
                 ));
             }
@@ -692,26 +692,26 @@ pub fn document(s: &Snapshot, now: Secs) -> Result<Document, String> {
         let mut related = Vec::new();
         let mut deps = Vec::new();
         let mut props = vec![
-            property("valence:role", role_name(p.role)),
-            property("valence:tunnel", tunnel_name(p.tunnel)),
+            property("epitaxy:role", role_name(p.role)),
+            property("epitaxy:tunnel", tunnel_name(p.tunnel)),
         ];
         if let Some(peer) = peer {
-            props.push(property("valence:edge:peer", peer));
+            props.push(property("epitaxy:edge:peer", peer));
         }
         if let Some(mode) = &s.fips_mode {
-            props.push(property("valence:fips:mode", mode));
+            props.push(property("epitaxy:fips:mode", mode));
             if mode == "StrictSp80056C" {
-                props.push(property("valence:fips:pqStrengthClaimed", "false"));
+                props.push(property("epitaxy:fips:pqStrengthClaimed", "false"));
             }
         }
         if let Some(m) = mark {
-            props.push(property("valence:ratchet:kemLevel", &m.kem.to_string()));
+            props.push(property("epitaxy:ratchet:kemLevel", &m.kem.to_string()));
             props.push(property(
-                "valence:ratchet:tlsVersion",
+                "epitaxy:ratchet:tlsVersion",
                 &format!("0x{:04X}", m.tls),
             ));
             if let Some(sig) = m.sig {
-                props.push(property("valence:ratchet:signatureLevel", &sig.to_string()));
+                props.push(property("epitaxy:ratchet:signatureLevel", &sig.to_string()));
             }
         }
         let mut pp = ProtocolProperties::default();
@@ -721,14 +721,14 @@ pub fn document(s: &Snapshot, now: Secs) -> Result<Document, String> {
             pp.protocol_type = Some(ProtocolType::Ssh);
             pp.version = Some("2.0".into());
             if !p.ssh_kex.is_empty() {
-                props.push(property("valence:ssh:kex", &p.ssh_kex));
+                props.push(property("epitaxy:ssh:kex", &p.ssh_kex));
                 let kr = match registry::ssh_kex(&p.ssh_kex) {
                     Some(k) => g.key_exchange(
                         &k.name,
                         &k.constituents,
                         k.classical_level,
                         k.quantum_level,
-                        vec![property("valence:ssh:kex", &k.name)],
+                        vec![property("epitaxy:ssh:kex", &k.name)],
                     ),
                     None => {
                         let r = format!("algorithm/ssh-{}", p.ssh_kex.to_lowercase());
@@ -739,7 +739,7 @@ pub fn document(s: &Snapshot, now: Secs) -> Result<Document, String> {
                                 "unknown",
                                 None,
                                 0,
-                                vec![property("valence:ssh:kex", &p.ssh_kex)],
+                                vec![property("epitaxy:ssh:kex", &p.ssh_kex)],
                             )
                         });
                         r
@@ -750,7 +750,7 @@ pub fn document(s: &Snapshot, now: Secs) -> Result<Document, String> {
             }
             if !p.ssh_host_key_alg.is_empty() {
                 props.push(property(
-                    "valence:ssh:hostKeyAlgorithm",
+                    "epitaxy:ssh:hostKeyAlgorithm",
                     &p.ssh_host_key_alg,
                 ));
                 let hr = g.host_key(&p.ssh_host_key_alg);
@@ -789,7 +789,7 @@ pub fn document(s: &Snapshot, now: Secs) -> Result<Document, String> {
             let mut tls_groups = Vec::new();
             if p.named_group != 0 {
                 props.push(property(
-                    "valence:tls:namedGroup",
+                    "epitaxy:tls:namedGroup",
                     &format!("0x{:04X}", p.named_group),
                 ));
                 let gr = g.group(p.named_group);
@@ -816,7 +816,7 @@ pub fn document(s: &Snapshot, now: Secs) -> Result<Document, String> {
                     .filter(|v: &Vec<_>| server && !v.is_empty()),
             }]);
             if !p.cert_sig_oid.is_empty() {
-                props.push(property("valence:cert:signatureAlgorithm", &p.cert_sig_oid));
+                props.push(property("epitaxy:cert:signatureAlgorithm", &p.cert_sig_oid));
             }
             if server {
                 let served: Vec<&&Cert> = leaves
@@ -874,7 +874,7 @@ pub fn document(s: &Snapshot, now: Secs) -> Result<Document, String> {
                         "signature",
                         None,
                         0,
-                        vec![property("valence:token:alg", &t.alg)],
+                        vec![property("epitaxy:token:alg", &t.alg)],
                     )
                 });
                 r
@@ -917,8 +917,8 @@ pub fn document(s: &Snapshot, now: Secs) -> Result<Document, String> {
     };
     let digest = posture_digest(&to_value(bom.clone())?)?;
     let mut props = vec![
-        property("valence:workload:kind", &s.key.kind),
-        property("valence:posture:digest", &digest),
+        property("epitaxy:workload:kind", &s.key.kind),
+        property("epitaxy:posture:digest", &digest),
     ];
     props.extend(s.tokens.iter().map(|t| {
         let issuer = if t.issuer.is_empty() {
@@ -926,7 +926,7 @@ pub fn document(s: &Snapshot, now: Secs) -> Result<Document, String> {
         } else {
             &t.issuer
         };
-        property("valence:token:alg", &format!("{} {issuer}", t.alg))
+        property("epitaxy:token:alg", &format!("{} {issuer}", t.alg))
     }));
     if let Some(c) = bom.metadata.as_mut().and_then(|m| m.component.as_mut()) {
         c.properties = Some(Properties(props));
@@ -1043,7 +1043,7 @@ pub fn parse(doc: &[u8]) -> Result<(String, String, Vec<Entry>), String> {
     let meta = &v["metadata"]["component"];
     let workload = meta["bom-ref"].as_str().unwrap_or_default().to_owned();
     let digest = props(meta)
-        .get("valence:posture:digest")
+        .get("epitaxy:posture:digest")
         .cloned()
         .unwrap_or_default();
     let mut entries = Vec::new();
@@ -1079,22 +1079,22 @@ pub fn parse(doc: &[u8]) -> Result<(String, String, Vec<Entry>), String> {
         };
         let posture = Posture {
             transport,
-            role: match get("valence:role").as_str() {
+            role: match get("epitaxy:role").as_str() {
                 "server" => Role::Server,
                 "client" => Role::Client,
                 _ => Role::Unspecified,
             },
             tls_version,
             cipher_suite: cipher,
-            named_group: hexval(&get("valence:tls:namedGroup")).unwrap_or(0),
-            tunnel: match get("valence:tunnel").as_str() {
+            named_group: hexval(&get("epitaxy:tls:namedGroup")).unwrap_or(0),
+            tunnel: match get("epitaxy:tunnel").as_str() {
                 "hbone" => Tunnel::Hbone,
                 "wireguard" => Tunnel::Wireguard,
                 _ => Tunnel::None,
             },
-            cert_sig_oid: get("valence:cert:signatureAlgorithm"),
-            ssh_kex: get("valence:ssh:kex"),
-            ssh_host_key_alg: get("valence:ssh:hostKeyAlgorithm"),
+            cert_sig_oid: get("epitaxy:cert:signatureAlgorithm"),
+            ssh_kex: get("epitaxy:ssh:kex"),
+            ssh_host_key_alg: get("epitaxy:ssh:hostKeyAlgorithm"),
             quic_version: if transport == Transport::Quic {
                 quic_value(pp["version"].as_str().unwrap_or_default())
             } else {
@@ -1102,16 +1102,16 @@ pub fn parse(doc: &[u8]) -> Result<(String, String, Vec<Entry>), String> {
             },
         };
         let mark = pr
-            .get("valence:ratchet:kemLevel")
+            .get("epitaxy:ratchet:kemLevel")
             .and_then(|k| k.parse().ok())
             .map(|kem| Mark {
                 kem,
                 sig: pr
-                    .get("valence:ratchet:signatureLevel")
+                    .get("epitaxy:ratchet:signatureLevel")
                     .and_then(|s| s.parse().ok()),
-                tls: hexval(&get("valence:ratchet:tlsVersion")).unwrap_or(0),
+                tls: hexval(&get("epitaxy:ratchet:tlsVersion")).unwrap_or(0),
             });
-        entries.push((pr.get("valence:edge:peer").cloned(), posture, mark));
+        entries.push((pr.get("epitaxy:edge:peer").cloned(), posture, mark));
     }
     sort(&mut entries);
     Ok((workload, digest, entries))

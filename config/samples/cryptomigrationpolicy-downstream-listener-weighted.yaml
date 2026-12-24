@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Gateway listener that terminates TLS. Envoy serves dual-stack certificates through SDS.
-apiVersion: valence.isochore.github.io/v1alpha1
+apiVersion: epitaxy.isochore.github.io/v1alpha1
 kind: CryptoMigrationPolicy
 metadata:
   name: payments-gateway

@@ -47,7 +47,7 @@ async fn publish_to_registry() {
     };
     let doc = document(&snapshot, cbom::engine::now()).unwrap();
     let repo = Repository::for_workload(
-        &format!("{}/valence", env("REGISTRY")),
+        &format!("{}/epitaxy", env("REGISTRY")),
         "vm",
         &key.namespace,
         &key.kind,

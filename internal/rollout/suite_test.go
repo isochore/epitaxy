@@ -35,12 +35,12 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
-	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
-	"github.com/isochore/valence/internal/featuregate"
-	"github.com/isochore/valence/internal/operator"
-	"github.com/isochore/valence/internal/rollout"
-	"github.com/isochore/valence/internal/testenv"
-	agilityv1 "github.com/isochore/valence/proto/valence/agility/v1"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/featuregate"
+	"github.com/isochore/epitaxy/internal/operator"
+	"github.com/isochore/epitaxy/internal/rollout"
+	"github.com/isochore/epitaxy/internal/testenv"
+	agilityv1 "github.com/isochore/epitaxy/proto/epitaxy/agility/v1"
 )
 
 var (
@@ -64,7 +64,7 @@ func TestMain(m *testing.M) {
 
 func run(m *testing.M) int {
 	otel.SetMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(metricReader)))
-	if os.Getenv("VALENCE_TEST_LOG") != "" {
+	if os.Getenv("EPITAXY_TEST_LOG") != "" {
 		ctrl.SetLogger(zap.New(zap.UseDevMode(true)))
 	} else {
 		ctrl.SetLogger(logr.Discard())
@@ -97,7 +97,7 @@ func setup(ctx context.Context) error {
 	if admin, err = client.New(env.Admin, client.Options{Scheme: scheme}); err != nil {
 		return err
 	}
-	internal, err := testenv.NewCA("valence internal CA", false)
+	internal, err := testenv.NewCA("epitaxy internal CA", false)
 	if err != nil {
 		return err
 	}
@@ -109,7 +109,7 @@ func setup(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if tlsDir, err = os.MkdirTemp("", "valence-tls"); err != nil {
+	if tlsDir, err = os.MkdirTemp("", "epitaxy-tls"); err != nil {
 		return err
 	}
 	if err := internal.WriteServingDir(tlsDir); err != nil {
@@ -123,12 +123,12 @@ func setup(ctx context.Context) error {
 	if err := admin.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "envoy-gateway-system"}}); err != nil {
 		return err
 	}
-	for _, sa := range []string{"valence-operator", "valence-credential-agent"} {
-		if err := testenv.ServiceAccount(ctx, admin, "valence-system", sa); err != nil {
+	for _, sa := range []string{"epitaxy-operator", "epitaxy-credential-agent"} {
+		if err := testenv.ServiceAccount(ctx, admin, "epitaxy-system", sa); err != nil {
 			return err
 		}
 	}
-	tok, err := testenv.Token(ctx, admin, "valence-system", "valence-operator", "valence-cbom-engine", nil)
+	tok, err := testenv.Token(ctx, admin, "epitaxy-system", "epitaxy-operator", "epitaxy-cbom-engine", nil)
 	if err != nil {
 		return err
 	}
@@ -138,9 +138,9 @@ func setup(ctx context.Context) error {
 	}
 	for _, n := range nodes {
 		pod := &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{Namespace: "valence-system", Name: "agent-" + n},
+			ObjectMeta: metav1.ObjectMeta{Namespace: "epitaxy-system", Name: "agent-" + n},
 			Spec: corev1.PodSpec{
-				NodeName: n, ServiceAccountName: "valence-credential-agent",
+				NodeName: n, ServiceAccountName: "epitaxy-credential-agent",
 				Containers: []corev1.Container{{Name: "agent", Image: "agent"}},
 			},
 		}
@@ -148,7 +148,7 @@ func setup(ctx context.Context) error {
 			return err
 		}
 		agents[n] = &testenv.Agent{Node: n, Token: func() (string, error) {
-			return testenv.Token(ctx, admin, "valence-system", "valence-credential-agent", "valence-operator", pod)
+			return testenv.Token(ctx, admin, "epitaxy-system", "epitaxy-credential-agent", "epitaxy-operator", pod)
 		}}
 	}
 	return nil
@@ -188,7 +188,7 @@ func limitWrites(t *testing.T, namespaces []string) {
 	t.Helper()
 	ctx := context.Background()
 	var cluster rbacv1.ClusterRoleBinding
-	if err := admin.Get(ctx, client.ObjectKey{Name: "valence-operator-workloads"}, &cluster); err != nil {
+	if err := admin.Get(ctx, client.ObjectKey{Name: "epitaxy-operator-workloads"}, &cluster); err != nil {
 		t.Fatal(err)
 	}
 	if err := admin.Delete(ctx, cluster.DeepCopy()); err != nil {
@@ -222,8 +222,8 @@ func startOperator(t *testing.T, gates featuregate.Gates, namespaces ...string) 
 		Scheme:                        scheme,
 		Metrics:                       metricsserver.Options{BindAddress: "0"},
 		LeaderElection:                true,
-		LeaderElectionID:              "valence-operator",
-		LeaderElectionNamespace:       "valence-system",
+		LeaderElectionID:              "epitaxy-operator",
+		LeaderElectionNamespace:       "epitaxy-system",
 		LeaderElectionReleaseOnCancel: true,
 		LeaseDuration:                 ptr.To(3 * time.Second),
 		RenewDeadline:                 ptr.To(2 * time.Second),
@@ -235,7 +235,7 @@ func startOperator(t *testing.T, gates featuregate.Gates, namespaces ...string) 
 		t.Fatal(err)
 	}
 	o, err := operator.New(mgr, operator.Options{
-		Gates: gates, Protected: []string{"kube-system", "valence-system", "envoy-gateway-system"}, Namespaces: namespaces, EnvoyGatewayNamespace: "envoy-gateway-system", MinMSS: 1360, MaxRetransRatio: 0.02, STEKRotation: 24 * time.Hour,
+		Gates: gates, Protected: []string{"kube-system", "epitaxy-system", "envoy-gateway-system"}, Namespaces: namespaces, EnvoyGatewayNamespace: "envoy-gateway-system", MinMSS: 1360, MaxRetransRatio: 0.02, STEKRotation: 24 * time.Hour,
 		TrustDomain: "cluster.local", ClusterDomain: "cluster.local", GRPCAddr: addr, TLSDir: tlsDir,
 		EngineAddr: engine.Addr, EngineTokenFile: tokenFile, Clock: fakeClock,
 	})

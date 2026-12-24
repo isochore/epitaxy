@@ -3,7 +3,7 @@
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: valence-operator
+  name: epitaxy-operator
 rules:
 - apiGroups:
   - ""
@@ -18,7 +18,7 @@ rules:
 - apiGroups:
   - admissionregistration.k8s.io
   resourceNames:
-  - valence-pods
+  - epitaxy-pods
   resources:
   - mutatingwebhookconfigurations
   verbs:
@@ -26,13 +26,13 @@ rules:
 - apiGroups:
   - admissionregistration.k8s.io
   resourceNames:
-  - valence-sunset
+  - epitaxy-sunset
   resources:
   - validatingwebhookconfigurations
   verbs:
   - get
 - apiGroups:
-  - agility.valence.isochore.github.io
+  - agility.epitaxy.isochore.github.io
   resources:
   - livecboms
   verbs:
@@ -46,7 +46,7 @@ rules:
 - apiGroups:
   - apiregistration.k8s.io
   resourceNames:
-  - v1alpha1.agility.valence.isochore.github.io
+  - v1alpha1.agility.epitaxy.isochore.github.io
   resources:
   - apiservices
   verbs:
@@ -54,7 +54,7 @@ rules:
 - apiGroups:
   - apiregistration.k8s.io
   resourceNames:
-  - v1alpha1.canary.agility.valence.isochore.github.io
+  - v1alpha1.canary.agility.epitaxy.isochore.github.io
   resources:
   - apiservices
   verbs:
@@ -63,7 +63,7 @@ rules:
 - apiGroups:
   - apiregistration.k8s.io
   resourceNames:
-  - v1alpha1.agility.valence.isochore.github.io
+  - v1alpha1.agility.epitaxy.isochore.github.io
   resources:
   - apiservices/status
   verbs:
@@ -125,7 +125,7 @@ rules:
 - apiGroups:
   - certificates.k8s.io
   resourceNames:
-  - valence.isochore.github.io/workload
+  - epitaxy.isochore.github.io/workload
   resources:
   - signers
   verbs:
@@ -138,6 +138,23 @@ rules:
   verbs:
   - list
   - watch
+- apiGroups:
+  - epitaxy.isochore.github.io
+  resources:
+  - cryptomigrationpolicies
+  - cryptosunsetrules
+  - workloadcryptosummaries
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - epitaxy.isochore.github.io
+  resources:
+  - cryptomigrationpolicies/status
+  - cryptosunsetrules/status
+  verbs:
+  - update
 - apiGroups:
   - gateway.envoyproxy.io
   resources:
@@ -159,33 +176,16 @@ rules:
 - apiGroups:
   - rbac.authorization.k8s.io
   resourceNames:
-  - valence-operator
+  - epitaxy-operator
   resources:
   - clusterroles
   verbs:
   - get
-- apiGroups:
-  - valence.isochore.github.io
-  resources:
-  - cryptomigrationpolicies
-  - cryptosunsetrules
-  - workloadcryptosummaries
-  verbs:
-  - get
-  - list
-  - watch
-- apiGroups:
-  - valence.isochore.github.io
-  resources:
-  - cryptomigrationpolicies/status
-  - cryptosunsetrules/status
-  verbs:
-  - update
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: valence-operator-workloads
+  name: epitaxy-operator-workloads
 rules:
 - apiGroups:
   - ""
@@ -215,6 +215,13 @@ rules:
   - create
   - delete
 - apiGroups:
+  - epitaxy.isochore.github.io
+  resources:
+  - cryptomigrationpolicies
+  - cryptomigrationpolicies/finalizers
+  verbs:
+  - update
+- apiGroups:
   - gateway.envoyproxy.io
   resources:
   - envoypatchpolicies
@@ -227,19 +234,12 @@ rules:
   - httproutes
   verbs:
   - patch
-- apiGroups:
-  - valence.isochore.github.io
-  resources:
-  - cryptomigrationpolicies
-  - cryptomigrationpolicies/finalizers
-  verbs:
-  - update
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: valence-operator
-  namespace: valence-system
+  name: epitaxy-operator
+  namespace: epitaxy-system
 rules:
 - apiGroups:
   - ""

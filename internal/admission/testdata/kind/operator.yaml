@@ -3,46 +3,46 @@
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: valence-system
+  name: epitaxy-system
 ---
 apiVersion: cert-manager.io/v1
 kind: ClusterIssuer
 metadata:
-  name: valence-selfsigned
+  name: epitaxy-selfsigned
 spec:
   selfSigned: {}
 ---
-# The Valence internal CA: a CA Certificate and a CA issuer in valence-system.
+# The Epitaxy internal CA: a CA Certificate and a CA issuer in epitaxy-system.
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
-  name: valence-internal-ca
-  namespace: valence-system
+  name: epitaxy-internal-ca
+  namespace: epitaxy-system
 spec:
   isCA: true
-  commonName: valence-internal-ca
-  secretName: valence-internal-ca
+  commonName: epitaxy-internal-ca
+  secretName: epitaxy-internal-ca
   duration: 8760h
   privateKey:
     algorithm: ECDSA
     size: 256
     rotationPolicy: Always
   issuerRef:
-    name: valence-selfsigned
+    name: epitaxy-selfsigned
     kind: ClusterIssuer
     group: cert-manager.io
 ---
 apiVersion: cert-manager.io/v1
 kind: Issuer
 metadata:
-  name: valence-internal-ca
-  namespace: valence-system
+  name: epitaxy-internal-ca
+  namespace: epitaxy-system
 spec:
   ca:
-    secretName: valence-internal-ca
+    secretName: epitaxy-internal-ca
 ---
 # The slot issuer of the PodCertificateRequest intermediates. It must be a ClusterIssuer,
-# because the intermediate Certificates live in valence-system.
+# because the intermediate Certificates live in epitaxy-system.
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
@@ -57,7 +57,7 @@ spec:
     algorithm: ECDSA
     size: 256
   issuerRef:
-    name: valence-selfsigned
+    name: epitaxy-selfsigned
     kind: ClusterIssuer
     group: cert-manager.io
 ---
@@ -73,74 +73,74 @@ spec:
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
-  name: valence-operator-grpc
-  namespace: valence-system
+  name: epitaxy-operator-grpc
+  namespace: epitaxy-system
 spec:
-  secretName: valence-operator-grpc
-  dnsNames: [valence-operator.valence-system.svc]
+  secretName: epitaxy-operator-grpc
+  dnsNames: [epitaxy-operator.epitaxy-system.svc]
   privateKey:
     algorithm: ECDSA
     size: 256
   issuerRef:
-    name: valence-internal-ca
+    name: epitaxy-internal-ca
     kind: Issuer
     group: cert-manager.io
 ---
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: valence-operator
-  namespace: valence-system
+  name: epitaxy-operator
+  namespace: epitaxy-system
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: valence-operator
+  name: epitaxy-operator
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: valence-operator
+  name: epitaxy-operator
 subjects:
 - kind: ServiceAccount
-  name: valence-operator
-  namespace: valence-system
+  name: epitaxy-operator
+  namespace: epitaxy-system
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: valence-operator-workloads
+  name: epitaxy-operator-workloads
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: valence-operator-workloads
+  name: epitaxy-operator-workloads
 subjects:
 - kind: ServiceAccount
-  name: valence-operator
-  namespace: valence-system
+  name: epitaxy-operator
+  namespace: epitaxy-system
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: valence-operator
-  namespace: valence-system
+  name: epitaxy-operator
+  namespace: epitaxy-system
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: valence-operator
+  name: epitaxy-operator
 subjects:
 - kind: ServiceAccount
-  name: valence-operator
-  namespace: valence-system
+  name: epitaxy-operator
+  namespace: epitaxy-system
 ---
 # One Service for the AgentSync server, the webhooks and the canary API group of the serving rotation.
 apiVersion: v1
 kind: Service
 metadata:
-  name: valence-operator
-  namespace: valence-system
+  name: epitaxy-operator
+  namespace: epitaxy-system
 spec:
   selector:
-    app.kubernetes.io/name: valence-operator
+    app.kubernetes.io/name: epitaxy-operator
   ports:
   - name: grpc
     port: 8443
@@ -155,30 +155,30 @@ spec:
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: valence-operator
-  namespace: valence-system
+  name: epitaxy-operator
+  namespace: epitaxy-system
 spec:
   replicas: 1
   selector:
     matchLabels:
-      app.kubernetes.io/name: valence-operator
+      app.kubernetes.io/name: epitaxy-operator
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: valence-operator
+        app.kubernetes.io/name: epitaxy-operator
     spec:
-      serviceAccountName: valence-operator
+      serviceAccountName: epitaxy-operator
       securityContext:
         runAsNonRoot: true
         seccompProfile:
           type: RuntimeDefault
       containers:
       - name: operator
-        image: valence-operator:admission-e2e
+        image: epitaxy-operator:admission-e2e
         imagePullPolicy: Never
         args:
         - --cbom-engine-address=
-        - --tls-cert-dir=/var/run/valence/tls
+        - --tls-cert-dir=/var/run/epitaxy/tls
         - --serving-ca-overlap=2m
         - --feature-gates=PodCertificateMLDSA=true
         ports:
@@ -195,9 +195,9 @@ spec:
             drop: ["ALL"]
         volumeMounts:
         - name: grpc
-          mountPath: /var/run/valence/tls
+          mountPath: /var/run/epitaxy/tls
           readOnly: true
       volumes:
       - name: grpc
         secret:
-          secretName: valence-operator-grpc
+          secretName: epitaxy-operator-grpc

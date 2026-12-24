@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	agilityv1alpha1 "github.com/isochore/valence/api/agility/v1alpha1"
-	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
+	agilityv1alpha1 "github.com/isochore/epitaxy/api/agility/v1alpha1"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
 )
 
 // clients starts traffic of the peer application. A replica count of 0 means one pod per node.

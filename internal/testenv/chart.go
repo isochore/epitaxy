@@ -26,8 +26,8 @@ import (
 func WebhookManifest(args ...string) (string, error) {
 	var stderr bytes.Buffer
 	cmd := exec.Command("helm", append([]string{
-		"template", "valence", filepath.Join(repoRoot(), "charts", "valence"), "--namespace=valence-system",
-		"--show-only=templates/webhooks.yaml", "--set=cbom.ociRepository=registry.example.com/valence",
+		"template", "epitaxy", filepath.Join(repoRoot(), "charts", "epitaxy"), "--namespace=epitaxy-system",
+		"--show-only=templates/webhooks.yaml", "--set=cbom.ociRepository=registry.example.com/epitaxy",
 	}, args...)...)
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

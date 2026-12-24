@@ -22,9 +22,9 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
-	"github.com/isochore/valence/internal/admission"
-	"github.com/isochore/valence/internal/testenv"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/admission"
+	"github.com/isochore/epitaxy/internal/testenv"
 )
 
 var allClasses = []string{"RSA", "ECDSA", "EdDSA", "ECDH", "FFDH", "ObsoleteDraftKEM", "MLKEM", "MLDSA", "SLHDSA", "CompositeMLDSA"}
@@ -92,7 +92,7 @@ func TestLockout(t *testing.T) {
 		t.Run("operator scaled to zero with failurePolicy "+string(fp), func(t *testing.T) {
 			_, stop := startOperator(t, opts{sunset: fp})
 			stop()
-			// No replica: no endpoints behind Service valence-operator.
+			// No replica: no endpoints behind Service epitaxy-operator.
 			if err := setEndpoints(ctx, admission.ServiceName, nil); err != nil {
 				t.Fatal(err)
 			}
@@ -122,7 +122,7 @@ func TestLockout(t *testing.T) {
 				}
 			case admissionregistrationv1.Fail:
 				// The documented cost of Fail: workload writes outside the protected namespaces wait for the operator.
-				if err == nil || !strings.Contains(err.Error(), "sunset.valence.isochore.github.io") {
+				if err == nil || !strings.Contains(err.Error(), "sunset.epitaxy.isochore.github.io") {
 					t.Errorf("Deployment in %s with failurePolicy Fail: want a webhook failure, got %v", appNS, err)
 				}
 			}
@@ -130,7 +130,7 @@ func TestLockout(t *testing.T) {
 	}
 }
 
-// bundleCAs lists the CAs in Secret valence-serving-ca and in the caBundle of the sunset webhook.
+// bundleCAs lists the CAs in Secret epitaxy-serving-ca and in the caBundle of the sunset webhook.
 func bundleCAs(t *testing.T) (secret, webhook string) {
 	t.Helper()
 	var sec corev1.Secret
@@ -356,7 +356,7 @@ func TestRotationWithoutInjection(t *testing.T) {
 	waitBundle(t, "internal-ca-3")
 }
 
-// waitBundle waits until Secret valence-serving-ca holds only the CA. The operator writes it after the condition.
+// waitBundle waits until Secret epitaxy-serving-ca holds only the CA. The operator writes it after the condition.
 func waitBundle(t *testing.T, ca string) {
 	t.Helper()
 	eventually(t, 30*time.Second, func() error {

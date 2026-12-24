@@ -1,4 +1,4 @@
-# Contributing to Valence
+# Contributing to Epitaxy
 
 ## Before you start
 

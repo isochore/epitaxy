@@ -43,24 +43,24 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/source"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
-	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
-	"github.com/isochore/valence/internal/agentsync"
-	"github.com/isochore/valence/internal/cohortfeed"
-	"github.com/isochore/valence/internal/featuregate"
-	"github.com/isochore/valence/internal/stek"
-	agilityv1 "github.com/isochore/valence/proto/valence/agility/v1"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/agentsync"
+	"github.com/isochore/epitaxy/internal/cohortfeed"
+	"github.com/isochore/epitaxy/internal/featuregate"
+	"github.com/isochore/epitaxy/internal/stek"
+	agilityv1 "github.com/isochore/epitaxy/proto/epitaxy/agility/v1"
 )
 
 const (
-	finalizer       = "valence.isochore.github.io/rollout"
-	systemNamespace = "valence-system"
+	finalizer       = "epitaxy.isochore.github.io/rollout"
+	systemNamespace = "epitaxy-system"
 	maxRequeue      = 60 * time.Second // also the PreFlight period
 )
 
-var tripCounter, _ = otel.Meter("valence-operator").Int64Counter("valence.rollout.circuit_breaker_trips",
+var tripCounter, _ = otel.Meter("epitaxy-operator").Int64Counter("epitaxy.rollout.circuit_breaker_trips",
 	metric.WithDescription("Circuit breaker trips. tier is cluster or local; trigger_reason is a breaker.reason value."))
 
-var rollbackHeld, _ = otel.Meter("valence-operator").Int64Gauge("valence.rollout.rollback_held",
+var rollbackHeld, _ = otel.Meter("epitaxy-operator").Int64Gauge("epitaxy.rollout.rollback_held",
 	metric.WithDescription("1 while a finished policy has failures that would roll back an unfinished one."))
 
 func recordHeld(ctx context.Context, p *v1alpha1.CryptoMigrationPolicy) {
@@ -71,32 +71,32 @@ func recordHeld(ctx context.Context, p *v1alpha1.CryptoMigrationPolicy) {
 	rollbackHeld.Record(ctx, held, metric.WithAttributes(attribute.String("namespace", p.Namespace), attribute.String("policy", p.Name)))
 }
 
-// ClusterRole valence-operator is always bound in the whole cluster. ClusterRole valence-operator-workloads
+// ClusterRole epitaxy-operator is always bound in the whole cluster. ClusterRole epitaxy-operator-workloads
 // has the writes of namespaced objects, and Helm value operator.namespaces limits where it is bound.
 //
-// +kubebuilder:rbac:groups=valence.isochore.github.io,resources=cryptomigrationpolicies,verbs=get;list;watch
-// +kubebuilder:rbac:groups=valence.isochore.github.io,resources=cryptomigrationpolicies/status,verbs=update
-// +kubebuilder:rbac:groups=valence.isochore.github.io,roleName=valence-operator-workloads,resources=cryptomigrationpolicies;cryptomigrationpolicies/finalizers,verbs=update
-// +kubebuilder:rbac:groups=valence.isochore.github.io,resources=workloadcryptosummaries,verbs=get;list;watch
-// +kubebuilder:rbac:groups=agility.valence.isochore.github.io,resources=livecboms,verbs=get
+// +kubebuilder:rbac:groups=epitaxy.isochore.github.io,resources=cryptomigrationpolicies,verbs=get;list;watch
+// +kubebuilder:rbac:groups=epitaxy.isochore.github.io,resources=cryptomigrationpolicies/status,verbs=update
+// +kubebuilder:rbac:groups=epitaxy.isochore.github.io,roleName=epitaxy-operator-workloads,resources=cryptomigrationpolicies;cryptomigrationpolicies/finalizers,verbs=update
+// +kubebuilder:rbac:groups=epitaxy.isochore.github.io,resources=workloadcryptosummaries,verbs=get;list;watch
+// +kubebuilder:rbac:groups=agility.epitaxy.isochore.github.io,resources=livecboms,verbs=get
 // +kubebuilder:rbac:groups="",resources=pods;services,verbs=get;list;watch
-// +kubebuilder:rbac:groups="",roleName=valence-operator-workloads,resources=pods,verbs=patch
-// +kubebuilder:rbac:groups="",roleName=valence-operator-workloads,resources=services,verbs=create;patch
+// +kubebuilder:rbac:groups="",roleName=epitaxy-operator-workloads,resources=pods,verbs=patch
+// +kubebuilder:rbac:groups="",roleName=epitaxy-operator-workloads,resources=services,verbs=create;patch
 // +kubebuilder:rbac:groups=discovery.k8s.io,resources=endpointslices,verbs=list;watch
 // +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch
-// +kubebuilder:rbac:groups=apps,roleName=valence-operator-workloads,resources=deployments,verbs=create;patch
+// +kubebuilder:rbac:groups=apps,roleName=epitaxy-operator-workloads,resources=deployments,verbs=create;patch
 // +kubebuilder:rbac:groups=autoscaling,resources=horizontalpodautoscalers,verbs=get;list;watch
 // +kubebuilder:rbac:groups=gateway.networking.k8s.io,resources=gateways;httproutes,verbs=get;list;watch
-// +kubebuilder:rbac:groups=gateway.networking.k8s.io,roleName=valence-operator-workloads,resources=httproutes,verbs=patch
+// +kubebuilder:rbac:groups=gateway.networking.k8s.io,roleName=epitaxy-operator-workloads,resources=httproutes,verbs=patch
 // +kubebuilder:rbac:groups=gateway.envoyproxy.io,resources=envoypatchpolicies;clienttrafficpolicies,verbs=get;list;watch
-// +kubebuilder:rbac:groups=gateway.envoyproxy.io,roleName=valence-operator-workloads,resources=envoypatchpolicies,verbs=create;patch
+// +kubebuilder:rbac:groups=gateway.envoyproxy.io,roleName=epitaxy-operator-workloads,resources=envoypatchpolicies,verbs=create;patch
 // +kubebuilder:rbac:groups=cert-manager.io,resources=certificaterequests,verbs=get;list;watch
-// +kubebuilder:rbac:groups=cert-manager.io,roleName=valence-operator-workloads,resources=certificaterequests,verbs=create;delete
-// +kubebuilder:rbac:groups=cert-manager.io,namespace=valence-system,resources=certificaterequests,verbs=create;delete
+// +kubebuilder:rbac:groups=cert-manager.io,roleName=epitaxy-operator-workloads,resources=certificaterequests,verbs=create;delete
+// +kubebuilder:rbac:groups=cert-manager.io,namespace=epitaxy-system,resources=certificaterequests,verbs=create;delete
 // +kubebuilder:rbac:groups=certificates.k8s.io,resources=clustertrustbundles,verbs=get;list;create;patch;delete
-// +kubebuilder:rbac:groups=certificates.k8s.io,resources=signers,resourceNames=valence.isochore.github.io/workload,verbs=attest
-// +kubebuilder:rbac:groups="",namespace=valence-system,resources=podtemplates,verbs=create
-// +kubebuilder:rbac:groups="",namespace=valence-system,resources=secrets,verbs=get;list;watch;create;patch;delete
+// +kubebuilder:rbac:groups=certificates.k8s.io,resources=signers,resourceNames=epitaxy.isochore.github.io/workload,verbs=attest
+// +kubebuilder:rbac:groups="",namespace=epitaxy-system,resources=podtemplates,verbs=create
+// +kubebuilder:rbac:groups="",namespace=epitaxy-system,resources=secrets,verbs=get;list;watch;create;patch;delete
 
 // Reconciler reconciles CryptoMigrationPolicy objects.
 type Reconciler struct {
@@ -379,7 +379,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 
 // collect removes brokered CertificateRequests without an owner whose pod is
 // gone: those of Envoy pods in the policy namespace and the telemetry client
-// certificates in valence-system.
+// certificates in epitaxy-system.
 func (r *Reconciler) collect(ctx context.Context, p *v1alpha1.CryptoMigrationPolicy) error {
 	if p.Spec.RolloutStrategy.ExecutionMode != Downstream {
 		return nil

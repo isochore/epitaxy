@@ -13,13 +13,13 @@
 #
 # The kernels are little-vm-helper images (quay.io/lvh-images/kernel-images),
 # pinned by the digest of their multi-arch index. Docker pulls the image for
-# the host architecture. Kernel files are cached in $VALENCE_KERNEL_CACHE.
+# the host architecture. Kernel files are cached in $EPITAXY_KERNEL_CACHE.
 set -euo pipefail
 
-# Guest side: the kernel starts bash with this script as init and VALENCE_GUEST=1.
+# Guest side: the kernel starts bash with this script as init and EPITAXY_GUEST=1.
 # The script is not the init itself, because the uutils coreutils of Ubuntu
 # 26.04 (env in the shebang) do not run before /proc is mounted.
-if [ "${VALENCE_GUEST:-}" = 1 ]; then
+if [ "${EPITAXY_GUEST:-}" = 1 ]; then
 	export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/root
 	mount -t proc proc /proc
 	mount -t sysfs sysfs /sys
@@ -48,7 +48,7 @@ IMAGES="
 7.2 sha256:2a2ef3217a9e7f889dfc5c02af9a60eecbbc01f50e8ab9553dc2002fbc239782
 "
 REPO=quay.io/lvh-images/kernel-images
-CACHE=${VALENCE_KERNEL_CACHE:-$HOME/.cache/valence/kernels}
+CACHE=${EPITAXY_KERNEL_CACHE:-$HOME/.cache/epitaxy/kernels}
 
 usage() { echo "usage: $0 [-k \"<versions>\"] -- <command...>" >&2; exit 2; }
 kernels=$(awk 'NF {print $1}' <<<"$IMAGES")
@@ -98,12 +98,12 @@ for v in $kernels; do
 		echo "kernel $v: SKIP(image fetch failed)"
 		continue
 	fi
-	run=$(mktemp -d "${TMPDIR:-/tmp}/valence-kernel-$v.XXXXXX")
+	run=$(mktemp -d "${TMPDIR:-/tmp}/epitaxy-kernel-$v.XXXXXX")
 	printf '%q ' "$@" >"$run/cmd"
 	pwd >"$run/pwd"
 	timeout "$timeout" "${qemu[@]}" -m 2G -smp 2 -nographic -no-reboot -nic none \
 		-kernel "$image" \
-		-append "console=$console root=/dev/root rootfstype=9p rootflags=trans=virtio,version=9p2000.L,msize=1048576,cache=loose ro oops=panic panic=-1 VALENCE_GUEST=1 init=/bin/bash -- $(realpath "$0")" \
+		-append "console=$console root=/dev/root rootfstype=9p rootflags=trans=virtio,version=9p2000.L,msize=1048576,cache=loose ro oops=panic panic=-1 EPITAXY_GUEST=1 init=/bin/bash -- $(realpath "$0")" \
 		-fsdev local,id=root,path=/,security_model=none,readonly=on,multidevs=remap \
 		-device "$p9,fsdev=root",mount_tag=/dev/root \
 		-fsdev local,id=out,path="$run",security_model=none,multidevs=remap \

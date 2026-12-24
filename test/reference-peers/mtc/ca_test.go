@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/isochore/valence/internal/tai"
-	"github.com/isochore/valence/test/reference-peers/pki"
+	"github.com/isochore/epitaxy/internal/tai"
+	"github.com/isochore/epitaxy/test/reference-peers/pki"
 )
 
 var t0 = time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)

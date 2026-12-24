@@ -39,7 +39,7 @@ record() {
 host="Linux $(uname -r), $(uname -m), $(nproc) CPUs, $(systemd-detect-virt || true)"
 guest="Linux $kernel, $(uname -m), 2 CPUs, KVM guest on $host"
 in_guest() {
-	hack/test-kernels.sh -k "$kernel" -- env VALENCE_GOPEER="$PWD/bin/bench-peer" "$bin" "$1" | tee "$work/log"
+	hack/test-kernels.sh -k "$kernel" -- env EPITAXY_GOPEER="$PWD/bin/bench-peer" "$bin" "$1" | tee "$work/log"
 	grep -q ': PASS$' "$work/log"
 }
 
@@ -55,12 +55,12 @@ for part in "$@"; do
 			{ cat "$work/fuse"; exit 1; }
 		sed -n 's/^trip to fallback handshake: min \(.*\) median \(.*\) max \(.*\)$/RESULT trip_to_first_fallback_handshake {"samples":5,"min":"\1","p50":"\2","max":"\3"}/p' \
 			"$work/fuse" | record fuse "$host" ;;
-	rollback) VALENCE_ROLLBACK_ROUNDS=50 KUBEBUILDER_ASSETS=$(go tool -modfile=hack/tools/go.mod setup-envtest use "$ENVTEST_K8S_VERSION" --bin-dir "$PWD/bin" -p path) \
+	rollback) EPITAXY_ROLLBACK_ROUNDS=50 KUBEBUILDER_ASSETS=$(go tool -modfile=hack/tools/go.mod setup-envtest use "$ENVTEST_K8S_VERSION" --bin-dir "$PWD/bin" -p path) \
 		go test -count=1 -run TestRollbackLatency -v ./internal/rollout | sed -n 's/^.*RESULT/RESULT/p' | record rollback "$host" ;;
 	memory) # The DaemonSet in kind, with 10,000 TLS handshakes that wait for the client.
-		VALENCE_KEEP_KIND=1 make test-probe-kind >"$work/kind" 2>&1 || { tail -50 "$work/kind"; exit 1; }
+		EPITAXY_KEEP_KIND=1 make test-probe-kind >"$work/kind" 2>&1 || { tail -50 "$work/kind"; exit 1; }
 		crates/probe/test/bench.sh 500 30 10000 | tee "$work/memory"
-		kind delete cluster --name valence-probe-e2e
+		kind delete cluster --name epitaxy-probe-e2e
 		sed -nE 's/^(idle|rate|[0-9]+ connections held)[^C]*CPU +([0-9.]+)% of one core +([0-9]+) handshakes.*Vm(HWM|RSS):? +([0-9.]+) MiB.*Vm(HWM|RSS):? +([0-9.]+) MiB.*$/\1|\2|\3|\5|\7/p' "$work/memory" |
 			awk -F'|' '{gsub(/ /, "_", $1); m = $4 > $5 ? $4 : $5; printf "RESULT %s {\"cpu_percent_of_one_core\":%s,\"handshakes_per_second\":%s,\"peak_rss_mib\":%s}\n", $1, $2, $3, m}' |
 			record memory "$host" ;;

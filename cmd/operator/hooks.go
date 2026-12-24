@@ -30,22 +30,22 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
-	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
-	"github.com/isochore/valence/internal/admission"
-	"github.com/isochore/valence/internal/operator"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/admission"
+	"github.com/isochore/epitaxy/internal/operator"
 )
 
 const (
-	signingSecret    = "valence-cbom-signing"     // key key.pem, read by valence-cbom-engine
-	signingConfigMap = "valence-cbom-signing-pub" // key cosign.pub, mounted by valence-apiserver
-	engineSecret     = "valence-cbom-engine-tls"  // tls.crt, tls.key and ca.crt, mounted by valence-cbom-engine
-	engineConfigMap  = "valence-cbom-engine-ca"   // key ca.crt, mounted by valence-probe
+	signingSecret    = "epitaxy-cbom-signing"     // key key.pem, read by epitaxy-cbom-engine
+	signingConfigMap = "epitaxy-cbom-signing-pub" // key cosign.pub, mounted by epitaxy-apiserver
+	engineSecret     = "epitaxy-cbom-engine-tls"  // tls.crt, tls.key and ca.crt, mounted by epitaxy-cbom-engine
+	engineConfigMap  = "epitaxy-cbom-engine-ca"   // key ca.crt, mounted by epitaxy-probe
 
 	// Only helm upgrade renews this certificate, so it lives as long as the internal CA of a full
 	// installation.
 	engineLifetime = 87600 * time.Hour
 
-	cleanupDaemonSet = "valence-probe-cleanup"
+	cleanupDaemonSet = "epitaxy-probe-cleanup"
 )
 
 // cleanupTimeout is shorter than the default timeout of helm, so that the message of the Job is in
@@ -138,7 +138,7 @@ func publicKeyPEM(keyPEM []byte) ([]byte, error) {
 	return pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}), nil
 }
 
-// createEngineCertificate creates the serving certificate of valence-cbom-engine for an
+// createEngineCertificate creates the serving certificate of epitaxy-cbom-engine for an
 // inventory-only installation, which has no cert-manager. Nothing else needs its CA, so the
 // key of the CA is not stored. It keeps a certificate that is valid for half of the lifetime.
 func createEngineCertificate(ctx context.Context, c client.Client) error {
@@ -170,7 +170,7 @@ func createEngineCertificate(ctx context.Context, c client.Client) error {
 	return nil
 }
 
-// engineCertificateValid reports whether valence-probe accepts the certificate at t.
+// engineCertificateValid reports whether epitaxy-probe accepts the certificate at t.
 func engineCertificateValid(data map[string][]byte, t time.Time) bool {
 	pair, err := tls.X509KeyPair(data["tls.crt"], data["tls.key"])
 	if err != nil {
@@ -225,7 +225,7 @@ func newEngineCertificate(now time.Time) (map[string][]byte, error) {
 
 // checkUninstall refuses an uninstall that would break workloads: only the
 // operator can restore the data plane of a policy and remove its finalizer, and
-// only the agent can unmount a csi.valence.isochore.github.io volume, so the pods of a removed
+// only the agent can unmount a csi.epitaxy.isochore.github.io volume, so the pods of a removed
 // agent never terminate.
 func checkUninstall(ctx context.Context, c client.Client) error {
 	var blockers []string
@@ -260,7 +260,7 @@ func checkUninstall(ctx context.Context, c client.Client) error {
 		blockers, more = blockers[:20], fmt.Sprintf("\n  and %d more", n)
 	}
 	// The refusal leaves the release in status uninstalling, and helm upgrade then finds no deployed release.
-	return fmt.Errorf("delete the policies first, then restart the pods without the volume, and uninstall again; still in use:\n  %s%s\nto keep Valence instead, run: %s",
+	return fmt.Errorf("delete the policies first, then restart the pods without the volume, and uninstall again; still in use:\n  %s%s\nto keep Epitaxy instead, run: %s",
 		strings.Join(blockers, "\n  "), more, os.Getenv("KEEP_COMMAND"))
 }
 
@@ -277,14 +277,14 @@ func waitCleanup(ctx context.Context, c client.Client) error {
 	if err == nil {
 		ds := &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Namespace: admission.Namespace, Name: cleanupDaemonSet}}
 		if err := client.IgnoreNotFound(c.Delete(ctx, ds)); err != nil {
-			return fmt.Errorf("the eBPF programs of Valence are detached, but DaemonSet %s stays: %w", cleanupDaemonSet, err)
+			return fmt.Errorf("the eBPF programs of Epitaxy are detached, but DaemonSet %s stays: %w", cleanupDaemonSet, err)
 		}
 		return nil
 	}
 	if last != nil {
 		return fmt.Errorf("read the state of the cleanup: %w", last)
 	}
-	return fmt.Errorf("the uninstall is complete, but the eBPF programs of Valence can still be attached on these nodes: %s\n"+
+	return fmt.Errorf("the uninstall is complete, but the eBPF programs of Epitaxy can still be attached on these nodes: %s\n"+
 		"DaemonSet %s stays and detaches them when the node is back; then delete it: kubectl -n %s delete daemonset %s",
 		strings.Join(nodes, ", "), cleanupDaemonSet, admission.Namespace, cleanupDaemonSet)
 }
@@ -306,7 +306,7 @@ func cleaned(ctx context.Context, c client.Client) (bool, []string, error) {
 		ready := slices.ContainsFunc(p.Status.Conditions, func(c corev1.PodCondition) bool {
 			return c.Type == corev1.PodReady && c.Status == corev1.ConditionTrue
 		})
-		if app == "valence-probe" || app == cleanupDaemonSet && !ready {
+		if app == "epitaxy-probe" || app == cleanupDaemonSet && !ready {
 			nodes = append(nodes, podNode(&p))
 		}
 	}

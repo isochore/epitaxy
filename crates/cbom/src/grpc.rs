@@ -30,7 +30,7 @@ use crate::metrics;
 use crate::model::{AccessLog, PodInfo, Secs, group_codepoint, is_pq};
 use crate::slices::policy_namespace;
 
-pub const AUDIENCE: &str = "valence-cbom-engine";
+pub const AUDIENCE: &str = "epitaxy-cbom-engine";
 /// Bounds on one message. A probe batch of one 1 s window is far smaller.
 pub const MAX_MESSAGE_BYTES: usize = 8 << 20;
 pub const MAX_FLOWS_PER_BATCH: usize = 16_384;
@@ -47,7 +47,7 @@ fn leader(e: &Engine) -> Result<(), Status> {
     if e.is_leader() {
         Ok(())
     } else {
-        Err(Status::unavailable("not the valence-cbom-engine leader"))
+        Err(Status::unavailable("not the epitaxy-cbom-engine leader"))
     }
 }
 
@@ -327,7 +327,7 @@ impl Otlp {
 fn record(r: &opentelemetry_proto::tonic::logs::v1::LogRecord) -> Option<AccessLog> {
     let mut a = AccessLog::default();
     for kv in &r.attributes {
-        let Some(name) = kv.key.strip_prefix("valence.") else {
+        let Some(name) = kv.key.strip_prefix("epitaxy.") else {
             continue;
         };
         let Some(any_value::Value::StringValue(v)) =

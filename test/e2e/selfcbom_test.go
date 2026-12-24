@@ -15,11 +15,11 @@ import (
 	"testing"
 	"time"
 
-	agilityv1alpha1 "github.com/isochore/valence/api/agility/v1alpha1"
+	agilityv1alpha1 "github.com/isochore/epitaxy/api/agility/v1alpha1"
 )
 
-// selfCBOM writes the verified LiveCBOM of the Valence components, which the release publishes as
-// the CBOM of Valence itself. The sensor skips its own connections, so the probe has no document:
+// selfCBOM writes the verified LiveCBOM of the Epitaxy components, which the release publishes as
+// the CBOM of Epitaxy itself. The sensor skips its own connections, so the probe has no document:
 // the one of the engine names it as a caller.
 func selfCBOM(t *testing.T, c *cluster) {
 	dir := os.Getenv("E2E_SELF_CBOM")
@@ -36,8 +36,8 @@ func selfCBOM(t *testing.T, c *cluster) {
 		}
 	})
 	for _, name := range []string{
-		"deployment-valence-operator", "deployment-valence-apiserver", "deployment-valence-cbom-engine",
-		"daemonset-valence-credential-agent",
+		"deployment-epitaxy-operator", "deployment-epitaxy-apiserver", "deployment-epitaxy-cbom-engine",
+		"daemonset-epitaxy-credential-agent",
 	} {
 		eventually(t, 3*time.Minute, "LiveCBOM "+name, func() error {
 			var l agilityv1alpha1.LiveCBOM
@@ -57,7 +57,7 @@ func selfCBOM(t *testing.T, c *cluster) {
 			if bom.SpecVersion != "1.7" || !slices.ContainsFunc(bom.Components, func(c struct{ Type string }) bool { return c.Type == "cryptographic-asset" }) {
 				return fmt.Errorf("not a CycloneDX 1.7 document with cryptography: %s", l.Bom.Raw)
 			}
-			if name == "deployment-valence-cbom-engine" && !bytes.Contains(l.Bom.Raw, []byte("/sa/valence-probe\"")) {
+			if name == "deployment-epitaxy-cbom-engine" && !bytes.Contains(l.Bom.Raw, []byte("/sa/epitaxy-probe\"")) {
 				return fmt.Errorf("the probe is not a caller: %s", l.Bom.Raw)
 			}
 			return os.WriteFile(filepath.Join(dir, name+".cdx.json"), l.Bom.Raw, 0o644)

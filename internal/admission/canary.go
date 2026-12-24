@@ -11,11 +11,11 @@ import (
 	"time"
 )
 
-// Canary serves the canary API group canary.agility.valence.isochore.github.io/v1alpha1 with
+// Canary serves the canary API group canary.agility.epitaxy.isochore.github.io/v1alpha1 with
 // the new serving certificate before a rotation. The group has no
 // resources; the kube-apiserver needs only a discovery answer to mark the
 // canary APIService Available. Every replica serves it, because the Service
-// valence-operator selects every replica.
+// epitaxy-operator selects every replica.
 type Canary struct {
 	Addr   string
 	Source *CertSource

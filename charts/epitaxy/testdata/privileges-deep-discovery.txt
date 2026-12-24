@@ -1,0 +1,14 @@
+# What deepDiscovery.enabled=true adds to privileges.txt. hostPID and CAP_SYS_PTRACE give access to
+# the file systems of all pods on the node, with their private keys and service account tokens.
+epitaxy-probe-deep hostPID
+epitaxy-probe-deep probe not-restricted
+epitaxy-probe-deep probe CAP_BPF
+epitaxy-probe-deep probe CAP_PERFMON
+epitaxy-probe-deep probe CAP_SYS_PTRACE
+epitaxy-probe-deep probe seccomp epitaxy-probe-deep.json
+epitaxy-probe-deep probe apparmor Unconfined
+epitaxy-probe-deep probe selinux spc_t
+epitaxy-probe-deep probe hostPath /sys/fs/cgroup ro
+epitaxy-probe-deep probe secret epitaxy-credential-agent-tls[ca.crt] ro
+epitaxy-probe-deep rbac cluster get,list,watch pods
+epitaxy-probe-deep rbac cluster get,list,watch cryptomigrationpolicies.epitaxy.isochore.github.io

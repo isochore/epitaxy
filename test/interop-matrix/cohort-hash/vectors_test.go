@@ -15,7 +15,7 @@ import (
 
 	"github.com/cespare/xxhash/v2"
 
-	"github.com/isochore/valence/internal/xds"
+	"github.com/isochore/epitaxy/internal/xds"
 )
 
 var update = flag.Bool("update", false, "write vectors.json")

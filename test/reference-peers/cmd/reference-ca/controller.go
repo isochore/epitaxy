@@ -28,13 +28,13 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	"github.com/isochore/valence/internal/tai"
-	"github.com/isochore/valence/test/reference-peers/mtc"
-	"github.com/isochore/valence/test/reference-peers/pki"
+	"github.com/isochore/epitaxy/internal/tai"
+	"github.com/isochore/epitaxy/test/reference-peers/mtc"
+	"github.com/isochore/epitaxy/test/reference-peers/pki"
 )
 
 const (
-	group = "reference-ca.valence.isochore.github.io"
+	group = "reference-ca.epitaxy.isochore.github.io"
 	kind  = "ReferenceClusterIssuer"
 	// annIndex records the issuance log index of a Merkle Tree certificate request.
 	annIndex = group + "/log-index"

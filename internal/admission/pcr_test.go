@@ -28,14 +28,14 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
-	"github.com/isochore/valence/internal/admission"
-	"github.com/isochore/valence/internal/podcert"
-	"github.com/isochore/valence/internal/rollout"
-	"github.com/isochore/valence/internal/testenv"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/admission"
+	"github.com/isochore/epitaxy/internal/podcert"
+	"github.com/isochore/epitaxy/internal/rollout"
+	"github.com/isochore/epitaxy/internal/testenv"
 )
 
-// intermediates plays cert-manager for the isCA Certificates of the signer in valence-system.
+// intermediates plays cert-manager for the isCA Certificates of the signer in epitaxy-system.
 func intermediates(ctx context.Context) error {
 	list := &unstructured.UnstructuredList{}
 	list.SetAPIVersion("cert-manager.io/v1")
@@ -212,14 +212,14 @@ func testSigner(t *testing.T, op client.Client) {
 		// The chain verifies against the signer-linked ClusterTrustBundle.
 		name := podcert.IntermediateName("classical", &v1alpha1.ExternalIssuerReference{Name: pcrIssuer, Kind: "ClusterIssuer"}, "ECDSA-P256")
 		var ctb certificatesv1.ClusterTrustBundle
-		if err := admin.Get(ctx, client.ObjectKey{Name: "valence.isochore.github.io:workload:" + appNS + "." + name}, &ctb); err != nil {
+		if err := admin.Get(ctx, client.ObjectKey{Name: "epitaxy.isochore.github.io:workload:" + appNS + "." + name}, &ctb); err != nil {
 			t.Fatal(err)
 		}
 		roots, inter := x509.NewCertPool(), x509.NewCertPool()
 		if ctb.Spec.SignerName != podcert.SignerName || !roots.AppendCertsFromPEM([]byte(ctb.Spec.TrustBundle)) {
 			t.Fatalf("ClusterTrustBundle %+v", ctb.Spec)
 		}
-		if o := ctb.OwnerReferences; ctb.Labels["valence.isochore.github.io/policy-namespace"] != appNS || len(o) != 1 || o[0].Kind != "Namespace" || o[0].Name != appNS {
+		if o := ctb.OwnerReferences; ctb.Labels["epitaxy.isochore.github.io/policy-namespace"] != appNS || len(o) != 1 || o[0].Kind != "Namespace" || o[0].Name != appNS {
 			t.Fatalf("labels %v, owners %+v, want namespace %s", ctb.Labels, o, appNS)
 		}
 		inter.AddCert(chain[1])
@@ -266,7 +266,7 @@ func testSigner(t *testing.T, op client.Client) {
 			t.Fatalf("conditions %+v, want Issued", pcr.Status.Conditions)
 		}
 		var ctb certificatesv1.ClusterTrustBundle
-		if err := admin.Get(ctx, client.ObjectKey{Name: "valence.isochore.github.io:workload:" + appNS + "." + name}, &ctb); err != nil {
+		if err := admin.Get(ctx, client.ObjectKey{Name: "epitaxy.isochore.github.io:workload:" + appNS + "." + name}, &ctb); err != nil {
 			t.Fatal(err)
 		}
 		for _, ca := range []*testenv.CA{caP, root2} {
@@ -276,7 +276,7 @@ func testSigner(t *testing.T, op client.Client) {
 		}
 	})
 	t.Run("namespaced issuer", func(t *testing.T) {
-		// A namespaced reference would resolve in valence-system, here to the Valence internal CA.
+		// A namespaced reference would resolve in epitaxy-system, here to the Epitaxy internal CA.
 		var p v1alpha1.CryptoMigrationPolicy
 		if err := admin.Get(ctx, client.ObjectKey{Namespace: appNS, Name: "signed"}, &p); err != nil {
 			t.Fatal(err)

@@ -86,7 +86,7 @@ It writes `test/bench/results.json` with the environment. The section [Performan
 | Latency and throughput with and without the probe | `make bench BENCH=application` | Alternates the rounds and gives a confidence interval |
 | Cost of the packet programs on bulk traffic | `hack/bench-skb.sh [seconds]` | iperf3 between two network namespaces, with the program statistics of the kernel. It gives the mean and not p99. |
 | Verified instructions | `verifier_cost` in `test/bpf/net.rs` | A limit in the test. The number depends on the kernel and on the capabilities. |
-| CPU and memory of the probe | `crates/probe/test/bench.sh [rate] [seconds] [held]` | In the kind cluster of `make test-probe-kind` with `VALENCE_KEEP_KIND=1` |
+| CPU and memory of the probe | `crates/probe/test/bench.sh [rate] [seconds] [held]` | In the kind cluster of `make test-probe-kind` with `EPITAXY_KEEP_KIND=1` |
 | CPU cost of the uprobes for a server | `crates/probe/test/deep.sh overhead` | Alternates rounds with and without uprobes, because the noise of the host is larger than the cost |
 | Engine memory | `make test-cbom-memory` | Fills the model to its limits. A release build is necessary. |
 | Time of the local fallback | The field `fallback_us` in the agent log | One line for each trip |

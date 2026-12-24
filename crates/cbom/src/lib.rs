@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! valence-cbom-engine: telemetry ingest, the posture model, CycloneDX 1.7
+//! epitaxy-cbom-engine: telemetry ingest, the posture model, CycloneDX 1.7
 //! synthesis, `WorkloadCryptoSummary` status, signed OCI publication and the cohort feed.
 
 pub mod cbom;

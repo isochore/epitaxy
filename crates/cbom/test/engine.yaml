@@ -1,15 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
-# valence-cbom-engine with its least privileges: read-only discovery and two Secrets.
+# epitaxy-cbom-engine with its least privileges: read-only discovery and two Secrets.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: valence-cbom-engine
-  namespace: valence-system
+  name: epitaxy-cbom-engine
+  namespace: epitaxy-system
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: valence-cbom-engine
+  name: epitaxy-cbom-engine
 rules:
 - apiGroups: [""]
   resources: [pods]
@@ -44,13 +44,13 @@ rules:
 - apiGroups: [apiregistration.k8s.io]
   resources: [apiservices]
   verbs: [get, list, watch]
-- apiGroups: [valence.isochore.github.io]
+- apiGroups: [epitaxy.isochore.github.io]
   resources: [cryptomigrationpolicies, cryptosunsetrules]
   verbs: [get, list, watch]
-- apiGroups: [valence.isochore.github.io]
+- apiGroups: [epitaxy.isochore.github.io]
   resources: [workloadcryptosummaries]
   verbs: [get, list, create, patch]
-- apiGroups: [valence.isochore.github.io]
+- apiGroups: [epitaxy.isochore.github.io]
   resources: [workloadcryptosummaries/status]
   verbs: [patch]
 - apiGroups: [authentication.k8s.io]
@@ -60,61 +60,61 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: valence-cbom-engine
-roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: valence-cbom-engine}
+  name: epitaxy-cbom-engine
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: epitaxy-cbom-engine}
 subjects:
-- {kind: ServiceAccount, name: valence-cbom-engine, namespace: valence-system}
+- {kind: ServiceAccount, name: epitaxy-cbom-engine, namespace: epitaxy-system}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: valence-cbom-engine-issuer-discovery
+  name: epitaxy-cbom-engine-issuer-discovery
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: system:service-account-issuer-discovery}
 subjects:
-- {kind: ServiceAccount, name: valence-cbom-engine, namespace: valence-system}
+- {kind: ServiceAccount, name: epitaxy-cbom-engine, namespace: epitaxy-system}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: valence-cbom-engine
-  namespace: valence-system
+  name: epitaxy-cbom-engine
+  namespace: epitaxy-system
 rules:
 - apiGroups: [coordination.k8s.io]
   resources: [leases]
   verbs: [create]
 - apiGroups: [coordination.k8s.io]
   resources: [leases]
-  resourceNames: [valence-cbom-engine]
+  resourceNames: [epitaxy-cbom-engine]
   verbs: [get, update]
 - apiGroups: [""]
   resources: [secrets]
-  resourceNames: [valence-cbom-signing, valence-cbom-registry]
+  resourceNames: [epitaxy-cbom-signing, epitaxy-cbom-registry]
   verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: valence-cbom-engine
-  namespace: valence-system
-roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: valence-cbom-engine}
+  name: epitaxy-cbom-engine
+  namespace: epitaxy-system
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: epitaxy-cbom-engine}
 subjects:
-- {kind: ServiceAccount, name: valence-cbom-engine, namespace: valence-system}
+- {kind: ServiceAccount, name: epitaxy-cbom-engine, namespace: epitaxy-system}
 ---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: valence-cbom-engine
-  namespace: valence-system
-  labels: {app.kubernetes.io/name: valence-cbom-engine}
+  name: epitaxy-cbom-engine
+  namespace: epitaxy-system
+  labels: {app.kubernetes.io/name: epitaxy-cbom-engine}
 spec:
   replicas: 2
   selector:
-    matchLabels: {app.kubernetes.io/name: valence-cbom-engine}
+    matchLabels: {app.kubernetes.io/name: epitaxy-cbom-engine}
   template:
     metadata:
-      labels: {app.kubernetes.io/name: valence-cbom-engine}
+      labels: {app.kubernetes.io/name: epitaxy-cbom-engine}
     spec:
-      serviceAccountName: valence-cbom-engine
+      serviceAccountName: epitaxy-cbom-engine
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
@@ -123,13 +123,13 @@ spec:
       # Longer than the publication flush at shutdown.
       terminationGracePeriodSeconds: 40
       containers:
-      - name: valence-cbom-engine
+      - name: epitaxy-cbom-engine
         image: CBOM_IMAGE
         imagePullPolicy: IfNotPresent
         args:
-        - --oci-repository=registry.valence-e2e.svc:5000/valence
+        - --oci-repository=registry.epitaxy-e2e.svc:5000/epitaxy
         - --cluster-name=kind
-        - --registry-ca-file=/etc/valence/registry-ca/ca.crt
+        - --registry-ca-file=/etc/epitaxy/registry-ca/ca.crt
         # Longer than the test steps, so only a raised ratchet mark publishes at once.
         - --cbom-debounce=30s
         - --cbom-max-delay=10m
@@ -155,24 +155,24 @@ spec:
           readOnlyRootFilesystem: true
           capabilities: {drop: [ALL]}
         volumeMounts:
-        - {name: tls, mountPath: /etc/valence/tls, readOnly: true}
-        - {name: ca, mountPath: /etc/valence/ca, readOnly: true}
-        - {name: registry-ca, mountPath: /etc/valence/registry-ca, readOnly: true}
+        - {name: tls, mountPath: /etc/epitaxy/tls, readOnly: true}
+        - {name: ca, mountPath: /etc/epitaxy/ca, readOnly: true}
+        - {name: registry-ca, mountPath: /etc/epitaxy/registry-ca, readOnly: true}
       volumes:
       - name: tls
-        secret: {secretName: valence-cbom-engine-tls}
+        secret: {secretName: epitaxy-cbom-engine-tls}
       - name: ca
-        configMap: {name: valence-internal-ca}
+        configMap: {name: epitaxy-internal-ca}
       - name: registry-ca
-        configMap: {name: valence-cbom-registry-ca}
+        configMap: {name: epitaxy-cbom-registry-ca}
 ---
 apiVersion: v1
 kind: Service
 metadata:
-  name: valence-cbom-engine
-  namespace: valence-system
+  name: epitaxy-cbom-engine
+  namespace: epitaxy-system
 spec:
-  selector: {app.kubernetes.io/name: valence-cbom-engine}
+  selector: {app.kubernetes.io/name: epitaxy-cbom-engine}
   ports:
   - {name: grpc, port: 8443, targetPort: grpc}
   - {name: otlp, port: 4317, targetPort: otlp}

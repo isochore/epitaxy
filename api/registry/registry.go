@@ -92,7 +92,7 @@ type NamedGroup struct {
 	ClassicalLevel int        `json:"classicalLevel"`
 	QuantumLevel   int        `json:"quantumLevel"`
 	Constituents   []string   `json:"constituents,omitempty"`
-	SecretOrder    string     `json:"secretOrder,omitempty"` // valence:hybrid:secretOrder
+	SecretOrder    string     `json:"secretOrder,omitempty"` // epitaxy:hybrid:secretOrder
 	EnvoyName      string     `json:"envoyName,omitempty"`   // BoringSSL name for Envoy ecdh_curves
 	SunsetClass    string     `json:"sunsetClass"`
 }

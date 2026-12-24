@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Command valence-apiserver serves the aggregated API agility.valence.isochore.github.io/v1alpha1.
+// Command epitaxy-apiserver serves the aggregated API agility.epitaxy.isochore.github.io/v1alpha1.
 package main
 
 import (
@@ -14,14 +14,14 @@ import (
 	_ "k8s.io/component-base/logs/json/register"
 	"k8s.io/klog/v2"
 
-	"github.com/isochore/valence/internal/apiserver"
+	"github.com/isochore/epitaxy/internal/apiserver"
 )
 
 func main() {
 	opts := apiserver.NewOptions()
 	logCfg := logsapi.NewLoggingConfiguration()
 	logCfg.Format = logsapi.JSONLogFormat
-	fs := pflag.NewFlagSet("valence-apiserver", pflag.ExitOnError)
+	fs := pflag.NewFlagSet("epitaxy-apiserver", pflag.ExitOnError)
 	opts.AddFlags(fs)
 	logsapi.AddFlags(logCfg, fs)
 	logs.AddFlags(fs, logs.SkipLoggingConfigurationFlags())
@@ -34,7 +34,7 @@ func main() {
 	}
 	err := opts.Run(genericapiserver.SetupSignalContext())
 	if err != nil {
-		klog.ErrorS(err, "valence-apiserver failed")
+		klog.ErrorS(err, "epitaxy-apiserver failed")
 	}
 	logs.FlushLogs()
 	if err != nil {

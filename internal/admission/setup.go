@@ -11,24 +11,24 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
-	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
-	"github.com/isochore/valence/internal/featuregate"
-	"github.com/isochore/valence/internal/rollout"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/featuregate"
+	"github.com/isochore/epitaxy/internal/rollout"
 )
 
 // RBAC of the webhooks, the sunset rule controller and the serving rotation.
-// RBAC cannot limit create by name, so ValidatingAdmissionPolicy valence-operator allows only the canary APIService.
-// +kubebuilder:rbac:groups=admissionregistration.k8s.io,resources=mutatingwebhookconfigurations,resourceNames=valence-pods,verbs=get
-// +kubebuilder:rbac:groups=admissionregistration.k8s.io,resources=validatingwebhookconfigurations,resourceNames=valence-sunset,verbs=get
+// RBAC cannot limit create by name, so ValidatingAdmissionPolicy epitaxy-operator allows only the canary APIService.
+// +kubebuilder:rbac:groups=admissionregistration.k8s.io,resources=mutatingwebhookconfigurations,resourceNames=epitaxy-pods,verbs=get
+// +kubebuilder:rbac:groups=admissionregistration.k8s.io,resources=validatingwebhookconfigurations,resourceNames=epitaxy-sunset,verbs=get
 // +kubebuilder:rbac:groups=apiregistration.k8s.io,resources=apiservices,verbs=create
-// +kubebuilder:rbac:groups=apiregistration.k8s.io,resources=apiservices,resourceNames=v1alpha1.agility.valence.isochore.github.io,verbs=get
-// +kubebuilder:rbac:groups=apiregistration.k8s.io,resources=apiservices/status,resourceNames=v1alpha1.agility.valence.isochore.github.io,verbs=update
-// +kubebuilder:rbac:groups=apiregistration.k8s.io,resources=apiservices,resourceNames=v1alpha1.canary.agility.valence.isochore.github.io,verbs=get;delete
-// +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=clusterroles,resourceNames=valence-operator,verbs=get
-// +kubebuilder:rbac:groups=valence.isochore.github.io,resources=cryptosunsetrules,verbs=get;list;watch
-// +kubebuilder:rbac:groups=valence.isochore.github.io,resources=cryptosunsetrules/status,verbs=update
+// +kubebuilder:rbac:groups=apiregistration.k8s.io,resources=apiservices,resourceNames=v1alpha1.agility.epitaxy.isochore.github.io,verbs=get
+// +kubebuilder:rbac:groups=apiregistration.k8s.io,resources=apiservices/status,resourceNames=v1alpha1.agility.epitaxy.isochore.github.io,verbs=update
+// +kubebuilder:rbac:groups=apiregistration.k8s.io,resources=apiservices,resourceNames=v1alpha1.canary.agility.epitaxy.isochore.github.io,verbs=get;delete
+// +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=clusterroles,resourceNames=epitaxy-operator,verbs=get
+// +kubebuilder:rbac:groups=epitaxy.isochore.github.io,resources=cryptosunsetrules,verbs=get;list;watch
+// +kubebuilder:rbac:groups=epitaxy.isochore.github.io,resources=cryptosunsetrules/status,verbs=update
 // +kubebuilder:rbac:groups="",resources=namespaces,verbs=get;list;watch
-// +kubebuilder:rbac:groups=events.k8s.io,namespace=valence-system,resources=events,verbs=create;patch
+// +kubebuilder:rbac:groups=events.k8s.io,namespace=epitaxy-system,resources=events,verbs=create;patch
 
 // Config holds the settings of the admission components.
 type Config struct {
@@ -89,7 +89,7 @@ func Setup(mgr ctrl.Manager, c Config) error {
 		return err
 	}
 	return (&Serving{
-		Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(), Recorder: mgr.GetEventRecorder("valence-operator"), Clock: c.Clock,
+		Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(), Recorder: mgr.GetEventRecorder("epitaxy-operator"), Clock: c.Clock,
 		Log: ctrl.Log.WithName("serving"), Issuer: c.Issuer, CASecret: c.CASecret,
 		ClusterDomain: c.ClusterDomain, Duration: c.Duration, Overlap: c.Overlap, Timeout: c.Timeout, Retry: c.Retry,
 	}).SetupWithManager(mgr)

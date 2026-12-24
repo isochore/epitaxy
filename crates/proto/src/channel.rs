@@ -50,7 +50,7 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(20);
 const KEEPALIVE_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// The rustls provider of every Valence channel: aws-lc-rs with `X25519MLKEM768` only.
+/// The rustls provider of every Epitaxy channel: aws-lc-rs with `X25519MLKEM768` only.
 pub fn provider() -> Arc<CryptoProvider> {
     Arc::new(CryptoProvider {
         kx_groups: vec![aws_lc_rs::kx_group::X25519MLKEM768],
@@ -136,7 +136,7 @@ pub async fn connect(
     let target = addr.to_owned();
     let connector = TlsConnector::from(tls);
     // The connector dials and runs TLS, so tonic must not add its own TLS for an https URI.
-    Endpoint::from_static("http://valence.invalid")
+    Endpoint::from_static("http://epitaxy.invalid")
         .http2_keep_alive_interval(KEEPALIVE_INTERVAL)
         .keep_alive_timeout(KEEPALIVE_TIMEOUT)
         .connect_with_connector(tower::service_fn(move |_| {

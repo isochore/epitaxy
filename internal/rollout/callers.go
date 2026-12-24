@@ -16,7 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/duration"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
 )
 
 const maxNames = 5 // names in one condition message
@@ -205,9 +205,9 @@ func enforceable(p *v1alpha1.CryptoMigrationPolicy, st *v1alpha1.CryptoMigration
 	msg := callersCondition(p, c).msg
 	switch {
 	case c.known && c.stale(now):
-		msg += "; valence-cbom-engine does not update the WorkloadCryptoSummary, so callers can be missing"
+		msg += "; epitaxy-cbom-engine does not update the WorkloadCryptoSummary, so callers can be missing"
 	case none && len(c.unobserved) > 0:
-		msg += fmt.Sprintf("; enforcement needs %s of telemetry from every node, so make sure that valence-probe runs on them", duration.HumanDuration(c.period))
+		msg += fmt.Sprintf("; enforcement needs %s of telemetry from every node, so make sure that epitaxy-probe runs on them", duration.HumanDuration(c.period))
 	case c.known:
 		msg += fmt.Sprintf("; enforcement needs %s without a caller that offers no hybrid group, so the rollout waits until %s or later",
 			duration.HumanDuration(c.period), c.until().UTC().Format(time.RFC3339))

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! The agent image as a DaemonSet in kind: the kubelet mounts `csi.valence.isochore.github.io` volumes into pods.
+//! The agent image as a DaemonSet in kind: the kubelet mounts `csi.epitaxy.isochore.github.io` volumes into pods.
 //! `make test-agent-kind` creates the cluster, loads the images and runs this test as root,
 //! because it reads the volumes through `/proc/<kind node>/root`.
 
@@ -153,7 +153,7 @@ fn publish(pod: &Pod, kubelet: &str, volume: &str, token: &str) -> csi::NodePubl
         volume_context: ctx.into_iter().map(|(k, v)| (k.to_owned(), v)).collect(),
         secrets: [(
             "csi.storage.k8s.io/serviceAccount.tokens".to_owned(),
-            json!({"csi.valence.isochore.github.io": {"token": token, "expirationTimestamp": "2099-01-01T00:00:00Z"}}).to_string(),
+            json!({"csi.epitaxy.isochore.github.io": {"token": token, "expirationTimestamp": "2099-01-01T00:00:00Z"}}).to_string(),
         )]
         .into(),
         ..Default::default()
@@ -177,7 +177,7 @@ async fn kubelet_mounts_rotates_and_cleans_up_volumes() {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let kube = kube::Client::try_default().await.unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let review = proto::channel::Authenticator::new(kube.clone(), "valence-operator");
+    let review = proto::channel::Authenticator::new(kube.clone(), "epitaxy-operator");
     let op = FakeOperator::start_with(dir.path(), "0.0.0.0:0", Some(review)).await;
     // A 9 s lifetime renews every 6 s, so the reader sees rotations.
     op.set_lifetime(Duration::from_secs(9));
@@ -204,11 +204,11 @@ async fn kubelet_mounts_rotates_and_cleans_up_volumes() {
         "--timeout=180s",
     ]);
     // Fence state of an earlier run stays on the node; this run starts from generation 0.
-    on_node(&node, "rm -rf /var/lib/valence/agent/fence");
+    on_node(&node, "rm -rf /var/lib/epitaxy/agent/fence");
 
     // Trust, NodeLocal serving certificate, CSIDriver and DaemonSet.
     let tls_ca = TestCa::new(&rcgen::PKCS_ECDSA_P256_SHA256);
-    let (crt, key) = tls_ca.server("valence-credential-agent.valence-system.svc");
+    let (crt, key) = tls_ca.server("epitaxy-credential-agent.epitaxy-system.svc");
     let (crt, key) = (
         write(dir.path(), "agent.crt", &crt),
         write(dir.path(), "agent.key", &key),
@@ -220,27 +220,27 @@ async fn kubelet_mounts_rotates_and_cleans_up_volumes() {
     );
     let _ = kubectl(&[
         "-n",
-        "valence-system",
+        "epitaxy-system",
         "delete",
-        "configmap/valence-internal-ca",
-        "secret/valence-credential-agent-tls",
+        "configmap/epitaxy-internal-ca",
+        "secret/epitaxy-credential-agent-tls",
         "--ignore-not-found",
     ]);
     kubectl(&[
         "-n",
-        "valence-system",
+        "epitaxy-system",
         "create",
         "configmap",
-        "valence-internal-ca",
+        "epitaxy-internal-ca",
         &format!("--from-file=ca.crt={}", op.ca_file.display()),
     ]);
     kubectl(&[
         "-n",
-        "valence-system",
+        "epitaxy-system",
         "create",
         "secret",
         "tls",
-        "valence-credential-agent-tls",
+        "epitaxy-credential-agent-tls",
         &format!("--cert={}", crt.display()),
         &format!("--key={}", key.display()),
     ]);
@@ -252,10 +252,10 @@ async fn kubelet_mounts_rotates_and_cleans_up_volumes() {
     );
     kubectl(&[
         "-n",
-        "valence-system",
+        "epitaxy-system",
         "rollout",
         "status",
-        "daemonset/valence-credential-agent",
+        "daemonset/epitaxy-credential-agent",
         "--timeout=180s",
     ]);
     let hello = op.wait_hellos(1).await;
@@ -309,12 +309,12 @@ async fn kubelet_mounts_rotates_and_cleans_up_volumes() {
         let target = format!("/var/lib/kubelet/pods/{uid}/volumes/kubernetes.io~csi/{name}/mount");
         assert_eq!(
             on_node(&node, &format!("findmnt -n -o SOURCE,FSTYPE {target}")).trim(),
-            "csi.valence.isochore.github.io tmpfs"
+            "csi.epitaxy.isochore.github.io tmpfs"
         );
     }
     let baseline = SdsWatch::open(
         &sds.join("sds.sock"),
-        &format!("valence/{NS}/{POLICY}/baseline"),
+        &format!("epitaxy/{NS}/{POLICY}/baseline"),
     )
     .await
     .next()
@@ -341,10 +341,10 @@ async fn kubelet_mounts_rotates_and_cleans_up_volumes() {
         "{} certificates in {reads} reads",
         before.len()
     );
-    let agents: Api<Pod> = Api::namespaced(kube.clone(), "valence-system");
+    let agents: Api<Pod> = Api::namespaced(kube.clone(), "epitaxy-system");
     let restarts = async || -> i32 {
         let lp = kube::api::ListParams::default()
-            .labels("app.kubernetes.io/name=valence-credential-agent");
+            .labels("app.kubernetes.io/name=epitaxy-credential-agent");
         let pods = agents.list(&lp).await.unwrap();
         pods.items
             .iter()
@@ -362,7 +362,7 @@ async fn kubelet_mounts_rotates_and_cleans_up_volumes() {
     // The node image has no pkill. The kernel truncates comm to 15 bytes.
     on_node(
         &node,
-        r#"for p in /proc/[0-9]*; do [ "$(cat $p/comm 2>/dev/null)" = valence-credent ] && kill -9 ${p##*/}; done; true"#,
+        r#"for p in /proc/[0-9]*; do [ "$(cat $p/comm 2>/dev/null)" = epitaxy-credent ] && kill -9 ${p##*/}; done; true"#,
     );
     let reader = read_for(Duration::from_secs(30));
     let hello = op.wait_hellos(2).await;
@@ -396,7 +396,7 @@ async fn kubelet_mounts_rotates_and_cleans_up_volumes() {
     .unwrap();
     let far = pods.create(&PostParams::default(), &far).await.unwrap();
     let mut node_client = csi::node_client::NodeClient::new(
-        uds(&root.join("var/lib/kubelet/plugins/csi.valence.isochore.github.io/csi.sock")).await,
+        uds(&root.join("var/lib/kubelet/plugins/csi.epitaxy.isochore.github.io/csi.sock")).await,
     );
     let kubelet = "/var/lib/kubelet";
     let cases = [
@@ -406,7 +406,7 @@ async fn kubelet_mounts_rotates_and_cleans_up_volumes() {
                 &web,
                 kubelet,
                 "evil1",
-                &token(&sas, &gw, "csi.valence.isochore.github.io").await,
+                &token(&sas, &gw, "csi.epitaxy.isochore.github.io").await,
             ),
             tonic::Code::PermissionDenied,
         ),
@@ -416,7 +416,7 @@ async fn kubelet_mounts_rotates_and_cleans_up_volumes() {
                 &web,
                 kubelet,
                 "evil2",
-                &token(&sas, &web, "valence-operator").await,
+                &token(&sas, &web, "epitaxy-operator").await,
             ),
             tonic::Code::Unauthenticated,
         ),
@@ -426,7 +426,7 @@ async fn kubelet_mounts_rotates_and_cleans_up_volumes() {
                 &far,
                 kubelet,
                 "evil3",
-                &token(&sas, &far, "csi.valence.isochore.github.io").await,
+                &token(&sas, &far, "csi.epitaxy.isochore.github.io").await,
             ),
             tonic::Code::PermissionDenied,
         ),
@@ -437,7 +437,7 @@ async fn kubelet_mounts_rotates_and_cleans_up_volumes() {
                     &web,
                     kubelet,
                     "evil4",
-                    &token(&sas, &web, "csi.valence.isochore.github.io").await,
+                    &token(&sas, &web, "csi.epitaxy.isochore.github.io").await,
                 );
                 r.target_path = format!(
                     "{kubelet}/pods/{web_uid}/volumes/kubernetes.io~csi/../../../../../etc/mount"
@@ -460,17 +460,17 @@ async fn kubelet_mounts_rotates_and_cleans_up_volumes() {
     let _ = far;
 
     // NodeLocal.Outcomes accepts only the probe ServiceAccount, and only from this node.
-    let probe_sas: Api<ServiceAccount> = Api::namespaced(kube.clone(), "valence-system");
-    let probe_pods: Api<Pod> = Api::namespaced(kube.clone(), "valence-system");
+    let probe_sas: Api<ServiceAccount> = Api::namespaced(kube.clone(), "epitaxy-system");
+    let probe_pods: Api<Pod> = Api::namespaced(kube.clone(), "epitaxy-system");
     let _ = probe_sas
         .create(
             &PostParams::default(),
-            &serde_json::from_value(json!({"metadata": {"name": "valence-probe"}})).unwrap(),
+            &serde_json::from_value(json!({"metadata": {"name": "epitaxy-probe"}})).unwrap(),
         )
         .await;
     let probe_pod = |name: &str, on: &str| -> Pod {
         serde_json::from_value(json!({"metadata": {"name": name},
-            "spec": {"serviceAccountName": "valence-probe", "nodeName": on,
+            "spec": {"serviceAccountName": "epitaxy-probe", "nodeName": on,
                      "containers": [{"name": "c", "image": busybox, "command": ["sleep", "3600"]}]}}))
         .unwrap()
     };
@@ -492,12 +492,12 @@ async fn kubelet_mounts_rotates_and_cleans_up_volumes() {
     let tls = std::sync::Arc::new(proto::channel::client_config(&ca).unwrap());
     // /var/run is an absolute symlink to /run in the node, so the path through /proc/<pid>/root
     // must avoid it.
-    let sock = format!("unix:{}", root.join("run/valence/agent.sock").display());
+    let sock = format!("unix:{}", root.join("run/epitaxy/agent.sock").display());
     let outcomes = async |token: String| {
         let file = write(dir.path(), "probe-token", &token);
         let ch = proto::channel::connect(
             &sock,
-            "valence-credential-agent.valence-system.svc",
+            "epitaxy-credential-agent.epitaxy-system.svc",
             tls.clone(),
         )
         .await
@@ -516,17 +516,17 @@ async fn kubelet_mounts_rotates_and_cleans_up_volumes() {
         };
         c.outcomes(tokio_stream::iter(vec![o])).await.map(|_| ())
     };
-    outcomes(token(&probe_sas, &here, "valence-credential-agent").await)
+    outcomes(token(&probe_sas, &here, "epitaxy-credential-agent").await)
         .await
         .unwrap();
     for (name, t) in [
         (
             "probe on another node",
-            token(&probe_sas, &away, "valence-credential-agent").await,
+            token(&probe_sas, &away, "epitaxy-credential-agent").await,
         ),
         (
             "another ServiceAccount",
-            token(&sas, &web, "valence-credential-agent").await,
+            token(&sas, &web, "epitaxy-credential-agent").await,
         ),
     ] {
         assert_eq!(
@@ -535,7 +535,7 @@ async fn kubelet_mounts_rotates_and_cleans_up_volumes() {
             "{name}"
         );
     }
-    let wrong_audience = outcomes(token(&probe_sas, &here, "valence-operator").await)
+    let wrong_audience = outcomes(token(&probe_sas, &here, "epitaxy-operator").await)
         .await
         .unwrap_err();
     assert_eq!(wrong_audience.code(), tonic::Code::Unauthenticated);
@@ -560,13 +560,13 @@ async fn kubelet_mounts_rotates_and_cleans_up_volumes() {
     assert_eq!(
         on_node(
             &node,
-            "findmnt -n -t tmpfs -S csi.valence.isochore.github.io || true"
+            "findmnt -n -t tmpfs -S csi.epitaxy.isochore.github.io || true"
         )
         .trim(),
         ""
     );
     assert_eq!(
-        on_node(&node, "ls /var/lib/valence/agent/volumes").trim(),
+        on_node(&node, "ls /var/lib/epitaxy/agent/volumes").trim(),
         ""
     );
     for uid in [&web_uid, &gw_uid] {
@@ -583,6 +583,6 @@ async fn kubelet_mounts_rotates_and_cleans_up_volumes() {
     }
     // The workloads go first: their volumes need the driver to unmount.
     kubectl(&["delete", "namespace", NS, "--wait=true"]);
-    kubectl(&["delete", "namespace", "valence-system", "--wait=true"]);
-    on_node(&node, "rm -rf /var/lib/valence/agent");
+    kubectl(&["delete", "namespace", "epitaxy-system", "--wait=true"]);
+    on_node(&node, "rm -rf /var/lib/epitaxy/agent");
 }

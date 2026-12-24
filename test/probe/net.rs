@@ -6,7 +6,7 @@
 //! and `NodeLocal` server. Each case asserts the flows that reach the engine.
 //!
 //! Peers: OpenSSL 3.5 `s_server`, rustls with aws-lc-rs (this binary, started with
-//! `peer`), quic-go (`VALENCE_GOPEER`), OpenSSH 10. `make test-probe` builds them
+//! `peer`), quic-go (`EPITAXY_GOPEER`), OpenSSH 10. `make test-probe` builds them
 //! and runs the test as root. An argument filters cases by name.
 
 #[path = "peers.rs"]
@@ -28,9 +28,9 @@ use probe::cluster::{Policy, RATCHET_STRICT};
 use proto::agility::v1::{FlowCryptoSummary, KernelGuardSelfTest, Role, TrafficCohort, Transport};
 use rig::{Rig, T, WAIT, check, handshakes, pod, sh, sum};
 
-const NAME: &str = "valence-probe-net";
-const NS_S: &str = "valence-probe-net-s";
-const NS_C: &str = "valence-probe-net-c";
+const NAME: &str = "epitaxy-probe-net";
+const NS_S: &str = "epitaxy-probe-net-s";
+const NS_C: &str = "epitaxy-probe-net-c";
 const IF_S: &str = "vpu0";
 const IF_C: &str = "vpu1";
 const ADDR_S: &str = "10.232.0.1";
@@ -109,7 +109,7 @@ impl Env {
                 ADDR_S,
                 &[
                     ("app", "web"),
-                    ("valence.isochore.github.io/cohort", "canary"),
+                    ("epitaxy.isochore.github.io/cohort", "canary"),
                 ],
             ),
             pod(
@@ -139,7 +139,7 @@ impl Env {
             .map_err(|e| e.to_string())?
             .display()
             .to_string();
-        let gopeer = std::env::var("VALENCE_GOPEER").map_err(|_| "VALENCE_GOPEER is not set")?;
+        let gopeer = std::env::var("EPITAXY_GOPEER").map_err(|_| "EPITAXY_GOPEER is not set")?;
         let ports = Ports {
             tls13: 24001,
             tls13_v6: 24002,
@@ -914,7 +914,7 @@ fn kernel_guard(env: &mut Env) -> T {
     let text = env.metrics.prometheus();
     check!(
         text.lines().any(
-            |l| l.starts_with("valence_security_downgrade_anomalies_total{")
+            |l| l.starts_with("epitaxy_security_downgrade_anomalies_total{")
                 && l.contains("layer=\"kernel\"")
         ),
         "downgrade metric"

@@ -18,9 +18,9 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
-	"github.com/isochore/valence/internal/featuregate"
-	"github.com/isochore/valence/internal/rollout"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/featuregate"
+	"github.com/isochore/epitaxy/internal/rollout"
 )
 
 // A tenant copies the labels of another tenant to its own trust bundle, which also holds the same anchors.
@@ -29,7 +29,7 @@ func TestTrustBundleOfAnotherTenant(t *testing.T) {
 	ctx := context.Background()
 	ns := "trust-shop"
 	evil := gatewayFixture(t, "trust-evil", func(p *v1alpha1.CryptoMigrationPolicy) {
-		p.Spec.CredentialBindings.TrustBundleSelector.MatchLabels["valence.isochore.github.io/trust"] = ns
+		p.Spec.CredentialBindings.TrustBundleSelector.MatchLabels["epitaxy.isochore.github.io/trust"] = ns
 	})
 	victim := gatewayFixture(t, ns, nil)
 	replace := func(ref corev1.ClusterTrustBundleProjection) {
@@ -41,7 +41,7 @@ func TestTrustBundleOfAnotherTenant(t *testing.T) {
 		create(t, pod)
 	}
 	signer := ptr.To(rollout.SignerName)
-	trust := map[string]string{"valence.isochore.github.io/trust": ns}
+	trust := map[string]string{"epitaxy.isochore.github.io/trust": ns}
 	replace(corev1.ClusterTrustBundleProjection{SignerName: signer, LabelSelector: &metav1.LabelSelector{MatchLabels: trust}})
 	if err := admin.Delete(ctx, spireBundle(ns)); err != nil {
 		t.Fatal(err)
@@ -61,7 +61,7 @@ func TestTrustBundleOfAnotherTenant(t *testing.T) {
 		return names
 	}
 	name := func(key types.NamespacedName) string {
-		return "valence.isochore.github.io:workload:" + key.Namespace + "." + key.Name + ".pqc"
+		return "epitaxy.isochore.github.io:workload:" + key.Namespace + "." + key.Name + ".pqc"
 	}
 	drive(t, p, evil, []string{evil.Namespace, envoyNamespace}, func(*v1alpha1.CryptoMigrationPolicy) bool {
 		return slices.Contains(bundles(trust), name(evil))
@@ -98,7 +98,7 @@ func TestNamespaceNotListed(t *testing.T) {
 	fresh := deploymentFixture(t, "unlisted-fresh", 1, nil)
 	// An operator with a longer list acted on this policy, and its owner then deleted it.
 	deleted := deploymentFixture(t, "unlisted-deleted", 1, func(p *v1alpha1.CryptoMigrationPolicy) {
-		p.Finalizers = []string{"valence.isochore.github.io/rollout"}
+		p.Finalizers = []string{"epitaxy.isochore.github.io/rollout"}
 	})
 	pol := get(t, deleted)
 	pol.Status.TargetPodSelector = &metav1.LabelSelector{MatchLabels: map[string]string{"app": "shop"}}

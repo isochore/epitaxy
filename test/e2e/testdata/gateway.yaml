@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # A Gateway that terminates TLS for two listeners on one port, with the objects that a user writes for
-# Valence: the csi.valence.isochore.github.io volume in the EnvoyProxy, and the SDS Secret unless Keep is true.
+# Epitaxy: the csi.epitaxy.isochore.github.io volume in the EnvoyProxy, and the SDS Secret unless Keep is true.
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: EnvoyProxy
 metadata: {name: edge, namespace: {{.NS}}}
@@ -13,14 +13,14 @@ spec:
         replicas: 2
         pod:
           volumes:
-          - name: valence-sds
+          - name: epitaxy-sds
             csi:
-              driver: csi.valence.isochore.github.io
+              driver: csi.epitaxy.isochore.github.io
               volumeAttributes: {mode: {{if .Keep}}telemetry{{else}}sds{{end}}, policy: {{.NS}}/edge}
         container:
           resources: {requests: {cpu: 20m, memory: 64Mi}}
           volumeMounts:
-          - {name: valence-sds, mountPath: /var/run/valence/sds}
+          - {name: epitaxy-sds, mountPath: /var/run/epitaxy/sds}
 ---
 {{- if .Keep}}
 apiVersion: cert-manager.io/v1
@@ -35,11 +35,11 @@ spec:
 {{- end}}
 apiVersion: v1
 kind: Secret
-metadata: {name: valence-sds, namespace: {{.NS}}}
+metadata: {name: epitaxy-sds, namespace: {{.NS}}}
 type: gateway.envoyproxy.io/sds
 stringData:
-  url: unix:///var/run/valence/sds/sds.sock
-  secretName: valence/{{.NS}}/edge/baseline
+  url: unix:///var/run/epitaxy/sds/sds.sock
+  secretName: epitaxy/{{.NS}}/edge/baseline
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
@@ -53,12 +53,12 @@ spec:
     port: 443
     protocol: HTTPS
     hostname: edge.example.com
-    tls: {mode: Terminate, certificateRefs: [{name: {{if .Keep}}edge-tls{{else}}valence-sds{{end}}}]}
+    tls: {mode: Terminate, certificateRefs: [{name: {{if .Keep}}edge-tls{{else}}epitaxy-sds{{end}}}]}
   - name: admin
     port: 443
     protocol: HTTPS
     hostname: admin.example.com
-    tls: {mode: Terminate, certificateRefs: [{name: {{if .Keep}}edge-tls{{else}}valence-sds{{end}}}]}
+    tls: {mode: Terminate, certificateRefs: [{name: {{if .Keep}}edge-tls{{else}}epitaxy-sds{{end}}}]}
 ---
 # The state before the migration: Envoy Gateway v1.10 offers X25519MLKEM768 by default.
 apiVersion: gateway.envoyproxy.io/v1alpha1
@@ -84,7 +84,7 @@ spec:
     - type: ExtensionRef
       extensionRef: {group: gateway.envoyproxy.io, kind: HTTPRouteFilter, name: ok}
 ---
-apiVersion: valence.isochore.github.io/v1alpha1
+apiVersion: epitaxy.isochore.github.io/v1alpha1
 kind: CryptoMigrationPolicy
 metadata: {name: edge, namespace: {{.NS}}}
 spec:

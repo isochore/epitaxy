@@ -11,17 +11,17 @@ import (
 
 	"k8s.io/apimachinery/pkg/types"
 
-	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
-	"github.com/isochore/valence/internal/featuregate"
-	"github.com/isochore/valence/internal/rollout"
-	agilityv1 "github.com/isochore/valence/proto/valence/agility/v1"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/featuregate"
+	"github.com/isochore/epitaxy/internal/rollout"
+	agilityv1 "github.com/isochore/epitaxy/proto/epitaxy/agility/v1"
 )
 
 // TestRollbackLatency measures the time from the cohort slice that trips the breaker to the
-// rollback directive on every node. VALENCE_ROLLBACK_ROUNDS sets the number of trips.
+// rollback directive on every node. EPITAXY_ROLLBACK_ROUNDS sets the number of trips.
 func TestRollbackLatency(t *testing.T) {
 	rounds := 3
-	if v := os.Getenv("VALENCE_ROLLBACK_ROUNDS"); v != "" {
+	if v := os.Getenv("EPITAXY_ROLLBACK_ROUNDS"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil {
 			t.Fatal(err)

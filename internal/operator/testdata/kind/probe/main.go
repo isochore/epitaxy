@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Command probe stands in for valence-probe in the kind smoke test: it sends
+// Command probe stands in for epitaxy-probe in the kind smoke test: it sends
 // post-ServerHello aborts from distinct prefixes to the agent on its node over
 // NodeLocal.Outcomes, so the local fuse of the real agent trips.
 package main
@@ -16,8 +16,8 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/isochore/valence/internal/channel"
-	agilityv1 "github.com/isochore/valence/proto/valence/agility/v1"
+	"github.com/isochore/epitaxy/internal/channel"
+	agilityv1 "github.com/isochore/epitaxy/proto/epitaxy/agility/v1"
 )
 
 func main() {
@@ -33,12 +33,12 @@ func main() {
 }
 
 func run(ns, name string, gen uint64, n int) error {
-	conf, err := channel.ClientTLS("/etc/valence/ca/ca.crt", "valence-credential-agent.valence-system.svc")
+	conf, err := channel.ClientTLS("/etc/epitaxy/ca/ca.crt", "epitaxy-credential-agent.epitaxy-system.svc")
 	if err != nil {
 		return err
 	}
-	conn, err := grpc.NewClient("unix:///var/run/valence/agent.sock", grpc.WithTransportCredentials(credentials.NewTLS(conf)),
-		grpc.WithPerRPCCredentials(channel.TokenFile("/var/run/secrets/valence/agent/token")))
+	conn, err := grpc.NewClient("unix:///var/run/epitaxy/agent.sock", grpc.WithTransportCredentials(credentials.NewTLS(conf)),
+		grpc.WithPerRPCCredentials(channel.TokenFile("/var/run/secrets/epitaxy/agent/token")))
 	if err != nil {
 		return err
 	}

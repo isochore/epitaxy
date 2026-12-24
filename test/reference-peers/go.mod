@@ -2,14 +2,14 @@
 
 // Reference CA and test helpers for the alpha certificate features.
 // A separate module keeps its dependencies out of the product go.mod.
-module github.com/isochore/valence/test/reference-peers
+module github.com/isochore/epitaxy/test/reference-peers
 
 go 1.27.0
 
 toolchain go1.27.5
 
 require (
-	github.com/isochore/valence v0.0.0
+	github.com/isochore/epitaxy v0.0.0
 	k8s.io/apimachinery v0.37.4
 	sigs.k8s.io/controller-runtime v0.25.3
 )
@@ -79,4 +79,4 @@ require (
 	sigs.k8s.io/yaml v1.6.0 // indirect
 )
 
-replace github.com/isochore/valence => ../..
+replace github.com/isochore/epitaxy => ../..

@@ -27,12 +27,12 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
-	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
-	"github.com/isochore/valence/internal/agentsync"
-	"github.com/isochore/valence/internal/xds"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/agentsync"
+	"github.com/isochore/epitaxy/internal/xds"
 )
 
-const fieldOwner = client.FieldOwner("valence-operator")
+const fieldOwner = client.FieldOwner("epitaxy-operator")
 
 func ownerRef(p *v1alpha1.CryptoMigrationPolicy) metav1.OwnerReference {
 	return *metav1.NewControllerRef(p, v1alpha1.SchemeGroupVersion.WithKind("CryptoMigrationPolicy"))
@@ -191,7 +191,7 @@ func (r *Reconciler) applyReplicas(ctx context.Context, p *v1alpha1.CryptoMigrat
 	return r.replicasProgrammed(ctx, d, pl)
 }
 
-// baselineSplit narrows the baseline Services to valence.isochore.github.io/cohort=baseline
+// baselineSplit narrows the baseline Services to epitaxy.isochore.github.io/cohort=baseline
 // when split is true, and widens them back when the canary pods are gone. A
 // Service narrows only when every target pod that it selects carries the
 // label, so it never loses all endpoints. It reports whether the Services are narrowed.
@@ -238,7 +238,7 @@ func (r *Reconciler) baselineSplit(ctx context.Context, d *appsv1.Deployment, sp
 	return true, "", nil
 }
 
-// setCohort sets or removes label valence.isochore.github.io/cohort of the target pods and returns the number of pods that it changed.
+// setCohort sets or removes label epitaxy.isochore.github.io/cohort of the target pods and returns the number of pods that it changed.
 func (r *Reconciler) setCohort(ctx context.Context, d *appsv1.Deployment, value *string) (int, error) {
 	sel, err := metav1.LabelSelectorAsSelector(d.Spec.Selector)
 	if err != nil {
@@ -321,7 +321,7 @@ func (r *Reconciler) applyCanaryDeployment(ctx context.Context, p *v1alpha1.Cryp
 	return nil
 }
 
-// patchSelector sets or removes the valence.isochore.github.io/cohort entry of a Service
+// patchSelector sets or removes the epitaxy.isochore.github.io/cohort entry of a Service
 // selector. The selector is an atomic map for server-side apply, so a merge
 // patch changes the one entry and keeps every other entry of the owner.
 func (r *Reconciler) patchSelector(ctx context.Context, svc *corev1.Service, value *string) error {
@@ -468,7 +468,7 @@ func (r *Reconciler) unlabelCanaryPods(ctx context.Context, target *appsv1.Deplo
 }
 
 // baselineServices are the Services that select the target pods, also while
-// they carry the valence.isochore.github.io/cohort=baseline entry of a split.
+// they carry the epitaxy.isochore.github.io/cohort=baseline entry of a split.
 func baselineServices(svcs []corev1.Service, d *appsv1.Deployment) []corev1.Service {
 	tpl := labels.Set(maps.Clone(d.Spec.Template.Labels))
 	if tpl == nil {

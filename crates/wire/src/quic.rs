@@ -47,7 +47,7 @@ const MAX_KEY_DCIDS: usize = 4;
 const CLIENT: usize = 0;
 const SERVER: usize = 1;
 
-/// The direction of a datagram relative to the local socket, as `struct valence_quic_dgram`.
+/// The direction of a datagram relative to the local socket, as `struct epitaxy_quic_dgram`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum QuicDir {
     Ingress = 0,

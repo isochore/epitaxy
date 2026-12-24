@@ -12,35 +12,35 @@ import (
 
 var (
 	verificationFailures = metrics.NewCounterVec(&metrics.CounterOpts{
-		Namespace:      "valence",
+		Namespace:      "epitaxy",
 		Subsystem:      "apiserver",
 		Name:           "cbom_verification_failures_total",
 		Help:           "CBOM artifacts that the server refused to serve, by reason.",
 		StabilityLevel: metrics.ALPHA,
 	}, []string{"reason"})
 	registryErrors = metrics.NewCounter(&metrics.CounterOpts{
-		Namespace:      "valence",
+		Namespace:      "epitaxy",
 		Subsystem:      "apiserver",
 		Name:           "registry_errors_total",
 		Help:           "CBOM fetches that failed because the registry was unavailable, slow or refused the request.",
 		StabilityLevel: metrics.ALPHA,
 	})
 	keyReloadFailures = metrics.NewCounter(&metrics.CounterOpts{
-		Namespace:      "valence",
+		Namespace:      "epitaxy",
 		Subsystem:      "apiserver",
 		Name:           "key_reload_failures_total",
 		Help:           "Reloads of the CBOM verification key file that failed. The server keeps the previous keys.",
 		StabilityLevel: metrics.ALPHA,
 	})
 	cacheLookups = metrics.NewCounterVec(&metrics.CounterOpts{
-		Namespace:      "valence",
+		Namespace:      "epitaxy",
 		Subsystem:      "apiserver",
 		Name:           "cbom_cache_lookups_total",
 		Help:           "CBOM cache lookups, by result (hit or miss).",
 		StabilityLevel: metrics.ALPHA,
 	}, []string{"result"})
 	cacheSize = metrics.NewGauge(&metrics.GaugeOpts{
-		Namespace:      "valence",
+		Namespace:      "epitaxy",
 		Subsystem:      "apiserver",
 		Name:           "cbom_cache_bytes",
 		Help:           "Bytes of verified CBOM documents in the cache.",

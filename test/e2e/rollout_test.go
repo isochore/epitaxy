@@ -21,8 +21,8 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
-	"github.com/isochore/valence/internal/rollout"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/rollout"
 )
 
 const (
@@ -269,14 +269,14 @@ func keptListeners(t *testing.T, c *cluster) {
 	c.kubectl(t, "patch", "-n", c.ns, "envoyproxy/edge", "--type=json", "-p",
 		`[{"op":"replace","path":"/spec/provider/kubernetes/envoyDeployment/pod/volumes/0/csi/volumeAttributes/mode","value":"sds"}]`)
 	eventually(t, 5*time.Minute, "new proxies", func() error {
-		modes, err := c.try("get", "pods", "-n", "envoy-gateway-system", "-l", proxies, "-o", "jsonpath={.items[*].spec.volumes[?(@.name==\"valence-sds\")].csi.volumeAttributes.mode}")
+		modes, err := c.try("get", "pods", "-n", "envoy-gateway-system", "-l", proxies, "-o", "jsonpath={.items[*].spec.volumes[?(@.name==\"epitaxy-sds\")].csi.volumeAttributes.mode}")
 		if err == nil && modes != "sds sds" {
 			err = fmt.Errorf("modes %q", modes)
 		}
 		return err
 	})
 	c.kubectl(t, "patch", "-n", c.ns, "gateway/edge", "--type=json", "-p",
-		`[{"op":"replace","path":"/spec/listeners/0/tls/certificateRefs/0/name","value":"valence-sds"},{"op":"replace","path":"/spec/listeners/1/tls/certificateRefs/0/name","value":"valence-sds"}]`)
+		`[{"op":"replace","path":"/spec/listeners/0/tls/certificateRefs/0/name","value":"epitaxy-sds"},{"op":"replace","path":"/spec/listeners/1/tls/certificateRefs/0/name","value":"epitaxy-sds"}]`)
 	c.reaches(t, "edge", "the terminal stage with the certificate of the policy", 5*time.Minute, func(p *v1alpha1.CryptoMigrationPolicy) bool {
 		return complete(rollout.HybridEnforced)(p) && meta.IsStatusConditionTrue(p.Status.Conditions, rollout.CondDataPlaneProgrammed) &&
 			!meta.IsStatusConditionTrue(p.Status.Conditions, rollout.CondSessionTickets)
@@ -308,7 +308,7 @@ func (c *cluster) accessLogged(t *testing.T, proxies string) {
 	}
 }
 
-var accepted = regexp.MustCompile(`envoy_cluster_upstream_rq_xx\{envoy_response_code_class="2",envoy_cluster_name="valence-telemetry-edge"\} [1-9]`)
+var accepted = regexp.MustCompile(`envoy_cluster_upstream_rq_xx\{envoy_response_code_class="2",envoy_cluster_name="epitaxy-telemetry-edge"\} [1-9]`)
 
 // upstream: the backend of a gateway moves to hybrid groups by route weight.
 func upstream(t *testing.T, c *cluster) {
@@ -323,7 +323,7 @@ func upstream(t *testing.T, c *cluster) {
 	eventually(t, time.Minute, "requests on a canary pod", func() error {
 		s, _ := c.traffic(t, "users", time.Now().Add(-10*time.Second))
 		for pod := range s.Servers {
-			if strings.HasPrefix(pod, "shop-valence-canary-") {
+			if strings.HasPrefix(pod, "shop-epitaxy-canary-") {
 				return nil
 			}
 		}
@@ -357,7 +357,7 @@ func replica(t *testing.T, c *cluster) {
 	c.healthy(t, "callers", serving)
 }
 
-// keptPods: native pods keep the certificate of a Secret and have no volume of Valence.
+// keptPods: native pods keep the certificate of a Secret and have no volume of Epitaxy.
 func keptPods(t *testing.T, c *cluster) {
 	c.trust(t)
 	c.apply(t, "replica.yaml", map[string]any{"Steps": "[25, 75]", "Keep": true})
@@ -451,7 +451,7 @@ func failingCanary(t *testing.T, c *cluster) {
 	}
 	fuses := func() int {
 		n := 0
-		logs := c.kubectl(t, "logs", "-n", system, "-l", "app.kubernetes.io/name=valence-credential-agent", "-c", "agent", "--tail=-1")
+		logs := c.kubectl(t, "logs", "-n", system, "-l", "app.kubernetes.io/name=epitaxy-credential-agent", "-c", "agent", "--tail=-1")
 		for line := range strings.Lines(logs) {
 			if strings.Contains(line, "local fuse tripped") && strings.Contains(line, c.ns) {
 				n++

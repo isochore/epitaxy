@@ -24,7 +24,7 @@ const ExtensionType = 51764
 // OIDTrustAnchorIDAttribute is id-rdna-trustAnchorID (section 4.1).
 var OIDTrustAnchorIDAttribute = asn1.ObjectIdentifier{1, 3, 6, 1, 5, 5, 7, 25, 3}
 
-// OIDTrustAnchorIDExtension is the certificate extension of the Valence test trust bundle
+// OIDTrustAnchorIDExtension is the certificate extension of the Epitaxy test trust bundle
 // format (README "Trust bundle file layout") that carries the trust anchor ID of a CA
 // certificate with an ordinary subject. Kubernetes 1.37 builds with Go 1.26, whose
 // crypto/x509 rejects the RELATIVE-OID attribute of section 4.1, so a ClusterTrustBundle

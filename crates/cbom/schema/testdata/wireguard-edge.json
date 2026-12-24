@@ -74,23 +74,23 @@
       "name": "TLSv1.3",
       "properties": [
         {
-          "name": "valence:edge:peer",
+          "name": "epitaxy:edge:peer",
           "value": "spiffe://cluster.local/ns/payments-prod/sa/checkout"
         },
         {
-          "name": "valence:fips:mode",
+          "name": "epitaxy:fips:mode",
           "value": "Standard"
         },
         {
-          "name": "valence:role",
+          "name": "epitaxy:role",
           "value": "client"
         },
         {
-          "name": "valence:tls:namedGroup",
+          "name": "epitaxy:tls:namedGroup",
           "value": "0x001D"
         },
         {
-          "name": "valence:tunnel",
+          "name": "epitaxy:tunnel",
           "value": "wireguard"
         }
       ],
@@ -119,12 +119,12 @@
       "name": "worker",
       "properties": [
         {
-          "name": "valence:workload:kind",
+          "name": "epitaxy:workload:kind",
           "value": "Deployment"
         },
         {
-          "name": "valence:posture:digest",
-          "value": "sha256:5f19bf5a1376fb8268c2b67f0e51da6241bced40022d7d074f2a5a30d8159d29"
+          "name": "epitaxy:posture:digest",
+          "value": "sha256:ca6fffc5422dec718be3bb5dd27ae2b2a7e7f5ce2cf264cd21b3599b25d12d3e"
         }
       ],
       "type": "application"

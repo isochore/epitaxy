@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Limits of the operator that RBAC cannot express, because RBAC knows no name on create and no type
 # of a Secret. Without them, the operator could register an API server for any API group, read the token
-# of each ServiceAccount in valence-system, change the Helm release that a rollback applies, and take the
+# of each ServiceAccount in epitaxy-system, change the Helm release that a rollback applies, and take the
 # traffic of the whole cluster to an address with the externalIPs of a Service.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
-  name: valence-operator
+  name: epitaxy-operator
 spec:
   failurePolicy: Fail
   matchConstraints:
@@ -25,13 +25,13 @@ spec:
       operations: ["CREATE", "UPDATE", "DELETE"]
   matchConditions:
   - name: operator
-    expression: request.userInfo.username == 'system:serviceaccount:valence-system:valence-operator'
+    expression: request.userInfo.username == 'system:serviceaccount:epitaxy-system:epitaxy-operator'
   validations:
   - expression: >-
       request.resource.resource != 'apiservices'
-      || (object.metadata.name == 'v1alpha1.canary.agility.valence.isochore.github.io'
-          && object.spec.group == 'canary.agility.valence.isochore.github.io'
-          && has(object.spec.service) && object.spec.service.namespace == 'valence-system' && object.spec.service.name == 'valence-operator')
+      || (object.metadata.name == 'v1alpha1.canary.agility.epitaxy.isochore.github.io'
+          && object.spec.group == 'canary.agility.epitaxy.isochore.github.io'
+          && has(object.spec.service) && object.spec.service.namespace == 'epitaxy-system' && object.spec.service.name == 'epitaxy-operator')
     message: the operator can create only the canary APIService of the serving certificate rotation
     reason: Forbidden
   - expression: >-
@@ -47,14 +47,14 @@ spec:
     reason: Forbidden
   - expression: >-
       request.resource.resource != 'clustertrustbundles'
-      || request.name.startsWith('valence.isochore.github.io:workload:')
+      || request.name.startsWith('epitaxy.isochore.github.io:workload:')
     message: the operator can write only the ClusterTrustBundles of its own signer
     reason: Forbidden
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
 metadata:
-  name: valence-operator
+  name: epitaxy-operator
 spec:
-  policyName: valence-operator
+  policyName: epitaxy-operator
   validationActions: ["Deny"]

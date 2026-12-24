@@ -108,7 +108,7 @@ impl TestCa {
         params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
         params
             .distinguished_name
-            .push(rcgen::DnType::CommonName, "valence test CA");
+            .push(rcgen::DnType::CommonName, "epitaxy test CA");
         let key = KeyPair::generate_for(alg).unwrap();
         let pem = params.self_signed(&key).unwrap().pem();
         let key_pem = key.serialize_pem();
@@ -239,7 +239,7 @@ impl FakeOperator {
             )
         });
         let tls_ca = TestCa::new(&rcgen::PKCS_ECDSA_P256_SHA256);
-        let server_name = "valence-operator.valence-system.svc".to_owned();
+        let server_name = "epitaxy-operator.epitaxy-system.svc".to_owned();
         let (crt, key) = tls_ca.server(&server_name);
         let ca_file = write(dir, "operator-ca.crt", &tls_ca.pem);
         let (crt, key) = (
@@ -457,7 +457,7 @@ pub fn digest(n: u8) -> Vec<u8> {
 }
 
 pub fn plan(policy: (&str, &str), canary: CredentialSlot) -> SdsResourcePlan {
-    let name = |c: &str| format!("valence/{}/{}/{c}", policy.0, policy.1);
+    let name = |c: &str| format!("epitaxy/{}/{}/{c}", policy.0, policy.1);
     SdsResourcePlan {
         resources: vec![
             SdsResource {

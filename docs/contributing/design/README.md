@@ -1,4 +1,4 @@
-# Design of Valence
+# Design of Epitaxy
 
 These pages are for a person who changes the code. They record the reasons and the invariants that the code does not show.
 Read [Architecture](../../concepts/architecture.md) first: it lists the components, the connections and the effect of a component that stops.
@@ -18,7 +18,7 @@ Types, limits and field names are in the code and in the [reference pages](../..
 | :--- | :--- |
 | `api/` | The Go types of the two API groups, and `api/registry` with the algorithm table |
 | `bpf/` | The eBPF programs. `abi.h` is shared with user space, and `tls.h` holds the parser. |
-| `charts/valence/` | The Helm chart. `files/` is generated. |
+| `charts/epitaxy/` | The Helm chart. `files/` is generated. |
 | `cmd/` | The `main` packages of the two Go binaries |
 | `config/` | Generated CRDs and RBAC, and the samples |
 | `crates/wire` | Parsers for TLS, QUIC, SSH and X.509, without I/O |
@@ -74,6 +74,6 @@ The Rust binaries parse untrusted input or hold the private keys of workloads. T
 | Decision | Alternative | Reason |
 | :--- | :--- | :--- |
 | CRDs are templates with the policy `keep` | The `crds/` directory, or a second chart | Helm never updates `crds/`, and a user can forget a second chart. `keep` protects the objects at an uninstall. |
-| The namespace is always `valence-system` | A free choice | Token audiences, certificate names and the protected list contain it. The chart refuses another namespace. |
+| The namespace is always `epitaxy-system` | A free choice | Token audiences, certificate names and the protected list contain it. The chart refuses another namespace. |
 | `registry.json` is the only algorithm table | A table for each language | The probe, the engine and the sunset webhook must give one answer for one codepoint. |
 | A hook Job creates the signing key | A key in the values, or a Helm `lookup` | The key never enters the release Secret. |

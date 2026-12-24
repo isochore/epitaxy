@@ -7,14 +7,14 @@ The constants are in `bpf/tls.h`, `bpf/sensor.bpf.c` and `bpf/abi.h`. This page 
 
 | Program | Hook | Job |
 | :--- | :--- | :--- |
-| `valence_sockops` | `sock_ops` | The state changes and retransmissions of a socket |
-| `valence_ingress`, `valence_egress` | `cgroup_skb` | The packets of a socket, and the guard |
+| `epitaxy_sockops` | `sock_ops` | The state changes and retransmissions of a socket |
+| `epitaxy_ingress`, `epitaxy_egress` | `cgroup_skb` | The packets of a socket, and the guard |
 | Programs in `bpf/uprobe.bpf.c` | `uprobe_multi` | Certificates in TLS libraries, only in deep discovery |
 
 The three sensor programs attach to the root cgroup with BPF links in multi-attach mode, so programs of a CNI continue to run.
-The loader pins the links and the maps below `/sys/fs/bpf/valence`. Three rules follow.
+The loader pins the links and the maps below `/sys/fs/bpf/epitaxy`. Three rules follow.
 
-- The hooks continue after the probe exits. An upgrade replaces the program behind a pinned link, so no packet passes without a hook. After an uninstall, `valence-probe --detach` runs on each node and removes the pins. The kernel then detaches the programs.
+- The hooks continue after the probe exits. An upgrade replaces the program behind a pinned link, so no packet passes without a hook. After an uninstall, `epitaxy-probe --detach` runs on each node and removes the pins. The kernel then detaches the programs.
 - The map directory has the ABI version in its name. A layout change needs a new version. The loader removes the maps of other versions.
 - The loader clears old entries of `cgroup_skip`. Otherwise the entries of earlier probe pods fill the pinned map.
 
@@ -22,7 +22,7 @@ The loader pins the links and the maps below `/sys/fs/bpf/valence`. Three rules 
 
 ## Connection storage
 
-Each socket with a handshake has one `struct valence_conn` in `SK_STORAGE`. The kernel frees it with the socket, so an entry cannot leak and no table can fill.
+Each socket with a handshake has one `struct epitaxy_conn` in `SK_STORAGE`. The kernel frees it with the socket, so an entry cannot leak and no table can fill.
 
 Creation is the expensive step, and most packets belong to bulk transfers. The path is therefore ordered by cost:
 
@@ -83,7 +83,7 @@ A Finished record has at least 45 bytes, and an empty client Certificate has 25 
 - Two hooks can decide at the same time. An atomic OR of the decided flag selects one owner, and only the owner writes the outcome.
 - When the ring buffer is full, the owner keeps a pending flag. The next hook of the socket tries again.
 
-At a close without a decision, `vl_close` uses this order. Before a ServerHello, a guarded connection first uses a client alert, and then a stop of a cursor.
+At a close without a decision, `ep_close` uses this order. Before a ServerHello, a guarded connection first uses a client alert, and then a stop of a cursor.
 
 1. The protocol is not TLS: unknown.
 2. No ServerHello, or not TLS 1.3: closed.
@@ -145,7 +145,7 @@ The guard needs the position of the first server byte, so the storage must exist
 Other listeners pay one lookup in the strict map for each packet, and other connections pay nothing for each packet.
 A socket from before the minimum has no entry. It gets its storage from a ClientHello, with the present send position of the socket.
 
-`guard` in `struct valence_conn` has the state:
+`guard` in `struct epitaxy_conn` has the state:
 
 | State | Server bytes | A stop of the parser |
 | :--- | :--- | :--- |
@@ -169,7 +169,7 @@ Three rules protect other traffic:
 
 - The probe writes the strict map only after both watches (pods and policies) are complete. An incomplete list could remove or add a minimum.
 - Protected namespaces never get a minimum.
-- A policy applies only to pods with the canary label and the annotation `valence.isochore.github.io/injected`. A pod without the injected configuration would lose all connections.
+- A policy applies only to pods with the canary label and the annotation `epitaxy.isochore.github.io/injected`. A pod without the injected configuration would lose all connections.
 
 The map is pinned. The guard continues while the probe is down, with the last known minimum.
 
@@ -183,12 +183,12 @@ The code has a form that looks unusual for these reasons:
 | No `bpf_loop`, no kfunc, no open-coded iterator | Linux 5.15 does not have them |
 | The object uses BPF v2 instructions | The compiler otherwise puts two 32-bit spills in one stack slot, which the verifier rejects without `CAP_PERFMON` |
 | `atomic_fetch_or` is an encoded instruction | For BPF v2, clang has no 32-bit atomic operations |
-| Each field of `vl_pkt` has 8 bytes and one store | Before Linux 6.9, a second store to a slot is rejected without `CAP_PERFMON` |
-| `VL_CLAMP` and `VL_ADVANCE` are assembly | Linux 5.15 loses the bounds of a value after a 32-bit copy |
+| Each field of `ep_pkt` has 8 bytes and one store | Before Linux 6.9, a second store to a slot is rejected without `CAP_PERFMON` |
+| `EP_CLAMP` and `EP_ADVANCE` are assembly | Linux 5.15 loses the bounds of a value after a 32-bit copy |
 | The record parser is a global function in an unrolled loop | The verifier checks a global function once and not at each of the 64 calls |
 | The storage is looked up a second time | On the path of other protocols, the first pointer is a constant 0. The verifier follows this path past the protocol test. |
 
-A caller must not read stack memory after it passed the memory to a global function. `vl_btf_anchor` has no function at run time. It keeps the types in the BTF data for the generated Rust code.
+A caller must not read stack memory after it passed the memory to a global function. `ep_btf_anchor` has no function at run time. It keeps the types in the BTF data for the generated Rust code.
 
 `verifier_cost` in `test/bpf/net.rs` limits the number of verified instructions. When a change exceeds it, first look for a loop that the verifier cannot prune, and raise the limit only after a review.
 A load on 5.15 and 6.1 is part of each change: `hack/test-kernels.sh` runs the unit suite there.
@@ -245,8 +245,8 @@ The cohort hash must be the same as in Envoy: XXH64 of the address text with the
 
 `BPF_PROG_TEST_RUN` creates a new socket for each run. Storage does not survive between two runs, and `sock_ops` has no test run. Three seams make the code testable:
 
-- The parsers take a `struct valence_conn *` and do not look up the storage. `test/bpf/test.bpf.c` includes the production source and passes state from an array map.
-- `tls.h` gets its helpers (`vl_load`, `vl_now`, `vl_cnt`, `vl_group_class`) from the file that includes it. `fuzz_tls.c` compiles the same parser for user space.
+- The parsers take a `struct epitaxy_conn *` and do not look up the storage. `test/bpf/test.bpf.c` includes the production source and passes state from an array map.
+- `tls.h` gets its helpers (`ep_load`, `ep_now`, `ep_cnt`, `ep_group_class`) from the file that includes it. `fuzz_tls.c` compiles the same parser for user space.
 - A test run holds one page of data. The limits for chunks and for GSO packets need real sockets, so `net.rs` tests them.
 
 `production_load` in `unit.rs` loads the real object with the real capabilities. A test with all capabilities does not find the errors in the table above.

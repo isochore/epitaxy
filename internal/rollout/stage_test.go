@@ -13,9 +13,9 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
-	"github.com/isochore/valence/internal/breaker"
-	agilityv1 "github.com/isochore/valence/proto/valence/agility/v1"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/breaker"
+	agilityv1 "github.com/isochore/epitaxy/proto/epitaxy/agility/v1"
 )
 
 func TestCanaryReplicas(t *testing.T) {
@@ -275,7 +275,7 @@ func TestAdvance(t *testing.T) {
 	t.Run("a step waits while the cohorts or the canary configuration are not real", func(t *testing.T) {
 		for reason, set := range map[string]func(*Observation){
 			ReasonProxyProtocol:     func(o *Observation) { o.ProxyProtocol = "shop/edge" },
-			ReasonCanaryNotInjected: func(o *Observation) { o.UninjectedCanary = []string{"web-valence-canary-0"} },
+			ReasonCanaryNotInjected: func(o *Observation) { o.UninjectedCanary = []string{"web-epitaxy-canary-0"} },
 		} {
 			p := base(HybridCanary, 1)
 			o := soaked

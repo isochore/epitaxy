@@ -24,8 +24,8 @@ use crate::keys::{KeyAlg, SlotKey};
 use crate::sync::Uplink;
 use crate::{files, metrics, mount, sds, stek};
 
-pub const TELEMETRY_RESOURCE: &str = "valence/telemetry-client";
-pub const TELEMETRY_TRUST_RESOURCE: &str = "valence/telemetry-trust";
+pub const TELEMETRY_RESOURCE: &str = "epitaxy/telemetry-client";
+pub const TELEMETRY_TRUST_RESOURCE: &str = "epitaxy/telemetry-trust";
 const MAX_CHAIN_BYTES: usize = 64 * 1024;
 const MAX_TRUST_BYTES: usize = 256 * 1024;
 const MAX_PODS: usize = 10_000;
@@ -83,7 +83,7 @@ impl PolicyKey {
     }
 
     pub fn resource(&self, suffix: &str) -> String {
-        format!("valence/{}/{}/{suffix}", self.namespace, self.name)
+        format!("epitaxy/{}/{}/{suffix}", self.namespace, self.name)
     }
 }
 
@@ -1230,7 +1230,7 @@ fn render(
                     TELEMETRY_RESOURCE.into(),
                     sds::tls_certificate(TELEMETRY_RESOURCE, &c.chain, &c.key.private_key_pem()),
                 );
-                // The trust bundle of this slot is the Valence internal CA, for the engine.
+                // The trust bundle of this slot is the Epitaxy internal CA, for the engine.
                 out.insert(
                     TELEMETRY_TRUST_RESOURCE.into(),
                     sds::validation_context(TELEMETRY_TRUST_RESOURCE, &c.trust),

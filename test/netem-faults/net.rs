@@ -22,7 +22,7 @@ use probe::cluster::Pod;
 use proto::agility::v1::{FlowCryptoSummary, Role};
 use rig::{Rig, T, brief, check, handshakes, pod, sh, sum, until};
 
-const NAME: &str = "valence-faults";
+const NAME: &str = "epitaxy-faults";
 const ADDR_S: &str = "10.234.2.2";
 const CLIENT: &str = "11111111-2222-4333-8444-0000000000ff";
 /// Limits of check PathMss: the defaults of `--preflight-min-mss` and
@@ -169,7 +169,7 @@ impl Node {
              -CA m-ca.pem -CAkey ca-k.pem -addext subjectAltName=DNS:server.test -addext basicConstraints=critical,CA:FALSE && \
              cat m-ca.pem >>m.pem; }} 2>/dev/null"
         ))?;
-        let peer = std::env::var("VALENCE_GOPEER").map_err(|_| "VALENCE_GOPEER is not set")?;
+        let peer = std::env::var("EPITAXY_GOPEER").map_err(|_| "EPITAXY_GOPEER is not set")?;
         for (i, c) in CASES.iter().enumerate() {
             let (crt, key) = if c.mldsa {
                 (format!("{d}/m.pem"), format!("{d}/m.key"))

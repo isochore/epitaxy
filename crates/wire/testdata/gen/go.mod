@@ -1,4 +1,4 @@
-module github.com/isochore/valence/crates/wire/testdata/gen
+module github.com/isochore/epitaxy/crates/wire/testdata/gen
 
 go 1.27
 

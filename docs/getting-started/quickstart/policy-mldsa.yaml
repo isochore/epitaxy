@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-# Moves Deployment shop to hybrid key exchange and then to an ML-DSA certificate. Valence issues both
+# Moves Deployment shop to hybrid key exchange and then to an ML-DSA certificate. Epitaxy issues both
 # certificates of the pods. The short times suit a demonstration only.
-apiVersion: valence.isochore.github.io/v1alpha1
+apiVersion: epitaxy.isochore.github.io/v1alpha1
 kind: CryptoMigrationPolicy
 metadata: {name: shop, namespace: shop}
 spec:
@@ -11,7 +11,7 @@ spec:
     targetSignatureAlgorithm: ML-DSA-65
     preferredTlsGroups: [X25519MLKEM768]
   credentialBindings:
-    deliveryMode: ValenceCsiEphemeral
+    deliveryMode: EpitaxyCsiEphemeral
     pqcIssuerRef: {name: pqc-ca, kind: ClusterIssuer, group: cert-manager.io}
     classicalFallbackIssuerRef: {name: classical-ca, kind: ClusterIssuer, group: cert-manager.io}
   rolloutStrategy:

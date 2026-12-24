@@ -22,10 +22,10 @@ func baseConfig() Config {
 			Name:   "payments/edge/https",
 			Chains: []Chain{{Name: "payments/edge/https", Hostname: "pay.example.com", Target: true}},
 		}},
-		BaselineSecret: "valence/payments/gw/baseline",
+		BaselineSecret: "epitaxy/payments/gw/baseline",
 		Seed:           0x9e3779b97f4a7c15,
-		SDSURL:         "unix:///var/run/valence/sds/sds.sock",
-		TelemetryHost:  "valence-cbom-engine.valence-system.svc",
+		SDSURL:         "unix:///var/run/epitaxy/sds/sds.sock",
+		TelemetryHost:  "epitaxy-cbom-engine.epitaxy-system.svc",
 		TelemetryPort:  4317,
 	}
 }
@@ -124,7 +124,7 @@ func TestEnvoyPatchPolicyRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := json.Marshal(u.Object)
-	for _, s := range []string{"filter_chain_matcher", "consistent_hashing", "valence-canary-"} {
+	for _, s := range []string{"filter_chain_matcher", "consistent_hashing", "epitaxy-canary-"} {
 		if strings.Contains(string(b), s) {
 			t.Errorf("weight 0 patch contains %q", s)
 		}
@@ -137,7 +137,7 @@ func TestEnvoyPatchPolicyRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ = json.Marshal(u.Object)
-	for _, s := range []string{"tls_certificate_sds_secret_configs/0", "valence/payments/gw/", SDSClusterName(c.SDSURL)} {
+	for _, s := range []string{"tls_certificate_sds_secret_configs/0", "epitaxy/payments/gw/", SDSClusterName(c.SDSURL)} {
 		if strings.Contains(string(b), s) {
 			t.Errorf("the patch of an existing certificate contains %q", s)
 		}
@@ -160,8 +160,8 @@ func TestEnvoyPatchPolicyRules(t *testing.T) {
 
 func TestSDSClusterName(t *testing.T) {
 	// Envoy Gateway v1.10.1 internal/xds/translator/sds_test.go names this socket so.
-	got := SDSClusterName("unix:///var/run/valence/sds/sds.sock")
-	if !strings.HasPrefix(got, "sds_var_run_valence_sds_sds.sock_") || len(got) != len("sds_var_run_valence_sds_sds.sock_")+32 {
+	got := SDSClusterName("unix:///var/run/epitaxy/sds/sds.sock")
+	if !strings.HasPrefix(got, "sds_var_run_epitaxy_sds_sds.sock_") || len(got) != len("sds_var_run_epitaxy_sds_sds.sock_")+32 {
 		t.Fatalf("SDSClusterName = %q", got)
 	}
 }

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Native pods with kubelet-generated keys. The FIPS mode needs a group with the ECDHE secret first.
-apiVersion: valence.isochore.github.io/v1alpha1
+apiVersion: epitaxy.isochore.github.io/v1alpha1
 kind: CryptoMigrationPolicy
 metadata:
   name: ledger
@@ -15,7 +15,7 @@ spec:
     targetSignatureAlgorithm: ML-DSA-44
   credentialBindings:
     deliveryMode: ControlPlanePodCertificateRequest
-    # The signer valence.isochore.github.io/workload issues the pod certificates from these issuers.
+    # The signer epitaxy.isochore.github.io/workload issues the pod certificates from these issuers.
     pqcIssuerRef:
       name: mldsa44-ca
       kind: ClusterIssuer

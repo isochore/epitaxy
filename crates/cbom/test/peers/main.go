@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Command peers drives valence-cbom-engine in the kind test with the real protobuf contracts:
+// Command peers drives epitaxy-cbom-engine in the kind test with the real protobuf contracts:
 // a probe that reports flows with its bound token, an Envoy access logger with a client
 // certificate, and the operator's CohortFeed client with its breaker window.
 package main
@@ -27,28 +27,28 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/isochore/valence/internal/breaker"
-	"github.com/isochore/valence/internal/channel"
-	"github.com/isochore/valence/internal/cohortfeed"
-	agilityv1 "github.com/isochore/valence/proto/valence/agility/v1"
+	"github.com/isochore/epitaxy/internal/breaker"
+	"github.com/isochore/epitaxy/internal/channel"
+	"github.com/isochore/epitaxy/internal/cohortfeed"
+	agilityv1 "github.com/isochore/epitaxy/proto/epitaxy/agility/v1"
 )
 
-const engineName = "valence-cbom-engine.valence-system.svc"
+const engineName = "epitaxy-cbom-engine.epitaxy-system.svc"
 
 var (
 	addr     = flag.String("addr", engineName+":8443", "engine address")
-	caFile   = flag.String("ca", "/etc/valence/ca/ca.crt", "internal CA")
-	token    = flag.String("token", "/var/run/secrets/valence/engine/token", "projected token, audience valence-cbom-engine")
+	caFile   = flag.String("ca", "/etc/epitaxy/ca/ca.crt", "internal CA")
+	token    = flag.String("token", "/var/run/secrets/epitaxy/engine/token", "projected token, audience epitaxy-cbom-engine")
 	node     = flag.String("node", os.Getenv("NODE_NAME"), "node name in the batches")
 	peer     = flag.String("peer", "", "peer_identity of the flows: <namespace>/<pod>")
 	seconds  = flag.Int("seconds", 20, "how long to report")
 	group    = flag.String("group", "X25519MLKEM768", "downstream TLS group of the access log records")
-	chain    = flag.String("chain", "valence-canary-gw-0", "filter chain name of the records")
+	chain    = flag.String("chain", "epitaxy-canary-gw-0", "filter chain name of the records")
 	connPfx  = flag.String("conn", "a", "connection ID prefix")
 	peerSAN  = flag.String("peer-san", "spiffe://cluster.local/ns/payments/sa/checkout", "downstream peer URI SAN of the access log records")
 	count    = flag.Int("count", 20, "access log records")
-	certFile = flag.String("cert", "/etc/valence/telemetry/tls.crt", "telemetry client certificate")
-	keyFile  = flag.String("key", "/etc/valence/telemetry/tls.key", "telemetry client key")
+	certFile = flag.String("cert", "/etc/epitaxy/telemetry/tls.crt", "telemetry client certificate")
+	keyFile  = flag.String("key", "/etc/epitaxy/telemetry/tls.key", "telemetry client key")
 	noCert   = flag.Bool("no-cert", false, "send without a client certificate")
 	loop     = flag.Bool("loop", false, "send the records every 2 s until stopped")
 	failing  = flag.Bool("expect-fail", false, "succeed only when the engine refuses the export")
@@ -196,7 +196,7 @@ func probeOtherNode(ctx context.Context) error {
 }
 
 func attr(k, v string) *common.KeyValue {
-	return &common.KeyValue{Key: "valence." + k, Value: &common.AnyValue{Value: &common.AnyValue_StringValue{StringValue: v}}}
+	return &common.KeyValue{Key: "epitaxy." + k, Value: &common.AnyValue{Value: &common.AnyValue_StringValue{StringValue: v}}}
 }
 
 func otlp(ctx context.Context) error {

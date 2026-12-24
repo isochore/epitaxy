@@ -16,7 +16,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
 )
 
 // TestInventoryOnly installs only the inventory in a cluster that has neither cert-manager nor a
@@ -26,7 +26,7 @@ func TestInventoryOnly(t *testing.T) {
 	platform := connect(t)
 	install := func(args ...string) error {
 		_, err := run(nil, "helm", append([]string{
-			"upgrade", "--install", "valence", chart, "--namespace", system, "--create-namespace", "--wait", "--timeout", "5m",
+			"upgrade", "--install", "epitaxy", chart, "--namespace", system, "--create-namespace", "--wait", "--timeout", "5m",
 			"--values", imageVals, "--set=inventoryOnly=true", "--set=engine.extraArgs={--summary-interval=5s,--summary-window=1m}",
 		}, args...)...)
 		return err
@@ -58,7 +58,7 @@ func TestInventoryOnly(t *testing.T) {
 	})
 	t.Logf("\n%s", c.kubectl(t, "get", "workloadcryptosummaries", "-n", c.ns))
 
-	policy := `{"apiVersion": "valence.isochore.github.io/v1alpha1", "kind": "CryptoMigrationPolicy", "metadata": {"name": "server", "namespace": "` + c.ns + `"}}`
+	policy := `{"apiVersion": "epitaxy.isochore.github.io/v1alpha1", "kind": "CryptoMigrationPolicy", "metadata": {"name": "server", "namespace": "` + c.ns + `"}}`
 	if _, err := run([]byte(policy), "kubectl", "apply", "-f", "-"); err == nil || !strings.Contains(err.Error(), `no matches for kind "CryptoMigrationPolicy"`) {
 		t.Errorf("a policy that nothing acts on: got %v", err)
 	}
@@ -67,14 +67,14 @@ func TestInventoryOnly(t *testing.T) {
 	// gone, and the probes must accept the new certificate.
 	c.kubectl(t, "scale", "deployment/classical", "-n", c.ns, "--replicas=0")
 	c.kubectl(t, "wait", "--for=delete", "pod", "-l", "app=classical", "-n", c.ns, "--timeout=60s")
-	const engine = "app.kubernetes.io/name=valence-cbom-engine"
-	c.kubectl(t, "delete", "secret", "valence-cbom-engine-tls", "-n", system)
+	const engine = "app.kubernetes.io/name=epitaxy-cbom-engine"
+	c.kubectl(t, "delete", "secret", "epitaxy-cbom-engine-tls", "-n", system)
 	if err := install(); err != nil {
 		t.Fatal(err)
 	}
 	c.kubectl(t, "delete", "pod", "-n", system, "-l", engine)
 	restarted := time.Now()
-	c.rolledOut(t, system, "deployment/valence-cbom-engine")
+	c.rolledOut(t, system, "deployment/epitaxy-cbom-engine")
 	eventually(t, 4*time.Minute, "flows with the new certificate, and the caller of before", func() error {
 		s, err := summary()
 		if err != nil {
@@ -89,7 +89,7 @@ func TestInventoryOnly(t *testing.T) {
 		return nil
 	})
 	absent := regexp.MustCompile(`"level":"(WARN|ERROR)".*(agent|polic|discovery)`)
-	for _, app := range []string{engine, "app.kubernetes.io/name=valence-probe"} {
+	for _, app := range []string{engine, "app.kubernetes.io/name=epitaxy-probe"} {
 		for line := range strings.Lines(c.kubectl(t, "logs", "-n", system, "-l", app, "--tail=-1")) {
 			if absent.MatchString(line) {
 				t.Errorf("%s: %s", app, line)
@@ -106,12 +106,12 @@ func TestInventoryOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	if minor < 36 {
-		if err := install("--set=inventoryOnly=false,cbom.ociRepository=registry.example.com/valence"); err == nil || !strings.Contains(err.Error(), "needs Kubernetes 1.36") {
+		if err := install("--set=inventoryOnly=false,cbom.ociRepository=registry.example.com/epitaxy"); err == nil || !strings.Contains(err.Error(), "needs Kubernetes 1.36") {
 			t.Errorf("the full installation on Kubernetes 1.%d: got %v", minor, err)
 		}
 		silentNode(t, c, summary)
 		c.probePins(t, true)
-		helm(t, "uninstall", "valence", "--namespace", system, "--wait", "--timeout", "5m")
+		helm(t, "uninstall", "epitaxy", "--namespace", system, "--wait", "--timeout", "5m")
 		c.probePins(t, false)
 		return
 	}
@@ -139,8 +139,8 @@ func silentNode(t *testing.T, c *cluster, summary func() (v1alpha1.WorkloadCrypt
 	}
 	node := c.kubectl(t, "get", "pod", "-n", c.ns, "-l", "app=server", "-o", "jsonpath={.items[0].spec.nodeName}")
 	selector := func(op string) {
-		c.kubectl(t, "patch", "daemonset", "valence-probe", "-n", system, "--type=json",
-			`-p=[{"op": "`+op+`", "path": "/spec/template/spec/nodeSelector/valence-e2e~1none", "value": "true"}]`)
+		c.kubectl(t, "patch", "daemonset", "epitaxy-probe", "-n", system, "--type=json",
+			`-p=[{"op": "`+op+`", "path": "/spec/template/spec/nodeSelector/epitaxy-e2e~1none", "value": "true"}]`)
 	}
 	selector("add")
 	evidence("the summary names the silent node", func(e *v1alpha1.CallerEvidence) bool { return slices.Contains(e.UnobservedNodes, node) })

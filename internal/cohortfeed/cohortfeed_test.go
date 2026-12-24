@@ -18,9 +18,9 @@ import (
 	"google.golang.org/grpc/status"
 	"sigs.k8s.io/controller-runtime/pkg/certwatcher"
 
-	"github.com/isochore/valence/internal/channel"
-	"github.com/isochore/valence/internal/testenv"
-	agilityv1 "github.com/isochore/valence/proto/valence/agility/v1"
+	"github.com/isochore/epitaxy/internal/channel"
+	"github.com/isochore/epitaxy/internal/testenv"
+	agilityv1 "github.com/isochore/epitaxy/proto/epitaxy/agility/v1"
 )
 
 // leaderAfter rejects the first Watch calls with UNAVAILABLE, as a follower does, then streams.

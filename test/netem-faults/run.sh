@@ -16,10 +16,10 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 net() {
-	sudo VALENCE_GOPEER="$work/gopeer" RUST_LOG="${RUST_LOG:-warn}" "$net" ${case:+"$case"}
+	sudo EPITAXY_GOPEER="$work/gopeer" RUST_LOG="${RUST_LOG:-warn}" "$net" ${case:+"$case"}
 }
 attacks() {
-	VALENCE_ATTACK_TRAFFIC=$traffic go test -tags faults -count=1 -timeout 20m ${case:+-run "$case"} ./test/netem-faults
+	EPITAXY_ATTACK_TRAFFIC=$traffic go test -tags faults -count=1 -timeout 20m ${case:+-run "$case"} ./test/netem-faults
 }
 drain() {
 	crates/credential-agent/test/root-test.sh --test envoy -- --ignored --nocapture resumption_falls

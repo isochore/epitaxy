@@ -3,7 +3,7 @@
 # TLS interoperability
 
 These tables show which TLS implementations work together with post-quantum key exchange and
-authentication. `make interop` measures every cell with a real handshake, and checks that `valence-probe`
+authentication. `make interop` measures every cell with a real handshake, and checks that `epitaxy-probe`
 reports the same version, group and outcome as the two peers. The run fails when a result changes.
 
 A failed handshake shows how it ended: the side that sent a TLS alert and the alert number, or

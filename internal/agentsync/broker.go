@@ -34,9 +34,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
-	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
-	"github.com/isochore/valence/internal/composite"
-	agilityv1 "github.com/isochore/valence/proto/valence/agility/v1"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/composite"
+	agilityv1 "github.com/isochore/epitaxy/proto/epitaxy/agility/v1"
 )
 
 const (
@@ -45,9 +45,9 @@ const (
 	certDuration  = "24h"
 	issueTimeout  = 5 * time.Minute
 	podUIDIndex   = "metadata.uid"
-	annotationPod = "valence.isochore.github.io/pod-uid"
-	annotationSlt = "valence.isochore.github.io/slot"
-	annotationPol = "valence.isochore.github.io/policy"
+	annotationPod = "epitaxy.isochore.github.io/pod-uid"
+	annotationSlt = "epitaxy.isochore.github.io/slot"
+	annotationPol = "epitaxy.isochore.github.io/policy"
 )
 
 // CertificateRequestGVK is the cert-manager CertificateRequest kind.
@@ -61,7 +61,7 @@ func IndexPodsByUID(ctx context.Context, i client.FieldIndexer) error {
 }
 
 // SystemNamespace holds the internal CA issuer and the telemetry client CertificateRequests.
-const SystemNamespace = "valence-system"
+const SystemNamespace = "epitaxy-system"
 
 // Broker validates IssueRequest messages and brokers them to cert-manager.
 type Broker struct {
@@ -72,7 +72,7 @@ type Broker struct {
 	Protected     []string
 	// EnvoyGatewayNamespace is where the controller of Envoy Gateway runs the proxies of all Gateways.
 	EnvoyGatewayNamespace string
-	// InternalCA is the cert-manager issuer of the Valence internal CA in valence-system.
+	// InternalCA is the cert-manager issuer of the Epitaxy internal CA in epitaxy-system.
 	InternalCA *v1alpha1.ExternalIssuerReference
 }
 
@@ -172,7 +172,7 @@ func (b *Broker) issue(ctx context.Context, node string, req *agilityv1.IssueReq
 	mode := policy.Spec.CredentialBindings.DeliveryMode
 	// A proxy that keeps its own certificate needs only the one for its access log.
 	logOnly := mode == "ExistingCertificate" && telemetry && policy.Spec.RolloutStrategy.ExecutionMode == "DownstreamListenerWeighted"
-	if mode != "EnvoySds" && mode != "ValenceCsiEphemeral" && !logOnly {
+	if mode != "EnvoySds" && mode != "EpitaxyCsiEphemeral" && !logOnly {
 		return fmt.Errorf("policy delivery mode %s does not broker certificates", mode)
 	}
 	want, err := b.Identities(ctx, policy, pod)
@@ -180,7 +180,7 @@ func (b *Broker) issue(ctx context.Context, node string, req *agilityv1.IssueReq
 		return err
 	}
 	// The CertificateRequest lives where its issuer can sign: the pod namespace,
-	// the policy namespace for Envoy pods of a Gateway, and valence-system for
+	// the policy namespace for Envoy pods of a Gateway, and epitaxy-system for
 	// the telemetry client certificate of the internal CA.
 	namespace, issuer := pod.Namespace, (*v1alpha1.ExternalIssuerReference)(nil)
 	switch {
@@ -295,8 +295,8 @@ func (b *Broker) Identities(ctx context.Context, p *v1alpha1.CryptoMigrationPoli
 			// During a weighted rollout the operator narrows the Service to the baseline pods. The
 			// gateway still verifies the name of that Service on the canary pods.
 			sel := maps.Clone(s.Spec.Selector)
-			if sel["valence.isochore.github.io/cohort"] == "baseline" {
-				delete(sel, "valence.isochore.github.io/cohort")
+			if sel["epitaxy.isochore.github.io/cohort"] == "baseline" {
+				delete(sel, "epitaxy.isochore.github.io/cohort")
 			}
 			if len(sel) > 0 && labels.SelectorFromSet(sel).Matches(labels.Set(pod.Labels)) {
 				id.DNS = append(id.DNS, s.Name+"."+s.Namespace+".svc", s.Name+"."+s.Namespace+".svc."+b.ClusterDomain)
@@ -451,7 +451,7 @@ func annotationSlot(s agilityv1.CredentialSlot) string {
 	return "classical"
 }
 
-// IssuerRefObject is the cert-manager issuerRef of a Valence issuer reference.
+// IssuerRefObject is the cert-manager issuerRef of an Epitaxy issuer reference.
 func IssuerRefObject(ref *v1alpha1.ExternalIssuerReference) map[string]any {
 	kind, group := ref.Kind, ref.Group
 	if kind == "" {
@@ -467,7 +467,7 @@ func certificateRequest(namespace string, pod *corev1.Pod, p *v1alpha1.CryptoMig
 	h := sha256.New()
 	_, _ = fmt.Fprintf(h, "%s\x00%s\x00", pod.UID, annotationSlot(req.GetSlot()))
 	h.Write(csr.Raw)
-	name := "valence-" + hex.EncodeToString(h.Sum(nil))[:24]
+	name := "epitaxy-" + hex.EncodeToString(h.Sum(nil))[:24]
 	csrPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csr.Raw})
 	u := &unstructured.Unstructured{Object: map[string]any{
 		"spec": map[string]any{

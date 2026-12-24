@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Measures RSS and CPU of the probe DaemonSet in the kind cluster of the kind test
-# (VALENCE_KEEP_KIND=1): idle, at a fixed TLS 1.3 handshake rate, and with handshakes held open.
+# (EPITAXY_KEEP_KIND=1): idle, at a fixed TLS 1.3 handshake rate, and with handshakes held open.
 # Both ends of each connection are on the node, so the probe sees every connection twice.
 #   bench.sh [handshakes per second] [seconds] [held connections]
 set -euo pipefail
 rate=${1:-500} secs=${2:-60} held=${3:-5000}
-: "${PROBE_KIND_CLUSTER:=valence-probe-e2e}" "${PROBE_PEER_IMAGE:=valence-probe-peer:probe-e2e}"
+: "${PROBE_KIND_CLUSTER:=epitaxy-probe-e2e}" "${PROBE_PEER_IMAGE:=epitaxy-probe-peer:probe-e2e}"
 export KUBECONFIG="$HOME/.kube/$PROBE_KIND_CLUSTER"
 node=$PROBE_KIND_CLUSTER-control-plane ns=probe-bench
 
@@ -30,11 +30,11 @@ JSON
 	)" >/dev/null
 }
 ip() { kubectl -n "$ns" get pod "$1" -o 'jsonpath={.status.podIP}'; }
-pid=$(docker exec "$node" sh -c 'grep -lx valence-probe /proc/[0-9]*/comm' | head -1 | cut -d/ -f3)
-probe_ip=$(kubectl -n valence-system get pod -l app.kubernetes.io/name=valence-probe -o 'jsonpath={.items[0].status.podIP}')
+pid=$(docker exec "$node" sh -c 'grep -lx epitaxy-probe /proc/[0-9]*/comm' | head -1 | cut -d/ -f3)
+probe_ip=$(kubectl -n epitaxy-system get pod -l app.kubernetes.io/name=epitaxy-probe -o 'jsonpath={.items[0].status.podIP}')
 ticks() { docker exec "$node" cut -d' ' -f14,15 "/proc/$pid/stat" | tr ' ' + | xargs -I{} sh -c 'echo $(({}))'; }
 rss() { docker exec "$node" awk '/VmRSS|VmHWM/ {printf "%s %.1f MiB  ", $1, $2 / 1024}' "/proc/$pid/status"; }
-count() { docker exec "$node" curl -s "http://$probe_ip:9090/metrics" | awk '/^valence_tls_handshakes_total/ {n += $NF} END {print n + 0}'; }
+count() { docker exec "$node" curl -s "http://$probe_ip:9090/metrics" | awk '/^epitaxy_tls_handshakes_total/ {n += $NF} END {print n + 0}'; }
 measure() { # label seconds
 	local t0 c0 h0
 	c0=$(ticks) h0=$(count) t0=$(date +%s%N)
@@ -54,4 +54,4 @@ kubectl -n "$ns" logs load
 peer hold -mode hold -addr "$(ip server):8443" -count "$held" -duration 45s
 until kubectl -n "$ns" logs hold 2>/dev/null | grep holding; do sleep 1; done
 measure "$held connections held" 10
-docker exec "$node" curl -s "http://$probe_ip:9090/metrics" | grep -E '^valence_probe_(dropped|ringbuf|parser)' || true
+docker exec "$node" curl -s "http://$probe_ip:9090/metrics" | grep -E '^epitaxy_probe_(dropped|ringbuf|parser)' || true

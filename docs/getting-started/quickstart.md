@@ -1,6 +1,6 @@
 # Quickstart
 
-In this tutorial, you install Valence in a local kind cluster and look at the cryptography of a running service. Then you move the service to hybrid post-quantum key exchange.
+In this tutorial, you install Epitaxy in a local kind cluster and look at the cryptography of a running service. Then you move the service to hybrid post-quantum key exchange.
 No client loses a connection, and you see each step in the client log.
 
 No images are published, so the first step builds them from the source. The build is the longest part. The other steps need about 10 minutes.
@@ -22,17 +22,17 @@ make lima-shell
 ```sh
 make e2e-images E2E_TAG=quickstart
 
-export KUBECONFIG=$HOME/.kube/valence-quickstart
+export KUBECONFIG=$HOME/.kube/epitaxy-quickstart
 export KIND_NODE_IMAGE=kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
-hack/e2e-kind.sh up valence-quickstart $KUBECONFIG
+hack/e2e-kind.sh up epitaxy-quickstart $KUBECONFIG
 hack/e2e-images.sh localhost:5001 quickstart
 ```
 
 The cluster has four nodes with Kubernetes 1.37, and an image registry at `localhost:5001`. The last command pushes the images and writes the file `bin/e2e-images.yaml` with their digests.
 
-## 2. Install what Valence needs
+## 2. Install what Epitaxy needs
 
-Valence needs cert-manager and an OCI registry with HTTPS. The file `platform.yaml` creates two certificate authorities and a registry inside the cluster.
+Epitaxy needs cert-manager and an OCI registry with HTTPS. The file `platform.yaml` creates two certificate authorities and a registry inside the cluster.
 
 ```sh
 helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager --version v1.22.0 \
@@ -46,20 +46,20 @@ kubectl wait --for=condition=Ready clusterissuer/classical-ca clusterissuer/pqc-
 kubectl -n registry rollout status deployment/registry --timeout=2m
 ```
 
-Give Valence the CA of the registry:
+Give Epitaxy the CA of the registry:
 
 ```sh
 kubectl -n cert-manager get secret classical-ca -o jsonpath='{.data.tls\.crt}' | base64 -d > ca.crt
-kubectl create namespace valence-system
-kubectl -n valence-system create configmap valence-cbom-registry-ca --from-file=ca.crt
+kubectl create namespace epitaxy-system
+kubectl -n epitaxy-system create configmap epitaxy-cbom-registry-ca --from-file=ca.crt
 ```
 
-## 3. Install Valence
+## 3. Install Epitaxy
 
 ```sh
-helm upgrade --install valence charts/valence --namespace valence-system --wait --timeout 10m \
+helm upgrade --install epitaxy charts/epitaxy --namespace epitaxy-system --wait --timeout 10m \
   --values bin/e2e-images.yaml --values docs/getting-started/quickstart/values.yaml
-kubectl wait --for=condition=Available apiservice/v1alpha1.agility.valence.isochore.github.io --timeout=5m
+kubectl wait --for=condition=Available apiservice/v1alpha1.agility.epitaxy.isochore.github.io --timeout=5m
 ```
 
 ## 4. Start a service with classical TLS
@@ -83,7 +83,7 @@ All 15 handshakes used `X25519`. A quantum computer can decrypt a recording of t
 
 ## 5. Look at the inventory
 
-You did not configure anything for the shop. Valence observes all workloads. Wait about one minute:
+You did not configure anything for the shop. Epitaxy observes all workloads. Wait about one minute:
 
 ```sh
 kubectl get workloadcryptosummaries,livecboms -n shop
@@ -91,11 +91,11 @@ kubectl get workloadcryptosummaries,livecboms -n shop
 
 ```text
 NAME                                                          KEM-LEVEL   OUTBOUND-KEM-LEVEL   SIGNATURE-LEVEL   QUIC   TUNNELS   OBSERVED
-workloadcryptosummary.valence.isochore.github.io/deployment-callers    0                                0                                  24s
-workloadcryptosummary.valence.isochore.github.io/deployment-shop       0                                0                                  4s
+workloadcryptosummary.epitaxy.isochore.github.io/deployment-callers    0                                0                                  24s
+workloadcryptosummary.epitaxy.isochore.github.io/deployment-shop       0                                0                                  4s
 
 NAME                                                 VERIFIED   REASON     DIGEST         COMPONENTS   GENERATED
-livecbom.agility.valence.isochore.github.io/deployment-shop   True       Verified   4ac4d8b24db8   7            42s
+livecbom.agility.epitaxy.isochore.github.io/deployment-shop   True       Verified   4ac4d8b24db8   7            42s
 ```
 
 `KEM-LEVEL` 0 means that a quantum computer breaks the key exchange. The summary names the clients:
@@ -156,7 +156,7 @@ The stages are:
 
 | Stage | What happened |
 | :--- | :--- |
-| `Observe` | Valence measured the failure rate of the old configuration |
+| `Observe` | Epitaxy measured the failure rate of the old configuration |
 | `PreFlight` | It checked the network path, the pods and the nodes |
 | `HybridCanary` | 2 of 4 pods ran the new configuration. The breaker compared their failures with the others |
 | `HybridEnforced` | All pods run it |
@@ -204,14 +204,14 @@ kubectl -n shop get workloadcryptosummary deployment-shop -o json | jq '.status.
 
 In this quickstart, the counters cover one minute. For this time, you can also see `classical` handshakes from before the change. The default is 10 minutes.
 
-`KEM-LEVEL` changes to 3 after the next update of the summary. It can also stay 0 for 24 hours, if Valence saw a classical handshake before it knew the identity of the client, or if a classical client did not connect again. The counters show the change at once. See [Levels](../concepts/live-cbom.md#levels).
+`KEM-LEVEL` changes to 3 after the next update of the summary. It can also stay 0 for 24 hours, if Epitaxy saw a classical handshake before it knew the identity of the client, or if a classical client did not connect again. The counters show the change at once. See [Levels](../concepts/live-cbom.md#levels).
 
 The signature level is 0 because the service keeps its ECDSA certificate. Key exchange is the urgent part, because an attacker can record traffic today.
 
 ## 8. Clean up
 
 ```sh
-hack/e2e-kind.sh down valence-quickstart $KUBECONFIG
+hack/e2e-kind.sh down epitaxy-quickstart $KUBECONFIG
 rm ca.crt
 ```
 

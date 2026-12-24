@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# What a cluster has before Valence: two certificate authorities, and an OCI registry with TLS.
+# What a cluster has before Epitaxy: two certificate authorities, and an OCI registry with TLS.
 apiVersion: cert-manager.io/v1
 kind: ClusterIssuer
 metadata: {name: selfsigned}

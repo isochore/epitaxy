@@ -13,7 +13,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 
-	"github.com/isochore/valence/api/registry"
+	"github.com/isochore/epitaxy/api/registry"
 )
 
 // Environment variables and files of the injection.
@@ -21,14 +21,14 @@ const (
 	EnvOpenSSLConf = "OPENSSL_CONF"
 	EnvJDKOptions  = "JDK_JAVA_OPTIONS"
 	EnvJavaTool    = "JAVA_TOOL_OPTIONS"
-	EnvGroups      = "VALENCE_TLS_GROUPS"
+	EnvGroups      = "EPITAXY_TLS_GROUPS"
 	EnvGODEBUG     = "GODEBUG"
 	JDKProperty    = "-Djdk.tls.namedGroups="
-	OpenSSLConf    = "/var/run/valence/runtime/openssl.cnf"
+	OpenSSLConf    = "/var/run/epitaxy/runtime/openssl.cnf"
 )
 
 // Post-quantum groups that each runtime supports. Go and rustls share
-// VALENCE_TLS_GROUPS, so that list is the union of both; an application skips
+// EPITAXY_TLS_GROUPS, so that list is the union of both; an application skips
 // a name that its library does not have (Go has no MLKEM768).
 var (
 	hybrids   = []string{"X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024"}
@@ -66,7 +66,7 @@ func List(preferred, supported []string, classicalToo bool) []string {
 // openssl_init, the name in the default OpenSSL configuration, to set the
 // groups of the system default section.
 func OpenSSLConfig(include string, groups []string) string {
-	return fmt.Sprintf(".include %s\n[openssl_init]\nssl_conf = valence_ssl\n[valence_ssl]\nsystem_default = valence_tls\n[valence_tls]\nGroups = %s\n",
+	return fmt.Sprintf(".include %s\n[openssl_init]\nssl_conf = epitaxy_ssl\n[epitaxy_ssl]\nsystem_default = epitaxy_tls\n[epitaxy_tls]\nGroups = %s\n",
 		include, strings.Join(groups, ":"))
 }
 

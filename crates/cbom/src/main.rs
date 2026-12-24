@@ -19,19 +19,19 @@ use tokio::sync::watch;
 use tokio_stream::wrappers::TcpListenerStream;
 use tonic::transport::Server;
 
-/// CycloneDX 1.7 live CBOM engine of Valence: telemetry ingest, posture model, signed OCI
+/// CycloneDX 1.7 live CBOM engine of Epitaxy: telemetry ingest, posture model, signed OCI
 /// publication, WorkloadCryptoSummary status and the cohort feed.
 #[derive(Parser)]
-#[command(name = "valence-cbom-engine", version)]
+#[command(name = "epitaxy-cbom-engine", version)]
 struct Args {
     /// Namespace of the engine, its Lease and its Secrets.
-    #[arg(long, env = "POD_NAMESPACE", default_value = "valence-system")]
+    #[arg(long, env = "POD_NAMESPACE", default_value = "epitaxy-system")]
     namespace: String,
     /// Holder identity in the Lease.
     #[arg(long, env = "POD_NAME")]
     pod_name: String,
     /// Name of the leader election Lease.
-    #[arg(long, default_value = "valence-cbom-engine")]
+    #[arg(long, default_value = "epitaxy-cbom-engine")]
     lease_name: String,
     /// Path component of the OCI repositories: `<oci-repository>/<cluster>/<namespace>/<kind>-<name>`.
     #[arg(long, default_value = "default")]
@@ -44,11 +44,11 @@ struct Args {
     #[arg(long)]
     registry_ca_file: Option<PathBuf>,
     /// Secret with the CBOM signing key in `key.pem`: ECDSA P-256, or ML-DSA in PKCS#8. cosign
-    /// 3.1.7 verifies only ECDSA; valence-apiserver verifies both.
-    #[arg(long, default_value = "valence-cbom-signing")]
+    /// 3.1.7 verifies only ECDSA; epitaxy-apiserver verifies both.
+    #[arg(long, default_value = "epitaxy-cbom-signing")]
     signing_secret: String,
     /// Secret of type kubernetes.io/dockerconfigjson with the registry push credentials.
-    #[arg(long, default_value = "valence-cbom-registry")]
+    #[arg(long, default_value = "epitaxy-cbom-registry")]
     registry_secret: String,
     /// Publish a changed posture after it is stable for this time.
     #[arg(long, default_value = "60s", value_parser = parse_duration)]
@@ -97,11 +97,11 @@ struct Args {
         default_value = "/var/run/secrets/kubernetes.io/serviceaccount/token"
     )]
     token_file: PathBuf,
-    /// `<namespace>/<name>` of the ServiceAccount of valence-probe, which may send telemetry.
-    #[arg(long, default_value = "valence-system/valence-probe")]
+    /// `<namespace>/<name>` of the ServiceAccount of epitaxy-probe, which may send telemetry.
+    #[arg(long, default_value = "epitaxy-system/epitaxy-probe")]
     probe_service_account: String,
-    /// `<namespace>/<name>` of the ServiceAccount of valence-operator, which may read the cohort feed.
-    #[arg(long, default_value = "valence-system/valence-operator")]
+    /// `<namespace>/<name>` of the ServiceAccount of epitaxy-operator, which may read the cohort feed.
+    #[arg(long, default_value = "epitaxy-system/epitaxy-operator")]
     operator_service_account: String,
     /// Address of the gRPC server for telemetry and the cohort feed.
     #[arg(long, default_value = "0.0.0.0:8443")]
@@ -112,14 +112,14 @@ struct Args {
     /// Address of `/metrics`, `/healthz` and `/readyz`.
     #[arg(long, default_value = "0.0.0.0:9090")]
     metrics_address: SocketAddr,
-    /// Serving certificate of ports 8443 and 4317 from the Valence internal CA.
-    #[arg(long, default_value = "/etc/valence/tls/tls.crt")]
+    /// Serving certificate of ports 8443 and 4317 from the Epitaxy internal CA.
+    #[arg(long, default_value = "/etc/epitaxy/tls/tls.crt")]
     tls_cert_file: PathBuf,
     /// Key of the serving certificate.
-    #[arg(long, default_value = "/etc/valence/tls/tls.key")]
+    #[arg(long, default_value = "/etc/epitaxy/tls/tls.key")]
     tls_key_file: PathBuf,
     /// The internal CA, which issues the Envoy telemetry client certificates.
-    #[arg(long, default_value = "/etc/valence/ca/ca.crt")]
+    #[arg(long, default_value = "/etc/epitaxy/ca/ca.crt")]
     ca_file: PathBuf,
 }
 
@@ -135,7 +135,7 @@ async fn main() -> ExitCode {
     match run(Args::parse()).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            tracing::error!(error = %e, "valence-cbom-engine failed");
+            tracing::error!(error = %e, "epitaxy-cbom-engine failed");
             ExitCode::FAILURE
         }
     }
@@ -195,13 +195,13 @@ async fn run(a: Args) -> Result<(), BoxError> {
     // A follower is Ready, so rollouts and disruption budgets work, but it does not listen.
     // A client that reaches it gets a refused connection and tries again.
     ready_tx.send_replace(true);
-    tracing::info!(identity = %a.pod_name, "valence-cbom-engine waits for the Lease");
+    tracing::info!(identity = %a.pod_name, "epitaxy-cbom-engine waits for the Lease");
     let previous = tokio::select! {
         t = elector.acquire() => t,
         _ = term.recv() => return Ok(()),
         _ = tokio::signal::ctrl_c() => return Ok(()),
     };
-    tracing::info!(identity = %a.pod_name, "valence-cbom-engine is the leader");
+    tracing::info!(identity = %a.pod_name, "epitaxy-cbom-engine is the leader");
 
     let mut tasks = tokio::task::JoinSet::new();
     let e = &engine;

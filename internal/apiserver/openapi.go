@@ -8,7 +8,7 @@ import (
 	"k8s.io/kube-openapi/pkg/common"
 	"k8s.io/kube-openapi/pkg/validation/spec"
 
-	agilityv1alpha1 "github.com/isochore/valence/api/agility/v1alpha1"
+	agilityv1alpha1 "github.com/isochore/epitaxy/api/agility/v1alpha1"
 )
 
 // openAPIDefinitions adds the four LiveCBOM types to the generated
@@ -56,7 +56,7 @@ func openAPIDefinitions(ref common.ReferenceCallback) map[string]common.OpenAPID
 
 	defs[liveCBOM] = common.OpenAPIDefinition{
 		Schema: spec.Schema{SchemaProps: spec.SchemaProps{
-			Description: "LiveCBOM is the signed CycloneDX 1.7 cryptography bill of materials of one workload. valence-apiserver builds it on each request from the WorkloadCryptoSummary of the same name and the OCI artifact that the summary references.",
+			Description: "LiveCBOM is the signed CycloneDX 1.7 cryptography bill of materials of one workload. epitaxy-apiserver builds it on each request from the WorkloadCryptoSummary of the same name and the OCI artifact that the summary references.",
 			Type:        []string{"object"},
 			Properties:  props,
 			Required:    []string{"spec", "status"},

@@ -1,54 +1,54 @@
 # SPDX-License-Identifier: Apache-2.0
-# Privileges of valence-apiserver. It reads no Secret
+# Privileges of epitaxy-apiserver. It reads no Secret
 # and no ConfigMap through the API except the authentication ConfigMap. The
 # kubelet mounts the signing public key and the pull credential as volumes.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: valence-apiserver
-  namespace: valence-system
+  name: epitaxy-apiserver
+  namespace: epitaxy-system
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: valence-apiserver
+  name: epitaxy-apiserver
 rules:
-- apiGroups: ["valence.isochore.github.io"]
+- apiGroups: ["epitaxy.isochore.github.io"]
   resources: ["workloadcryptosummaries"]
   verbs: ["get", "list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: valence-apiserver
+  name: epitaxy-apiserver
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: valence-apiserver
+  name: epitaxy-apiserver
 subjects:
 - kind: ServiceAccount
-  name: valence-apiserver
-  namespace: valence-system
+  name: epitaxy-apiserver
+  namespace: epitaxy-system
 ---
 # tokenreviews and subjectaccessreviews for delegated authentication and authorization.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: valence-apiserver:system:auth-delegator
+  name: epitaxy-apiserver:system:auth-delegator
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
   name: system:auth-delegator
 subjects:
 - kind: ServiceAccount
-  name: valence-apiserver
-  namespace: valence-system
+  name: epitaxy-apiserver
+  namespace: epitaxy-system
 ---
 # The extension-apiserver-authentication ConfigMap holds the front-proxy client CA.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: valence-apiserver-auth-reader
+  name: epitaxy-apiserver-auth-reader
   namespace: kube-system
 roleRef:
   apiGroup: rbac.authorization.k8s.io
@@ -56,15 +56,15 @@ roleRef:
   name: extension-apiserver-authentication-reader
 subjects:
 - kind: ServiceAccount
-  name: valence-apiserver
-  namespace: valence-system
+  name: epitaxy-apiserver
+  namespace: epitaxy-system
 ---
 # Bind this role to the users and groups that may read LiveCBOM documents.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: valence-livecbom-reader
+  name: epitaxy-livecbom-reader
 rules:
-- apiGroups: ["agility.valence.isochore.github.io"]
+- apiGroups: ["agility.epitaxy.isochore.github.io"]
   resources: ["livecboms"]
   verbs: ["get", "list"]

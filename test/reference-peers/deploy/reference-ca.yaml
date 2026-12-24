@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
-# The Valence reference CA, a cert-manager external issuer for tests only.
+# The Epitaxy reference CA, a cert-manager external issuer for tests only.
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
-  name: referenceclusterissuers.reference-ca.valence.isochore.github.io
+  name: referenceclusterissuers.reference-ca.epitaxy.isochore.github.io
 spec:
-  group: reference-ca.valence.isochore.github.io
+  group: reference-ca.epitaxy.isochore.github.io
   scope: Cluster
   names:
     kind: ReferenceClusterIssuer
@@ -68,10 +68,10 @@ rules:
 - apiGroups: [cert-manager.io]
   resources: [certificaterequests/status]
   verbs: [update]
-- apiGroups: [reference-ca.valence.isochore.github.io]
+- apiGroups: [reference-ca.epitaxy.isochore.github.io]
   resources: [referenceclusterissuers]
   verbs: [get, list, watch]
-- apiGroups: [reference-ca.valence.isochore.github.io]
+- apiGroups: [reference-ca.epitaxy.isochore.github.io]
   resources: [referenceclusterissuers/status]
   verbs: [update]
 ---
@@ -83,40 +83,40 @@ roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: referenc
 subjects:
 - {kind: ServiceAccount, name: reference-ca, namespace: reference-ca}
 ---
-# valence-operator copies status.trustBundle into the ClusterTrustBundle of a policy.
+# epitaxy-operator copies status.trustBundle into the ClusterTrustBundle of a policy.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: valence-operator:reference-ca-valence-isochore-github-io
+  name: epitaxy-operator:reference-ca-epitaxy-isochore-github-io
 rules:
-- apiGroups: [reference-ca.valence.isochore.github.io]
+- apiGroups: [reference-ca.epitaxy.isochore.github.io]
   resources: [referenceclusterissuers]
   verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: valence-operator:reference-ca-valence-isochore-github-io
-roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: valence-operator:reference-ca-valence-isochore-github-io}
+  name: epitaxy-operator:reference-ca-epitaxy-isochore-github-io
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: epitaxy-operator:reference-ca-epitaxy-isochore-github-io}
 subjects:
-- {kind: ServiceAccount, name: valence-operator, namespace: valence-system}
+- {kind: ServiceAccount, name: epitaxy-operator, namespace: epitaxy-system}
 ---
 # The cert-manager approver approves a request only for signers that it may approve.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: cert-manager-controller-approve:reference-ca-valence-isochore-github-io
+  name: cert-manager-controller-approve:reference-ca-epitaxy-isochore-github-io
 rules:
 - apiGroups: [cert-manager.io]
   resources: [signers]
   verbs: [approve]
-  resourceNames: [referenceclusterissuers.reference-ca.valence.isochore.github.io/*]
+  resourceNames: [referenceclusterissuers.reference-ca.epitaxy.isochore.github.io/*]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: cert-manager-controller-approve:reference-ca-valence-isochore-github-io
-roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cert-manager-controller-approve:reference-ca-valence-isochore-github-io}
+  name: cert-manager-controller-approve:reference-ca-epitaxy-isochore-github-io
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cert-manager-controller-approve:reference-ca-epitaxy-isochore-github-io}
 subjects:
 - {kind: ServiceAccount, name: cert-manager, namespace: cert-manager}
 ---

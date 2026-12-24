@@ -24,8 +24,8 @@ import (
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"sigs.k8s.io/yaml"
 
-	"github.com/isochore/valence/internal/breaker"
-	agilityv1 "github.com/isochore/valence/proto/valence/agility/v1"
+	"github.com/isochore/epitaxy/internal/breaker"
+	agilityv1 "github.com/isochore/epitaxy/proto/epitaxy/agility/v1"
 )
 
 type source struct {
@@ -58,7 +58,7 @@ type defaults struct {
 
 func crdDefaults(t *testing.T) defaults {
 	t.Helper()
-	raw, err := os.ReadFile("../../config/crd/valence.isochore.github.io_cryptomigrationpolicies.yaml")
+	raw, err := os.ReadFile("../../config/crd/epitaxy.isochore.github.io_cryptomigrationpolicies.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,12 +116,12 @@ func (d defaults) feed(t *testing.T, b *breaker.Breaker, start time.Time, s scen
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(t.Context(), os.Getenv("VALENCE_ATTACK_TRAFFIC"), string(arg))
+	cmd := exec.CommandContext(t.Context(), os.Getenv("EPITAXY_ATTACK_TRAFFIC"), string(arg))
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("VALENCE_ATTACK_TRAFFIC: %v: %s", err, stderr.String())
+		t.Fatalf("EPITAXY_ATTACK_TRAFFIC: %v: %s", err, stderr.String())
 	}
 	w := breaker.Window{Length: d.window}
 	r := bufio.NewReader(bytes.NewReader(out))

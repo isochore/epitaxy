@@ -24,8 +24,8 @@ use tokio::sync::watch;
 use crate::agent::PolicyKey;
 
 static TRIPS: LazyLock<Counter<u64>> = LazyLock::new(|| {
-    global::meter("valence-credential-agent")
-        .u64_counter("valence.rollout.circuit_breaker_trips")
+    global::meter("epitaxy-credential-agent")
+        .u64_counter("epitaxy.rollout.circuit_breaker_trips")
         .with_description("Circuit breaker trips")
         .build()
 });
@@ -209,12 +209,12 @@ mod tests {
         );
         let text = m.prometheus();
         assert!(
-            text.contains("# TYPE valence_rollout_circuit_breaker_trips_total counter"),
+            text.contains("# TYPE epitaxy_rollout_circuit_breaker_trips_total counter"),
             "{text}"
         );
         let line = text
             .lines()
-            .find(|l| l.starts_with("valence_rollout_circuit_breaker_trips_total{"))
+            .find(|l| l.starts_with("epitaxy_rollout_circuit_breaker_trips_total{"))
             .unwrap();
         for label in [
             r#"namespace="shop""#,

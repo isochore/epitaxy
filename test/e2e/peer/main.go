@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Command peer is the application of the end-to-end tests: an HTTPS and QUIC server that takes its
-// TLS groups and certificates the way a workload of Valence does, and clients that open a new
+// TLS groups and certificates the way a workload of Epitaxy does, and clients that open a new
 // connection for every request and print one JSON line per second.
 package main
 
@@ -59,8 +59,8 @@ func run() error {
 	}
 	fs := flag.NewFlagSet(os.Args[1], flag.ExitOnError)
 	addr := fs.String("addr", ":8443", "listen address, or host:port to dial")
-	dir := fs.String("certs", "/var/run/valence/credentials", "serve: directory with tls.crt and tls.key, read again when they change")
-	groupList := fs.String("groups", "", "TLS groups; serve prefers the variable VALENCE_TLS_GROUPS")
+	dir := fs.String("certs", "/var/run/epitaxy/credentials", "serve: directory with tls.crt and tls.key, read again when they change")
+	groupList := fs.String("groups", "", "TLS groups; serve prefers the variable EPITAXY_TLS_GROUPS")
 	tls12 := fs.Bool("tls12", false, "speak TLS 1.2 only")
 	drain := fs.Duration("drain", 15*time.Second, "serve: keep accepting this long after SIGTERM")
 	name := fs.String("name", "", "client: server name; empty takes the host of -addr")
@@ -77,7 +77,7 @@ func run() error {
 	defer stop()
 	switch os.Args[1] {
 	case "serve":
-		if env := os.Getenv("VALENCE_TLS_GROUPS"); env != "" {
+		if env := os.Getenv("EPITAXY_TLS_GROUPS"); env != "" {
 			conf.CurvePreferences = groups(env)
 		}
 		conf.GetCertificate = (&certs{dir: *dir}).get
@@ -143,7 +143,7 @@ func serve(ctx context.Context, addr string, conf *tls.Config, drain time.Durati
 	srv.Protocols = new(http.Protocols)
 	srv.Protocols.SetHTTP1(true)
 	quicConf := conf.Clone()
-	quicConf.MinVersion, quicConf.MaxVersion, quicConf.NextProtos = tls.VersionTLS13, 0, []string{"valence-e2e"}
+	quicConf.MinVersion, quicConf.MaxVersion, quicConf.NextProtos = tls.VersionTLS13, 0, []string{"epitaxy-e2e"}
 	ln, err := quic.ListenAddr(addr, quicConf, nil)
 	if err != nil {
 		return err
@@ -280,7 +280,7 @@ func (c *client) once() result {
 
 func (c *client) request(ctx context.Context, conf *tls.Config) (string, error) {
 	if c.quic {
-		conf.NextProtos = []string{"valence-e2e"}
+		conf.NextProtos = []string{"epitaxy-e2e"}
 		q, err := quic.DialAddr(ctx, c.addr, conf, nil)
 		if err != nil {
 			return "", err

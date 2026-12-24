@@ -30,12 +30,12 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
-	"github.com/isochore/valence/api/registry"
-	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
-	"github.com/isochore/valence/internal/agentsync"
-	"github.com/isochore/valence/internal/composite"
-	"github.com/isochore/valence/internal/featuregate"
-	"github.com/isochore/valence/internal/runtimegroups"
+	"github.com/isochore/epitaxy/api/registry"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/agentsync"
+	"github.com/isochore/epitaxy/internal/composite"
+	"github.com/isochore/epitaxy/internal/featuregate"
+	"github.com/isochore/epitaxy/internal/runtimegroups"
 )
 
 // PreFlight checks. Each is condition PreFlight<Name>.
@@ -377,7 +377,7 @@ func (r *Reconciler) featureGates(ctx context.Context, p *v1alpha1.CryptoMigrati
 		}
 		if !ok {
 			return unsupported("PodCertificateKeyUnsupported", "the API server rejects podCertificate key type "+keyType+
-				": enable the Kubernetes feature gate PodCertificateMLDSA (1.38 or later) on the kube-apiserver and the kubelets, then restart valence-operator"), nil
+				": enable the Kubernetes feature gate PodCertificateMLDSA (1.38 or later) on the kube-apiserver and the kubelets, then restart epitaxy-operator"), nil
 		}
 	}
 	return pass("the strategy has its gates"), nil
@@ -539,7 +539,7 @@ func (r *Reconciler) testCertificate(ctx context.Context, p *v1alpha1.CryptoMigr
 	}
 	h := sha256.New()
 	_, _ = fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%v", p.UID, slot, ref.Name, ref.Kind, ref.Group, alg, id.URI, id.DNS)
-	name := "valence-preflight-" + hex.EncodeToString(h.Sum(nil))[:20]
+	name := "epitaxy-preflight-" + hex.EncodeToString(h.Sum(nil))[:20]
 	cr := &unstructured.Unstructured{}
 	cr.SetGroupVersionKind(agentsync.CertificateRequestGVK)
 	err = r.Client.Get(ctx, client.ObjectKey{Namespace: p.Namespace, Name: name}, cr)
@@ -572,7 +572,7 @@ func (r *Reconciler) testCertificate(ctx context.Context, p *v1alpha1.CryptoMigr
 		cr.SetGroupVersionKind(agentsync.CertificateRequestGVK)
 		cr.SetNamespace(p.Namespace)
 		cr.SetName(name)
-		cr.SetAnnotations(map[string]string{"valence.isochore.github.io/policy": p.Namespace + "/" + p.Name, "valence.isochore.github.io/slot": slot})
+		cr.SetAnnotations(map[string]string{"epitaxy.isochore.github.io/policy": p.Namespace + "/" + p.Name, "epitaxy.isochore.github.io/slot": slot})
 		cr.SetOwnerReferences([]metav1.OwnerReference{ownerRef(p)})
 		err = r.Client.Create(ctx, cr)
 		switch {

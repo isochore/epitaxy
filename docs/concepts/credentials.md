@@ -1,6 +1,6 @@
 # Credentials
 
-This page explains how a certificate and its key reach a workload, and how Valence changes them without a restart. It also explains how callers learn to trust a new CA.
+This page explains how a certificate and its key reach a workload, and how Epitaxy changes them without a restart. It also explains how callers learn to trust a new CA.
 
 A migration of the key exchange alone needs none of this. With `deliveryMode: ExistingCertificate`, the workload [keeps its certificate](#existing-certificate).
 
@@ -38,13 +38,13 @@ For a policy with both certificate types, the agent holds a classical and a post
 | `deliveryMode` | Key created by | Reaches the workload as | Use it for |
 | :--- | :--- | :--- | :--- |
 | `EnvoySds` (default) | Agent | Secret Discovery Service on a Unix socket | Envoy Gateway listeners |
-| `ValenceCsiEphemeral` | Agent | Files in a CSI volume | Native pods |
+| `EpitaxyCsiEphemeral` | Agent | Files in a CSI volume | Native pods |
 | `ControlPlanePodCertificateRequest` | kubelet | Files in a projected volume | Native pods on Kubernetes 1.37 that need no agent for their certificates. Requires `ReplicaCanary` |
 | `ExistingCertificate` | You | Your Secret or file, as before | Hybrid key exchange without a new certificate, on listeners and pods. Requires `ClassicalCertWithHybridKEM` |
 
 ### CSI volume
 
-The driver `csi.valence.isochore.github.io` mounts a memory file system in the pod. The path is `/var/run/valence/credentials` when the pod webhook adds the volume.
+The driver `csi.epitaxy.isochore.github.io` mounts a memory file system in the pod. The path is `/var/run/epitaxy/credentials` when the pod webhook adds the volume.
 
 | File | Content |
 | :--- | :--- |
@@ -66,10 +66,10 @@ In the mode `sds`, the volume contains the socket `sds.sock`. Envoy asks for sec
 
 | Secret name | Content |
 | :--- | :--- |
-| `valence/<namespace>/<policy>/baseline` | Certificate of the baseline filter chain |
-| `valence/<namespace>/<policy>/canary` | Certificate of the canary filter chain |
-| `valence/<namespace>/<policy>/trust` | Trust anchors |
-| `valence/<namespace>/<policy>/stek`, `.../stek-canary` | Session ticket keys |
+| `epitaxy/<namespace>/<policy>/baseline` | Certificate of the baseline filter chain |
+| `epitaxy/<namespace>/<policy>/canary` | Certificate of the canary filter chain |
+| `epitaxy/<namespace>/<policy>/trust` | Trust anchors |
+| `epitaxy/<namespace>/<policy>/stek`, `.../stek-canary` | Session ticket keys |
 
 The agent serves a secret only after the operator told it that the policy selects the pod. The name of the policy in the volume is not sufficient, because the author of the pod chooses it.
 A pod that the policy selects no more keeps its last secrets until it stops, and gets no new ones.
@@ -81,18 +81,18 @@ While a policy selects the listener, a new proxy pod becomes ready only after it
 
 ### Pod certificates
 
-The kubelet creates the key and a `PodCertificateRequest`. The operator signs it as the signer `valence.isochore.github.io/workload`, with an intermediate CA that your `ClusterIssuer` signs.
+The kubelet creates the key and a `PodCertificateRequest`. The operator signs it as the signer `epitaxy.isochore.github.io/workload`, with an intermediate CA that your `ClusterIssuer` signs.
 The key never passes through the agent. The cost is control: the kubelet decides when it renews, and it supports only the key types of its Kubernetes version. ML-DSA keys need Kubernetes 1.38 and an alpha gate.
 
-The volume also has `ca.crt`, with the CAs of the policies in the namespace of the policy. For each such namespace, the operator publishes the CA of the issuer in a `ClusterTrustBundle` with the label `valence.isochore.github.io/policy-namespace`.
+The volume also has `ca.crt`, with the CAs of the policies in the namespace of the policy. For each such namespace, the operator publishes the CA of the issuer in a `ClusterTrustBundle` with the label `epitaxy.isochore.github.io/policy-namespace`.
 The pod does not trust the CAs of other namespaces. To call a server there, [add a projection](../guides/workload-pods.md#trust-another-namespace) to your pod.
 With another signer in `podCertificateSignerName`, `ca.crt` has all bundles of that signer. The administrator of the signer controls them.
 
 ### Existing certificate
 
-In the mode `ExistingCertificate`, the canary changes only the groups. The policy names no issuer, Valence requests and renews no certificate, and no preflight check of an issuance runs.
+In the mode `ExistingCertificate`, the canary changes only the groups. The policy names no issuer, Epitaxy requests and renews no certificate, and no preflight check of an issuance runs.
 
-Valence then does not do these things:
+Epitaxy then does not do these things:
 
 - It does not renew the certificate. You continue as before the migration.
 - It does not manage session ticket keys.
@@ -100,10 +100,10 @@ Valence then does not do these things:
 
 The local fuse has no fallback certificate, and only reports a trip to the operator.
 
-Native pods need no volume of Valence. Envoy pods need a volume with `mode: telemetry`: the proxy sends its access log over mutual TLS, and the agent gives it a client certificate for this connection only.
+Native pods need no volume of Epitaxy. Envoy pods need a volume with `mode: telemetry`: the proxy sends its access log over mutual TLS, and the agent gives it a client certificate for this connection only.
 A new Envoy pod serves its listeners also when the agent has no telemetry certificate yet. The handshakes of this time are then missing in the access log, but the probe counts them.
 
-A policy cannot change to this mode, because the running pods would keep a certificate that nobody renews. A policy for a Gateway can change from it to `EnvoySds`. The [guide](../guides/gateway-listener.md#let-valence-issue-the-certificate) has the order of the steps.
+A policy cannot change to this mode, because the running pods would keep a certificate that nobody renews. A policy for a Gateway can change from it to `EnvoySds`. The [guide](../guides/gateway-listener.md#let-epitaxy-issue-the-certificate) has the order of the steps.
 To change from `EnvoySds` to this mode, point `certificateRefs` of the listeners to your own Secret first. Then delete the policy and create the new one.
 
 ## Session tickets
@@ -125,7 +125,7 @@ In the other delivery modes, the application owns its tickets. The condition `Se
 Before a server can present an ML-DSA certificate, each client needs the CA that signed it. The stage `TrustSync` handles this.
 
 1. The operator collects the CA certificates of the post-quantum issuer.
-2. It writes them to the `ClusterTrustBundle` `valence.isochore.github.io:workload:<namespace>.<policy>.pqc`, with the namespace of the policy in the label `valence.isochore.github.io/policy-namespace`.
+2. It writes them to the `ClusterTrustBundle` `epitaxy.isochore.github.io:workload:<namespace>.<policy>.pqc`, with the namespace of the policy in the label `epitaxy.isochore.github.io/policy-namespace`.
 3. Each caller mounts bundles by signer and by this label. The kubelet updates the file in running pods.
 
 ```yaml
@@ -134,8 +134,8 @@ volumes:
   projected:
     sources:
     - clusterTrustBundle:
-        signerName: valence.isochore.github.io/workload
-        labelSelector: {matchLabels: {valence.isochore.github.io/policy-namespace: shop}}
+        signerName: epitaxy.isochore.github.io/workload
+        labelSelector: {matchLabels: {epitaxy.isochore.github.io/policy-namespace: shop}}
         path: pqc.crt
         optional: true
 ```
@@ -145,10 +145,10 @@ Only the operator sets the label, and the API server rejects it in `trustBundleS
 
 The operator knows the callers from the CBOM of the workload. A caller is ready when it has one of these:
 
-- a projected volume that selects the bundle by its name, or by the signer and the label `valence.isochore.github.io/policy-namespace`,
+- a projected volume that selects the bundle by its name, or by the signer and the label `epitaxy.isochore.github.io/policy-namespace`,
 - a projected volume with a bundle of another publisher, when `trustBundleSelector` matches the bundle and it contains the anchors,
 - a SPIRE volume (`csi.spiffe.io`), when `trustBundleSelector` matches a bundle that SPIRE publishes and it contains the anchors, or
-- the annotation `valence.isochore.github.io/trust-synced` with the digest of the CA file, for an application that gets its CA in another way.
+- the annotation `epitaxy.isochore.github.io/trust-synced` with the digest of the CA file, for an application that gets its CA in another way.
 
 The label must be in `matchLabels`, or in `matchExpressions` with the operator `In`. More labels are permitted. The operator does not accept `Exists`, `NotIn` or a selector without the label.
 

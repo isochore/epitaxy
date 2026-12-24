@@ -29,11 +29,11 @@ stateDiagram-v2
 
 | Stage | What runs | What ends it |
 | :--- | :--- | :--- |
-| `Observe` | The old configuration. Valence measures the baseline. | `stepSoakDuration`, and `minBaselineSampleHandshakes` handshakes in the breaker window |
-| `PreFlight` | The old configuration. Valence checks the path, the issuers, the data plane and the nodes. | All checks pass |
+| `Observe` | The old configuration. Epitaxy measures the baseline. | `stepSoakDuration`, and `minBaselineSampleHandshakes` handshakes in the breaker window |
+| `PreFlight` | The old configuration. Epitaxy checks the path, the issuers, the data plane and the nodes. | All checks pass |
 | `HybridCanary` | A part of the traffic uses hybrid groups with the classical certificate. | The evidence gate of the last step |
 | `HybridEnforced` | All traffic can use hybrid groups. The downgrade mode acts. | A soak, and the drain of old session ticket keys |
-| `TrustSync` | As before. Valence publishes the post-quantum CA and waits for the callers. | No caller in `status.unsyncedTrustCallers`, and valid test certificates |
+| `TrustSync` | As before. Epitaxy publishes the post-quantum CA and waits for the callers. | No caller in `status.unsyncedTrustCallers`, and valid test certificates |
 | `PurePQCCanary` | A part of the traffic gets the post-quantum certificate. | The evidence gate of the last step |
 | `PurePQCEnforced` | All traffic gets the post-quantum certificate. | It is the last stage |
 | `RolledBack` | The configuration before the stage that failed | Your acknowledgement |
@@ -91,7 +91,7 @@ sequenceDiagram
 
 ## Cohorts
 
-In the pod modes, the label `valence.isochore.github.io/cohort` separates `baseline` and `canary` pods. The pod webhook configures a pod when it starts, and records this in the annotation `valence.isochore.github.io/injected`.
+In the pod modes, the label `epitaxy.isochore.github.io/cohort` separates `baseline` and `canary` pods. The pod webhook configures a pod when it starts, and records this in the annotation `epitaxy.isochore.github.io/injected`.
 A pod that started while the operator was down has no annotation and counts as baseline.
 
 Each change of the data plane increments `status.rolloutGeneration`. Every counter, certificate and command carries the generation, so late data of an old step never decides about a new one.
@@ -146,12 +146,12 @@ A caller that offers no hybrid group is safe as long as the server also offers c
 
 | Mode | Classical caller after enforcement |
 | :--- | :--- |
-| `AuditAndAlert` (default) | It continues to work. Valence reports it as a [downgrade](live-cbom.md#downgrade-detection) on a Gateway listener, and as a classical handshake in the metrics everywhere. |
+| `AuditAndAlert` (default) | It continues to work. Epitaxy reports it as a [downgrade](live-cbom.md#downgrade-detection) on a Gateway listener, and as a classical handshake in the metrics everywhere. |
 | `ProxyReject` | Envoy rejects the handshake, except for `exemptions`. |
 | `SocketReset` | The kernel guard drops the connection. Native pods only. |
 
 A policy with one of the two rejecting modes enters `HybridEnforced` only after 24 hours in which each caller offered a hybrid group. The message of the condition `Progressing` names the callers and the earliest time at which the wait ends.
-You can accept the loss with the annotation `valence.isochore.github.io/accept-classical-callers`. The annotation also ends the wait for the evidence.
+You can accept the loss with the annotation `epitaxy.isochore.github.io/accept-classical-callers`. The annotation also ends the wait for the evidence.
 The [runbook](../operations/runbooks.md#classical-callers-block-enforcement) has the steps.
 
 The engine collects the evidence from the first server handshake of the workload, also without a policy. It is in the field `callerEvidence` of the `WorkloadCryptoSummary`, and it survives a change of the engine leader.
@@ -166,11 +166,11 @@ The evidence is only as good as the telemetry, so the 24 hours start again after
 The field `lastGap` has the time of the last gap. Without a gap, `since` is the time of the first server handshake.
 The field `until` has the end of the evidence. The engine moves it every 10 minutes. The policy also waits when this time is more than 30 minutes old, because the engine then does not run.
 
-A pod on a node that cannot run `valence-probe` blocks the stage until you accept the loss with the annotation. Examples are a virtual node, and a node that `probe.nodeSelector` does not select.
+A pod on a node that cannot run `epitaxy-probe` blocks the stage until you accept the loss with the annotation. Examples are a virtual node, and a node that `probe.nodeSelector` does not select.
 
 This has six limits:
 
-- A caller that connects less often than once in the period is not in the evidence. Compare with `valence_tls_handshakes_total{group_class="classical"}` over a longer time before you select a rejecting mode.
+- A caller that connects less often than once in the period is not in the evidence. Compare with `epitaxy_tls_handshakes_total{group_class="classical"}` over a longer time before you select a rejecting mode.
 - Up to 2 minutes without reports of a node in one period do not count, and up to 2 more minutes when the engine changes its leader. Such a gap occurs when a probe or the engine restarts, and when a new node starts. A caller that connected only in this time is not in the evidence.
 - The time in which the workload has no pods counts as a part of the period, although no caller can connect.
 - The list has 10 callers. When a caller does not fit, the policy waits as if the list named it, also when an exemption covers it.
@@ -183,9 +183,9 @@ During a rollout, the operator changes objects that you also manage. A GitOps co
 
 | Mode | Field |
 | :--- | :--- |
-| Upstream | `spec.rules` of each HTTPRoute that names the Service; the selector of the Service; a second Deployment and Service with the suffix `-valence-canary` |
-| Replica | `spec.replicas` of the target; a second Deployment with the suffix `-valence-canary` |
-| Both | The annotation `valence.isochore.github.io/restartedAt` in the pod template of the target |
+| Upstream | `spec.rules` of each HTTPRoute that names the Service; the selector of the Service; a second Deployment and Service with the suffix `-epitaxy-canary` |
+| Replica | `spec.replicas` of the target; a second Deployment with the suffix `-epitaxy-canary` |
+| Both | The annotation `epitaxy.isochore.github.io/restartedAt` in the pod template of the target |
 | Downstream | An `EnvoyPatchPolicy` that the operator creates |
 
 When you delete the policy, a finalizer restores routes, Services and replicas before the object disappears.

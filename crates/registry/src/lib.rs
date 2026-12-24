@@ -2,7 +2,7 @@
 
 //! Typed lookups over `api/registry/registry.json`, the table of codepoints, OIDs and
 //! security levels that the Go and Rust components share.
-//! The Go package `github.com/isochore/valence/api/registry` embeds the same file.
+//! The Go package `github.com/isochore/epitaxy/api/registry` embeds the same file.
 
 use serde::{Deserialize, Deserializer};
 use std::sync::LazyLock;
@@ -71,7 +71,7 @@ pub struct NamedGroup {
     pub quantum_level: u8,
     #[serde(default)]
     pub constituents: Vec<String>,
-    /// The CycloneDX property `valence:hybrid:secretOrder`.
+    /// The CycloneDX property `epitaxy:hybrid:secretOrder`.
     pub secret_order: Option<String>,
     /// The BoringSSL name for Envoy `ecdh_curves`.
     pub envoy_name: Option<String>,

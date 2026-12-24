@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-module github.com/isochore/valence/hack/tools
+module github.com/isochore/epitaxy/hack/tools
 
 go 1.27
 

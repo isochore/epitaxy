@@ -59,7 +59,7 @@ func newTestRegistry(t *testing.T, wrap func(http.Handler) http.Handler) *testRe
 	r.transport.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, network, addr)
 	}
-	repo, err := name.NewRepository("example.com/valence/kind-test/payments/deployment-api", name.StrictValidation)
+	repo, err := name.NewRepository("example.com/epitaxy/kind-test/payments/deployment-api", name.StrictValidation)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -391,16 +391,16 @@ func TestDocCacheEvictsLeastRecentlyUsed(t *testing.T) {
 
 func TestRegistryAuth(t *testing.T) {
 	f := filepath.Join(t.TempDir(), "config.json")
-	if err := os.WriteFile(f, []byte(`{"auths":{"registry.valence-e2e.svc:5000":{"auth":"cHVsbDpzZWNyZXQ="}}}`), 0o600); err != nil {
+	if err := os.WriteFile(f, []byte(`{"auths":{"registry.epitaxy-e2e.svc:5000":{"auth":"cHVsbDpzZWNyZXQ="}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
 		file, registry, user string
 	}{
-		{f, "registry.valence-e2e.svc:5000", "pull"},
+		{f, "registry.epitaxy-e2e.svc:5000", "pull"},
 		{f, "other.example", ""},
-		{filepath.Join(t.TempDir(), "absent"), "registry.valence-e2e.svc:5000", ""},
-		{"", "registry.valence-e2e.svc:5000", ""},
+		{filepath.Join(t.TempDir(), "absent"), "registry.epitaxy-e2e.svc:5000", ""},
+		{"", "registry.epitaxy-e2e.svc:5000", ""},
 	} {
 		reg, err := name.NewRegistry(tc.registry)
 		if err != nil {

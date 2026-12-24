@@ -29,7 +29,7 @@ use crate::oci::{self, Registry, Repository, Signer};
 use crate::slices::{Dedupe, Slices};
 use crate::status::{self, WritePolicy};
 
-pub const FIELD_MANAGER: &str = "valence-cbom-engine";
+pub const FIELD_MANAGER: &str = "epitaxy-cbom-engine";
 
 pub fn now() -> Secs {
     SystemTime::now()
@@ -106,9 +106,9 @@ impl Debounce {
 
 pub fn summary_resource() -> ApiResource {
     ApiResource {
-        group: "valence.isochore.github.io".into(),
+        group: "epitaxy.isochore.github.io".into(),
         version: "v1alpha1".into(),
-        api_version: "valence.isochore.github.io/v1alpha1".into(),
+        api_version: "epitaxy.isochore.github.io/v1alpha1".into(),
         kind: "WorkloadCryptoSummary".into(),
         plural: "workloadcryptosummaries".into(),
     }
@@ -549,7 +549,7 @@ impl Engine {
         }
     }
 
-    /// The gauges `valence.cbom.quantum_vulnerable_assets` and `valence.cbom.sunset_violations`.
+    /// The gauges `epitaxy.cbom.quantum_vulnerable_assets` and `epitaxy.cbom.sunset_violations`.
     fn gauges(&self, totals: &mut (Totals, Totals), now: Secs) {
         let m = lock(&self.model);
         let mut vulnerable: BTreeMap<Vec<(&'static str, String)>, i64> = BTreeMap::new();
@@ -938,7 +938,7 @@ impl Writer {
             self.created.insert(k.clone());
         }
         let body = json!({
-            "apiVersion": "valence.isochore.github.io/v1alpha1",
+            "apiVersion": "epitaxy.isochore.github.io/v1alpha1",
             "kind": "WorkloadCryptoSummary",
             "metadata": {"name": name, "namespace": ns},
             "status": st,
@@ -993,7 +993,7 @@ pub(crate) mod tests {
 
     fn config() -> Config {
         Config {
-            namespace: "valence-system".into(),
+            namespace: "epitaxy-system".into(),
             probe_sa: Default::default(),
             operator_sa: Default::default(),
             cluster: "c".into(),

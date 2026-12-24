@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 [package]
 name = "wire"
-description = "TLS, QUIC and SSH handshake parsers and X.509 summaries for the Valence sensor. No I/O."
+description = "TLS, QUIC and SSH handshake parsers and X.509 summaries for the Epitaxy sensor. No I/O."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

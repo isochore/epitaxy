@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-module github.com/isochore/valence
+module github.com/isochore/epitaxy
 
 go 1.27.0
 

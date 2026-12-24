@@ -52,14 +52,14 @@ chmod 0755 "$work"
 
 # The Envoy image that Envoy Gateway v1.10.1 pins, nginx with OpenSSL 3.5 on glibc and on musl,
 # and Node.js 24 with its static OpenSSL 3.5.
-export VALENCE_WORK=$work
-export VALENCE_ENVOY_IMAGE=docker.io/envoyproxy/envoy:distroless-v1.40.2@sha256:09ca6f2140a61ad8df11779a4a30d52b48433d444466328494f9188c9c35eded
+export EPITAXY_WORK=$work
+export EPITAXY_ENVOY_IMAGE=docker.io/envoyproxy/envoy:distroless-v1.40.2@sha256:09ca6f2140a61ad8df11779a4a30d52b48433d444466328494f9188c9c35eded
 glibc=docker.io/library/nginx:1.29-trixie@sha256:1881968aff6f7cdcc4b888c00a11f4ce241ad7ec957e0cb4a9e19e93a3ff87ea
 musl=docker.io/library/nginx:stable-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
-export VALENCE_NGINX_IMAGES="$glibc $musl"
-export VALENCE_NODE_IMAGE=docker.io/library/node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6
-for image in "$VALENCE_ENVOY_IMAGE" $VALENCE_NGINX_IMAGES "$VALENCE_NODE_IMAGE"; do docker pull -q "$image" >/dev/null; done
+export EPITAXY_NGINX_IMAGES="$glibc $musl"
+export EPITAXY_NODE_IMAGE=docker.io/library/node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6
+for image in "$EPITAXY_ENVOY_IMAGE" $EPITAXY_NGINX_IMAGES "$EPITAXY_NODE_IMAGE"; do docker pull -q "$image" >/dev/null; done
 bin=$(cargo test -p probe --test probe-deep --no-run --locked --message-format=json |
 	jq -r 'select(.target.name == "probe-deep" and .executable != null) | .executable')
 [ $# -gt 0 ] || set -- --skip overhead
-sudo --preserve-env=VALENCE_WORK,VALENCE_ENVOY_IMAGE,VALENCE_NGINX_IMAGES,VALENCE_NODE_IMAGE,VALENCE_RATE,RUST_LOG "$bin" --ignored --test-threads=1 --nocapture "$@"
+sudo --preserve-env=EPITAXY_WORK,EPITAXY_ENVOY_IMAGE,EPITAXY_NGINX_IMAGES,EPITAXY_NODE_IMAGE,EPITAXY_RATE,RUST_LOG "$bin" --ignored --test-threads=1 --nocapture "$@"

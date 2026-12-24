@@ -8,7 +8,7 @@ Do not write a second test for a behaviour in these tables. Extend the test that
 
 ## Interoperability
 
-`make interop` measures each cell with a real handshake and checks what the two peers and `valence-probe` report.
+`make interop` measures each cell with a real handshake and checks what the two peers and `epitaxy-probe` report.
 `test/interop-matrix/support.json` holds the expected result of each cell.
 
 | Behaviour | Test | Command |

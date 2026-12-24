@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package admission holds the admission side of valence-operator: the pod
+// Package admission holds the admission side of epitaxy-operator: the pod
 // webhook, the sunset webhook, the CryptoSunsetRule controller, and the serving
 // certificate rotation with the canary APIService.
 package admission
@@ -25,32 +25,32 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
-	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
-	"github.com/isochore/valence/internal/agentsync"
-	"github.com/isochore/valence/internal/featuregate"
-	"github.com/isochore/valence/internal/rollout"
-	"github.com/isochore/valence/internal/runtimegroups"
-	agilityv1 "github.com/isochore/valence/proto/valence/agility/v1"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/agentsync"
+	"github.com/isochore/epitaxy/internal/featuregate"
+	"github.com/isochore/epitaxy/internal/rollout"
+	"github.com/isochore/epitaxy/internal/runtimegroups"
+	agilityv1 "github.com/isochore/epitaxy/proto/epitaxy/agility/v1"
 )
 
 // Names and paths of the volumes that the pod webhook adds.
 const (
 	CSIDriver            = rollout.CSIDriver
-	SDSMountPath         = "/var/run/valence/sds"
-	CredentialsMountPath = "/var/run/valence/credentials"
-	RuntimeMountPath     = "/var/run/valence/runtime"
+	SDSMountPath         = "/var/run/epitaxy/sds"
+	CredentialsMountPath = "/var/run/epitaxy/credentials"
+	RuntimeMountPath     = "/var/run/epitaxy/runtime"
 
-	AnnotationOpenSSLInclude = "valence.isochore.github.io/openssl-conf-include"
+	AnnotationOpenSSLInclude = "epitaxy.isochore.github.io/openssl-conf-include"
 	// AnnotationOpenSSLConf holds the generated openssl.cnf. A downward API volume projects it.
-	AnnotationOpenSSLConf = "valence.isochore.github.io/openssl-conf"
-	AnnotationBypass      = "valence.isochore.github.io/emergency-bypass"
+	AnnotationOpenSSLConf = "epitaxy.isochore.github.io/openssl-conf"
+	AnnotationBypass      = "epitaxy.isochore.github.io/emergency-bypass"
 	defaultOpenSSLInclude = "/etc/ssl/openssl.cnf"
 
-	volCredentials = "valence-credentials"
-	volRuntime     = "valence-runtime"
+	volCredentials = "epitaxy-credentials"
+	volRuntime     = "epitaxy-runtime"
 )
 
-// Pods is the mutating webhook pods.valence.isochore.github.io.
+// Pods is the mutating webhook pods.epitaxy.isochore.github.io.
 type Pods struct {
 	// Reader is the manager cache, the same informers that the rollout reconciler reads.
 	Reader    client.Reader
@@ -290,7 +290,7 @@ func addPodCertificate(pod *corev1.Pod, policyNamespace, signer, keyType string)
 	if hasVolume(pod, volCredentials) {
 		return
 	}
-	// The administrator of another signer controls all its bundles. The bundles of Valence come from all tenants.
+	// The administrator of another signer controls all its bundles. The bundles of Epitaxy come from all tenants.
 	trust := &metav1.LabelSelector{}
 	if signer == rollout.SignerName {
 		trust.MatchLabels = map[string]string{rollout.LabelPolicyNamespace: policyNamespace}

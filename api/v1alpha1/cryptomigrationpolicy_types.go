@@ -128,12 +128,12 @@ type ExternalIssuerReference struct {
 // CredentialBindingsSpec selects the delivery of certificates and keys to the workload.
 // +kubebuilder:validation:XValidation:rule="self.deliveryMode != 'ExistingCertificate' || !(has(self.pqcIssuerRef) || has(self.classicalFallbackIssuerRef) || has(self.trustBundleSelector))",message="ExistingCertificate uses no issuer and no trustBundleSelector"
 type CredentialBindingsSpec struct {
-	// EnvoySds (default) serves Envoy Gateway proxies over SDS. ValenceCsiEphemeral mounts a csi.valence.isochore.github.io
+	// EnvoySds (default) serves Envoy Gateway proxies over SDS. EpitaxyCsiEphemeral mounts a csi.epitaxy.isochore.github.io
 	// volume. ControlPlanePodCertificateRequest uses Kubernetes pod certificates and needs ReplicaCanary.
 	// ExistingCertificate changes only the key exchange: the workload keeps its certificate, and you renew it.
 	// It needs certificateStrategy ClassicalCertWithHybridKEM and no issuer.
 	// +optional
-	// +kubebuilder:validation:Enum=EnvoySds;ValenceCsiEphemeral;ControlPlanePodCertificateRequest;ExistingCertificate
+	// +kubebuilder:validation:Enum=EnvoySds;EpitaxyCsiEphemeral;ControlPlanePodCertificateRequest;ExistingCertificate
 	// +kubebuilder:default=EnvoySds
 	DeliveryMode string `json:"deliveryMode,omitempty"`
 	// Issuer of the post-quantum certificate. Required unless certificateStrategy is ClassicalCertWithHybridKEM.
@@ -142,15 +142,15 @@ type CredentialBindingsSpec struct {
 	// Issuer of the classical certificate (ECDSA P-256).
 	// +optional
 	ClassicalFallbackIssuerRef *ExternalIssuerReference `json:"classicalFallbackIssuerRef,omitempty"`
-	// Signer of pod certificates. The Valence signer only issues for the default, valence.isochore.github.io/workload.
+	// Signer of pod certificates. The Epitaxy signer only issues for the default, epitaxy.isochore.github.io/workload.
 	// +optional
-	// +kubebuilder:default="valence.isochore.github.io/workload"
+	// +kubebuilder:default="epitaxy.isochore.github.io/workload"
 	PodCertificateSignerName string `json:"podCertificateSignerName,omitempty"`
 	// Labels of the bundles of other publishers, for example SPIRE. TrustSync accepts a caller of such a bundle when
 	// it contains the post-quantum CA. The operator also copies matchLabels to the ClusterTrustBundle of the policy.
-	// Callers must select that bundle by the label valence.isochore.github.io/policy-namespace, which only the operator sets.
+	// Callers must select that bundle by the label epitaxy.isochore.github.io/policy-namespace, which only the operator sets.
 	// +optional
-	// +kubebuilder:validation:XValidation:rule="!(has(self.matchLabels) && 'valence.isochore.github.io/policy-namespace' in self.matchLabels) && !(has(self.matchExpressions) && self.matchExpressions.exists(e, e.key == 'valence.isochore.github.io/policy-namespace'))",message="only the operator sets the label valence.isochore.github.io/policy-namespace"
+	// +kubebuilder:validation:XValidation:rule="!(has(self.matchLabels) && 'epitaxy.isochore.github.io/policy-namespace' in self.matchLabels) && !(has(self.matchExpressions) && self.matchExpressions.exists(e, e.key == 'epitaxy.isochore.github.io/policy-namespace'))",message="only the operator sets the label epitaxy.isochore.github.io/policy-namespace"
 	TrustBundleSelector *metav1.LabelSelector `json:"trustBundleSelector,omitempty"`
 	// A pointer, because false is valid and differs from the default.
 
@@ -348,7 +348,7 @@ type BreakerStatus struct {
 	// Closed, Tripped (the rollback is not programmed yet) or HoldForReview (waits for an acknowledgement).
 	// +kubebuilder:validation:Enum=Closed;Tripped;HoldForReview
 	State string `json:"state,omitempty"`
-	// Rollout generation that tripped. Acknowledge this value with the annotation valence.isochore.github.io/acknowledge-trip.
+	// Rollout generation that tripped. Acknowledge this value with the annotation epitaxy.isochore.github.io/acknowledge-trip.
 	TrippedGeneration int64 `json:"trippedGeneration,omitempty"`
 	// Bound that tripped: ClusterBound, EwmaBound, AbsoluteCeiling or LocalFuse.
 	// +kubebuilder:validation:Enum=ClusterBound;EwmaBound;AbsoluteCeiling;LocalFuse

@@ -5,8 +5,8 @@
 # the variables.
 set -eu
 cd "$(dirname "$0")/../.."
-: "${REFERENCE_KIND_CLUSTER:?}" "${REFERENCE_CA_IMAGE:?}" "${REFERENCE_PEER_IMAGE:?}" "${CERT_MANAGER_VERSION:?}" "${KIND_NODE_IMAGE:?}" "${VALENCE_AGENT_CSR:?}"
-export KUBECONFIG="$HOME/.kube/$REFERENCE_KIND_CLUSTER" VALENCE_AGENT_CSR
+: "${REFERENCE_KIND_CLUSTER:?}" "${REFERENCE_CA_IMAGE:?}" "${REFERENCE_PEER_IMAGE:?}" "${CERT_MANAGER_VERSION:?}" "${KIND_NODE_IMAGE:?}" "${EPITAXY_AGENT_CSR:?}"
+export KUBECONFIG="$HOME/.kube/$REFERENCE_KIND_CLUSTER" EPITAXY_AGENT_CSR
 archive=$(mktemp)
 trap 'rm -f "$archive"; kind delete cluster --name "$REFERENCE_KIND_CLUSTER" --kubeconfig "$KUBECONFIG"' EXIT
 kind create cluster --name "$REFERENCE_KIND_CLUSTER" --image "$KIND_NODE_IMAGE" --kubeconfig "$KUBECONFIG" --wait 120s

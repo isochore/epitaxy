@@ -1,6 +1,6 @@
 # Engine and API server design
 
-This page explains how `valence-cbom-engine` decides what is true about a workload, and how a document gets from the engine to a reader.
+This page explains how `epitaxy-cbom-engine` decides what is true about a workload, and how a document gets from the engine to a reader.
 [Live CBOM](../../concepts/live-cbom.md) describes the result.
 
 ## Trust of the inputs
@@ -9,17 +9,17 @@ A posture is a security statement, and each input can come from a compromised no
 
 | Input | Identity | What it can state |
 | :--- | :--- | :--- |
-| Probe batch | A ServiceAccount token for the audience `valence-cbom-engine`, bound to a pod and a node | Flows and certificates of that node, and only for workloads with a pod there now or in the last 60 seconds |
+| Probe batch | A ServiceAccount token for the audience `epitaxy-cbom-engine`, bound to a pod and a node | Flows and certificates of that node, and only for workloads with a pod there now or in the last 60 seconds |
 | Policy counters in a batch | The same token | Counts for a policy that selects a pod of the workload on that node |
 | Envoy access log | A client certificate whose SPIFFE ID belongs to the pod with the source address | Handshakes that this proxy terminated |
 | `CertificateRequest` | The namespace of the object | A certificate for a pod, only in the namespace of the pod or of its policy |
 
 - The bound node counts, and not the node name in the message. A stolen token of one node cannot change the inventory of another node.
-- A tenant can write each annotation in its own namespace. For this reason, `valence.isochore.github.io/pod-uid` on a request in a foreign namespace has no effect.
+- A tenant can write each annotation in its own namespace. For this reason, `epitaxy.isochore.github.io/pod-uid` on a request in a foreign namespace has no effect.
 - Each stream ends after 15 minutes, so the engine checks each token again.
 - Size, rate and count limits are in `grpc.rs` and `model.rs`. A full table rejects new entries and keeps the old ones. `memory_of_a_hostile_node` measures the largest effect of one node.
 
-All internal gRPC connections use TLS 1.3 with `X25519MLKEM768` only. Valence has no classical fallback in its own traffic, and its components are part of the inventory.
+All internal gRPC connections use TLS 1.3 with `X25519MLKEM768` only. Epitaxy has no classical fallback in its own traffic, and its components are part of the inventory.
 
 ## Resolution of a peer
 
@@ -52,7 +52,7 @@ Keep these properties when you change `cbom.rs`:
 
 Rules of the document that the CycloneDX schema does not explain:
 
-- A protocol component with the role `client` and without `valence:edge:peer` is an outbound posture. It has no effect on the two levels of the workload, because the external server decides.
+- A protocol component with the role `client` and without `epitaxy:edge:peer` is an outbound posture. It has no effect on the two levels of the workload, because the external server decides.
 - A hybrid group is a `combiner` that depends on its two parts. The property for the secret order records which shared secret comes first, because an SP 800-56C evaluation needs it.
 - A certificate of a server that the workload called has the role `peer`. It has no effect on the levels, because the workload does not control it.
 - Email addresses in a certificate stay out of the document.
@@ -139,11 +139,11 @@ Cohort slices are not durable. A slice closes 2 seconds after its second ends, s
 
 ## API server
 
-A replica of `valence-apiserver` holds no state except a cache of verified documents. It trusts neither the registry nor the engine.
+A replica of `epitaxy-apiserver` holds no state except a cache of verified documents. It trusts neither the registry nor the engine.
 
 1. It reads the summary from the kube-apiserver, without a cache. All replicas give the same answer, and a continue token works on each of them.
 2. It fetches the manifest by digest and checks the digests, sizes and media types.
-3. It accepts one attestation by a key from the ConfigMap `valence-cbom-signing-pub`, with the manifest digest as the subject.
+3. It accepts one attestation by a key from the ConfigMap `epitaxy-cbom-signing-pub`, with the manifest digest as the subject.
 4. It compares the workload reference and the posture digest in the document with the summary. Without this check, a valid document of another workload would pass.
 
 A failed check gives an object without a document and with the reason in the condition `Verified`. An error response would hide the other items of a list.

@@ -7,20 +7,20 @@ The example continues the [quickstart](../getting-started/quickstart.md): the De
 
 ## Requirements
 
-- A Deployment. Valence does not change StatefulSets, DaemonSets or bare pods.
+- A Deployment. Epitaxy does not change StatefulSets, DaemonSets or bare pods.
 - A TLS library with `X25519MLKEM768`: OpenSSL 3.5, Go 1.24, JDK 27, or rustls with the aws-lc-rs provider.
 - No HorizontalPodAutoscaler on the Deployment during the rollout. With an autoscaler, use the mode of the [Gateway backend](gateway-backend.md).
 - Enough quota for more pods. A second Deployment with canary pods runs during the canary stages.
 
 ## Configure the runtime
 
-Valence cannot change the TLS library of your application. The pod webhook writes the group list into the environment of each container, and the application must use it.
+Epitaxy cannot change the TLS library of your application. The pod webhook writes the group list into the environment of each container, and the application must use it.
 
 | Library | What the webhook sets | What you do |
 | :--- | :--- | :--- |
 | OpenSSL 3.5 or later | `OPENSSL_CONF` with a generated file that includes `/etc/ssl/openssl.cnf` | Nothing, when the application reads the OpenSSL configuration and sets no groups itself |
 | JDK 27 or later | `-Djdk.tls.namedGroups=...` at the end of `JDK_JAVA_OPTIONS` | Nothing, when the `java` launcher starts the application |
-| Go, rustls | `VALENCE_TLS_GROUPS`, a list with commas | Read the variable in the application |
+| Go, rustls | `EPITAXY_TLS_GROUPS`, a list with commas | Read the variable in the application |
 
 The value for a policy with `preferredTlsGroups: [X25519MLKEM768]` is `X25519MLKEM768,x25519,secp256r1`. The two classical groups are part of the list until `classicalSunsetDeadline`.
 
@@ -32,7 +32,7 @@ var ids = map[string]tls.CurveID{
 }
 
 var groups []tls.CurveID
-for _, name := range strings.Split(os.Getenv("VALENCE_TLS_GROUPS"), ",") {
+for _, name := range strings.Split(os.Getenv("EPITAXY_TLS_GROUPS"), ",") {
 	if id, ok := ids[name]; ok {
 		groups = append(groups, id)
 	}
@@ -40,7 +40,7 @@ for _, name := range strings.Split(os.Getenv("VALENCE_TLS_GROUPS"), ",") {
 config := &tls.Config{CurvePreferences: groups} // nil selects the defaults of Go
 ```
 
-When the OpenSSL configuration of your image has another path, name it in the annotation `valence.isochore.github.io/openssl-conf-include` of the pod template.
+When the OpenSSL configuration of your image has another path, name it in the annotation `epitaxy.isochore.github.io/openssl-conf-include` of the pod template.
 
 The webhook never changes a value that the container sets. It skips init containers, and containers with `envFrom`, because it cannot see what they already set. Configure those yourself.
 When a setting removes the hybrid groups, for example `GODEBUG=tlsmlkem=0`, the policy stops in `PreFlight` with the reason `RuntimeGroupsDisabled`.
@@ -51,15 +51,15 @@ The [quickstart](../getting-started/quickstart.md#6-migrate-the-service) does th
 
 1. Create the policy, with `executionMode: ReplicaCanary`, `deliveryMode: ExistingCertificate` and `certificateStrategy: ClassicalCertWithHybridKEM`. `workloadSelector` compares with the labels of the pod template.
 
-2. Wait until `currentStage` is `HybridEnforced`. Valence starts the canary pods, and restarts the Deployment at enforcement.
+2. Wait until `currentStage` is `HybridEnforced`. Epitaxy starts the canary pods, and restarts the Deployment at enforcement.
 
 The pods keep the certificate volume of your Deployment, and you renew the certificate as before.
 
 The share of the traffic is the share of the pods. With 4 replicas, a step of 5 percent is 1 pod, which gets 25 percent.
 
-## Let Valence issue the certificate
+## Let Epitaxy issue the certificate
 
-With `deliveryMode: ValenceCsiEphemeral`, the credential agent creates the key on the node, and Valence renews the certificate every 16 hours. The ML-DSA certificates of the next section need this mode.
+With `deliveryMode: EpitaxyCsiEphemeral`, the credential agent creates the key on the node, and Epitaxy renews the certificate every 16 hours. The ML-DSA certificates of the next section need this mode.
 
 - The certificate has the SPIFFE ID of the service account and the DNS names of the Services that select the pod. The issuer must sign both. Clients must trust the CA of `classicalFallbackIssuerRef`.
 - The application must open its certificate file again after a change. The check `CredentialReload` tests this.
@@ -69,23 +69,23 @@ With `deliveryMode: ValenceCsiEphemeral`, the credential agent creates the key o
 
    ```yaml
      credentialBindings:
-       deliveryMode: ValenceCsiEphemeral
+       deliveryMode: EpitaxyCsiEphemeral
        classicalFallbackIssuerRef: {name: classical-ca, kind: ClusterIssuer, group: cert-manager.io}
    ```
 
-2. Replace the certificate volume of the Deployment with a `csi.valence.isochore.github.io` volume that names the policy. Keep the name of the volume and the mount path.
+2. Replace the certificate volume of the Deployment with a `csi.epitaxy.isochore.github.io` volume that names the policy. Keep the name of the volume and the mount path.
 
    ```yaml
          volumes:
          - name: credentials
            csi:
-             driver: csi.valence.isochore.github.io
+             driver: csi.epitaxy.isochore.github.io
              volumeAttributes: {mode: files, policy: shop/shop}      # <namespace>/<policy>
    ```
 
    Set `readOnly: true` on the mount, not on the volume. On nodes with SELinux, the kubelet relabels only a volume without it, and the label keeps the containers of other pods away from the key.
 
-   When the Deployment has no such volume, the webhook adds one at `/var/run/valence/credentials`.
+   When the Deployment has no such volume, the webhook adds one at `/var/run/epitaxy/credentials`.
    A pod that starts before the policy is resolved waits in `ContainerCreating`, so create the policy first.
 
 The next section does this for the quickstart.
@@ -103,8 +103,8 @@ Do this when all clients can verify an ML-DSA certificate. It needs Kubernetes 1
              sources:
              - configMap: {name: classical-ca, items: [{key: ca.crt, path: classical.crt}]}
              - clusterTrustBundle:
-                 signerName: valence.isochore.github.io/workload
-                 labelSelector: {matchLabels: {valence.isochore.github.io/policy-namespace: shop}}
+                 signerName: epitaxy.isochore.github.io/workload
+                 labelSelector: {matchLabels: {epitaxy.isochore.github.io/policy-namespace: shop}}
                  path: pqc.crt
                  optional: true
    ```
@@ -120,17 +120,17 @@ Do this when all clients can verify an ML-DSA certificate. It needs Kubernetes 1
    kubectl -n shop wait cryptomigrationpolicy/shop --for=condition=TargetResolved --timeout=2m
    kubectl -n shop patch deployment shop --type=json -p '[{
      "op": "replace", "path": "/spec/template/spec/volumes/0",
-     "value": {"name": "credentials", "csi": {"driver": "csi.valence.isochore.github.io",
+     "value": {"name": "credentials", "csi": {"driver": "csi.epitaxy.isochore.github.io",
        "volumeAttributes": {"mode": "files", "policy": "shop/shop"}}}}]'
    kubectl -n shop get cryptomigrationpolicy shop -w
    ```
 
-   When your policy has the mode `ValenceCsiEphemeral` already, do not delete it. Set `certificateStrategy`, `targetSignatureAlgorithm` and `pqcIssuerRef` in it. It then continues from `HybridEnforced`.
+   When your policy has the mode `EpitaxyCsiEphemeral` already, do not delete it. Set `certificateStrategy`, `targetSignatureAlgorithm` and `pqcIssuerRef` in it. It then continues from `HybridEnforced`.
 
    The stages after `HybridEnforced` are `TrustSync`, `PurePQCCanary` and `PurePQCEnforced`. In `TrustSync`, the policy waits for the callers and for the kubelets. This takes two to three minutes, because the kubelet reads a new bundle only from time to time. At the end of the stage, these commands show the bundle and this message:
 
    ```sh
-   kubectl get clustertrustbundle valence.isochore.github.io:workload:shop.shop.pqc
+   kubectl get clustertrustbundle epitaxy.isochore.github.io:workload:shop.shop.pqc
    kubectl -n shop get cryptomigrationpolicy shop \
      -o jsonpath='{.status.conditions[?(@.type=="TrustSynced")].message}{"\n"}{.status.unsyncedTrustCallers}{"\n"}'
    ```
@@ -162,7 +162,7 @@ The volume now has both key pairs:
 ### Which strategy to choose
 
 A server that reads only `tls.crt` presents one certificate to all clients. A client that does not know ML-DSA then fails, with `DualStackECDSAAndMLDSA` too.
-Valence handles `PureMLDSA` and `DualStackECDSAAndMLDSA` the same way: both put the two key pairs in the volume.
+Epitaxy handles `PureMLDSA` and `DualStackECDSAAndMLDSA` the same way: both put the two key pairs in the volume.
 
 When clients without ML-DSA remain, use one of these:
 
@@ -177,7 +177,7 @@ This section shows what a client without ML-DSA causes. Do it in the quickstart 
 
    ```sh
    kubectl -n shop create serviceaccount old-client
-   kubectl -n shop run old-client --image=localhost:5001/valence-e2e-peer:quickstart --restart=Never \
+   kubectl -n shop run old-client --image=localhost:5001/epitaxy-e2e-peer:quickstart --restart=Never \
      --overrides='{"spec":{"serviceAccountName":"old-client"}}' -- \
      get -addr=shop.shop.svc:8443 -rate=15 -reject-mldsa
    kubectl -n shop get cryptomigrationpolicy shop -w
@@ -212,7 +212,7 @@ This section shows what a client without ML-DSA causes. Do it in the quickstart 
    ```sh
    kubectl -n shop delete pod/old-client serviceaccount/old-client
    G=$(kubectl -n shop get cryptomigrationpolicy shop -o jsonpath='{.status.breaker.trippedGeneration}')
-   kubectl -n shop annotate cryptomigrationpolicy/shop valence.isochore.github.io/acknowledge-trip="$G" --overwrite
+   kubectl -n shop annotate cryptomigrationpolicy/shop epitaxy.isochore.github.io/acknowledge-trip="$G" --overwrite
    ```
 
 The runbook [A breaker tripped](../operations/runbooks.md#a-breaker-tripped) tells you how to find the cause in a real case.
@@ -253,7 +253,7 @@ With `downgradeProtection.mode: SocketReset`, the sensor drops a connection to t
 
    ```sh
    kubectl -n shop create serviceaccount classical-client
-   kubectl -n shop run classical-client --image=localhost:5001/valence-e2e-peer:quickstart --restart=Never \
+   kubectl -n shop run classical-client --image=localhost:5001/epitaxy-e2e-peer:quickstart --restart=Never \
      --overrides='{"spec":{"serviceAccountName":"classical-client"}}' -- \
      get -addr=shop.shop.svc:8443 -rate=5 -groups=x25519
    kubectl -n shop wait pod/classical-client --for=condition=Ready --timeout=1m
@@ -270,7 +270,7 @@ With `downgradeProtection.mode: SocketReset`, the sensor drops a connection to t
 These failures do not trip the breaker, because they are intended.
 To restore classical clients, set the mode to `AuditAndAlert`. New connections work after some seconds.
 
-To guard a pod without a policy, set the label `valence.isochore.github.io/ratchet-strict: "true"` on it. The label has no gate, so check the callers first.
+To guard a pod without a policy, set the label `epitaxy.isochore.github.io/ratchet-strict: "true"` on it. The label has no gate, so check the callers first.
 
 `SocketReset` does not guard QUIC and does not guard Envoy pods. [Sensor](../concepts/sensor.md#the-kernel-guard) explains how the guard works.
 
@@ -279,7 +279,7 @@ To guard a pod without a policy, set the label `valence.isochore.github.io/ratch
 With `deliveryMode: ControlPlanePodCertificateRequest`, the kubelet creates the key and requests the certificate. The operator signs it. Use this mode when your rules do not permit another component to handle keys.
 It needs Kubernetes 1.37 and `ReplicaCanary`. ML-DSA keys need Kubernetes 1.38 and two alpha gates, so use the strategy `ClassicalCertWithHybridKEM`.
 
-1. Create the policy with this delivery mode and `classicalFallbackIssuerRef`. Remove the certificate volume from your Deployment, and let the application read `tls.crt` and `tls.key` in `/var/run/valence/credentials`.
+1. Create the policy with this delivery mode and `classicalFallbackIssuerRef`. Remove the certificate volume from your Deployment, and let the application read `tls.crt` and `tls.key` in `/var/run/epitaxy/credentials`.
 
 2. Wait until the policy selects the pods, then start the pods. The webhook adds the volume only for a resolved policy.
 
@@ -294,9 +294,9 @@ It needs Kubernetes 1.37 and `ReplicaCanary`. ML-DSA keys need Kubernetes 1.38 a
    kubectl -n <namespace> get podcertificaterequests
    ```
 
-   Each pod has one request with the signer `valence.isochore.github.io/workload` and the state `Issued`.
+   Each pod has one request with the signer `epitaxy.isochore.github.io/workload` and the state `Issued`.
 
-The certificate chain has an intermediate CA of Valence below your `ClusterIssuer`. Clients need only the CA of the issuer.
+The certificate chain has an intermediate CA of Epitaxy below your `ClusterIssuer`. Clients need only the CA of the issuer.
 
 ### Trust another namespace
 
@@ -308,8 +308,8 @@ volumes:
   projected:
     sources:
     - clusterTrustBundle:
-        signerName: valence.isochore.github.io/workload
-        labelSelector: {matchLabels: {valence.isochore.github.io/policy-namespace: payments}}
+        signerName: epitaxy.isochore.github.io/workload
+        labelSelector: {matchLabels: {epitaxy.isochore.github.io/policy-namespace: payments}}
         path: ca.crt
         optional: true
 ```
@@ -319,7 +319,7 @@ Mount it at a path of its own, and let the application read this file too. An ap
 ```yaml
 labelSelector:
   matchExpressions:
-  - {key: valence.isochore.github.io/policy-namespace, operator: In, values: [shop, payments]}
+  - {key: epitaxy.isochore.github.io/policy-namespace, operator: In, values: [shop, payments]}
 ```
 
 A CA is not limited to the names of its namespace. Select only namespaces whose policy authors you trust.
@@ -331,4 +331,4 @@ kubectl -n shop delete cryptomigrationpolicy shop
 ```
 
 The operator restores the replicas and removes the canary Deployment. Running pods keep their groups and their present certificate.
-Nobody renews a certificate of Valence without a policy. When the Deployment has a `csi.valence.isochore.github.io` volume, change it back to your Secret within 24 hours.
+Nobody renews a certificate of Epitaxy without a policy. When the Deployment has a `csi.epitaxy.isochore.github.io` volume, change it back to your Secret within 24 hours.

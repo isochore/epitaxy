@@ -68,7 +68,7 @@ pub fn is_abort(outcome: u8) -> bool {
     Outcome::from_kernel(outcome).is_failure()
 }
 
-/// `struct valence_conn_summary`, decoded.
+/// `struct epitaxy_conn_summary`, decoded.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Summary {
     pub cookie: u64,
@@ -90,7 +90,7 @@ pub struct Summary {
     pub mss: u32,
 }
 
-/// `struct valence_capture_chunk`, decoded.
+/// `struct epitaxy_capture_chunk`, decoded.
 #[derive(Debug, Clone, Copy)]
 pub struct Chunk<'a> {
     pub cookie: u64,
@@ -100,7 +100,7 @@ pub struct Chunk<'a> {
     pub data: &'a [u8],
 }
 
-/// `struct valence_quic_dgram`, decoded.
+/// `struct epitaxy_quic_dgram`, decoded.
 #[derive(Debug, Clone, Copy)]
 pub struct Datagram<'a> {
     pub cgroup_id: u64,

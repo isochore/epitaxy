@@ -2,8 +2,8 @@
 # Helm values of the end-to-end tests: every feature on except deep discovery, and short intervals.
 clusterName: e2e
 cbom:
-  ociRepository: registry.valence-e2e.svc:5000/valence
-  registryCAConfigMap: valence-cbom-registry-ca
+  ociRepository: registry.epitaxy-e2e.svc:5000/epitaxy
+  registryCAConfigMap: epitaxy-cbom-registry-ca
   debounce: 10s
 # The kind nodes share one machine. TCP retransmits when that machine is busy, without packet loss.
 operator: {extraArgs: [--preflight-max-retrans-ratio=0.2]}

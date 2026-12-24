@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package mtc implements Merkle Tree Certificates, draft-ietf-plants-merkle-tree-certs-09,
-// for the Valence reference CA and its tests: subtrees and their proofs (section 4),
+// for the Epitaxy reference CA and its tests: subtrees and their proofs (section 4),
 // the issuance log, cosignatures and landmarks (section 5 and 6.4), certificates
 // (section 6) and relying party verification (section 7). The log hash is SHA-256,
 // the only hash that the draft defines. This is test infrastructure.

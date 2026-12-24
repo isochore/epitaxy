@@ -12,7 +12,7 @@ import (
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"sigs.k8s.io/yaml"
 
-	agilityv1 "github.com/isochore/valence/proto/valence/agility/v1"
+	agilityv1 "github.com/isochore/epitaxy/proto/epitaxy/agility/v1"
 )
 
 func TestKnownAnswers(t *testing.T) {
@@ -250,13 +250,13 @@ func TestGroupClassMatchesProto(t *testing.T) {
 
 // Every CRD enum value that names an algorithm must resolve in the registry.
 func TestCRDEnumsResolve(t *testing.T) {
-	groups := crdEnum(t, "valence.isochore.github.io_cryptomigrationpolicies.yaml", "spec", "targetProfile", "preferredTlsGroups")
+	groups := crdEnum(t, "epitaxy.isochore.github.io_cryptomigrationpolicies.yaml", "spec", "targetProfile", "preferredTlsGroups")
 	for _, g := range groups {
 		if _, ok := GroupByName(g); !ok {
 			t.Errorf("preferredTlsGroups value %q is not a registry group", g)
 		}
 	}
-	classes := crdEnum(t, "valence.isochore.github.io_cryptosunsetrules.yaml", "spec", "match", "algorithmClasses")
+	classes := crdEnum(t, "epitaxy.isochore.github.io_cryptosunsetrules.yaml", "spec", "match", "algorithmClasses")
 	for _, a := range reg.Algorithms {
 		if a.SunsetClass != "" && !slices.Contains(classes, a.SunsetClass) {
 			t.Errorf("algorithm %s: sunsetClass %q is not a CRD algorithmClasses value", a.ID, a.SunsetClass)

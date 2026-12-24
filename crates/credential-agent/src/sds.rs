@@ -240,7 +240,7 @@ mod tests {
     #[tokio::test]
     async fn sotw_versions_nonces_and_pushes() {
         let (res_tx, res_rx) = watch::channel(Resources::default());
-        let (a, b) = ("valence/ns/p/baseline", "valence/ns/p/canary");
+        let (a, b) = ("epitaxy/ns/p/baseline", "epitaxy/ns/p/canary");
         let dir = tempfile::tempdir().unwrap();
         let sock = dir.path().join("sds.sock");
         let listener = tokio::net::UnixListener::bind(&sock).unwrap();
@@ -270,7 +270,7 @@ mod tests {
 
         // No response before the resource exists, then the first push.
         req_tx
-            .send(req(&[a, "valence/other/x/baseline"], "", false))
+            .send(req(&[a, "epitaxy/other/x/baseline"], "", false))
             .await
             .unwrap();
         publish(
@@ -340,14 +340,14 @@ mod tests {
     #[test]
     fn stek_and_trust_resources() {
         let s = Secret::decode(
-            session_ticket_keys("valence/ns/p/stek", &[&[1; 80], &[2; 80]]).as_slice(),
+            session_ticket_keys("epitaxy/ns/p/stek", &[&[1; 80], &[2; 80]]).as_slice(),
         )
         .unwrap();
         let Some(Type::SessionTicketKeys(t)) = s.r#type else {
             panic!()
         };
         assert_eq!(t.keys.len(), 2);
-        let s = Secret::decode(validation_context("valence/ns/p/trust", "ca").as_slice()).unwrap();
+        let s = Secret::decode(validation_context("epitaxy/ns/p/trust", "ca").as_slice()).unwrap();
         assert!(matches!(s.r#type, Some(Type::ValidationContext(_))));
     }
 }

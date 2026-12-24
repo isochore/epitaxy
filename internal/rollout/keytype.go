@@ -19,7 +19,7 @@ import (
 // PodTemplate gets the validation of a pod, and nothing creates pods from it,
 // so the permission to create one gives no power.
 func AcceptsKeyType(ctx context.Context, c client.Client, keyType string) (bool, error) {
-	const name = "valence-pod-certificate-check"
+	const name = "epitaxy-pod-certificate-check"
 	t := &corev1.PodTemplate{
 		ObjectMeta: metav1.ObjectMeta{Namespace: systemNamespace, Name: name},
 		Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{

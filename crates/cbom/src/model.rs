@@ -592,7 +592,7 @@ pub type Chain = Arc<Vec<CertSummary>>;
 #[derive(Clone, Debug)]
 pub struct IssuedCert {
     pub namespace: String,
-    /// The pod that the request names, for Valence-brokered and `PodCertificateRequest` requests.
+    /// The pod that the request names, for Epitaxy-brokered and `PodCertificateRequest` requests.
     pub pod_uid: Option<String>,
     /// The `Certificate` that owns a cert-manager request.
     pub certificate: Option<String>,
@@ -1359,7 +1359,7 @@ impl Model {
         let canary = r
             .filter_chain
             .as_deref()
-            .and_then(|c| c.strip_prefix("valence-canary-"))
+            .and_then(|c| c.strip_prefix("epitaxy-canary-"))
             .and_then(|c| c.rsplit_once('-'))
             .filter(|(_, n)| n.parse::<u32>().is_ok())
             .and_then(|(name, _)| {
@@ -2330,7 +2330,7 @@ mod tests {
             downstream_version: Some(version.into()),
             downstream_cipher: Some("TLS_AES_128_GCM_SHA256".into()),
             downstream_peer: Some("spiffe://cluster.local/ns/shop/sa/checkout".into()),
-            filter_chain: Some("valence-canary-gw-0".into()),
+            filter_chain: Some("epitaxy-canary-gw-0".into()),
             ..AccessLog::default()
         };
         let (ev, canary) = m

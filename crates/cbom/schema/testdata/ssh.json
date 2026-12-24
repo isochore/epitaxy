@@ -60,7 +60,7 @@
       "name": "mlkem768x25519-sha256",
       "properties": [
         {
-          "name": "valence:ssh:kex",
+          "name": "epitaxy:ssh:kex",
           "value": "mlkem768x25519-sha256"
         }
       ],
@@ -108,23 +108,23 @@
       "name": "SSH-2.0",
       "properties": [
         {
-          "name": "valence:fips:mode",
+          "name": "epitaxy:fips:mode",
           "value": "Standard"
         },
         {
-          "name": "valence:role",
+          "name": "epitaxy:role",
           "value": "server"
         },
         {
-          "name": "valence:ssh:hostKeyAlgorithm",
+          "name": "epitaxy:ssh:hostKeyAlgorithm",
           "value": "ssh-ed25519"
         },
         {
-          "name": "valence:ssh:kex",
+          "name": "epitaxy:ssh:kex",
           "value": "mlkem768x25519-sha256"
         },
         {
-          "name": "valence:tunnel",
+          "name": "epitaxy:tunnel",
           "value": "none"
         }
       ],
@@ -160,12 +160,12 @@
       "name": "bastion",
       "properties": [
         {
-          "name": "valence:workload:kind",
+          "name": "epitaxy:workload:kind",
           "value": "Deployment"
         },
         {
-          "name": "valence:posture:digest",
-          "value": "sha256:86ab696b4441c7b2afee28d281cb8f5982fccf489c73c73e687b9719dab41daf"
+          "name": "epitaxy:posture:digest",
+          "value": "sha256:598aede658e504ff52553b7e598b20e69df1a3632f8cb21d004f9e95c5b5bff0"
         }
       ],
       "type": "application"

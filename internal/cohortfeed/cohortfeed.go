@@ -10,11 +10,11 @@ import (
 	"github.com/go-logr/logr"
 	"google.golang.org/grpc"
 
-	agilityv1 "github.com/isochore/valence/proto/valence/agility/v1"
+	agilityv1 "github.com/isochore/epitaxy/proto/epitaxy/agility/v1"
 )
 
 // Audience is the token audience of the engine gRPC server.
-const Audience = "valence-cbom-engine"
+const Audience = "epitaxy-cbom-engine"
 
 const (
 	minBackoff = 500 * time.Millisecond

@@ -8,11 +8,11 @@ The example has the Deployment `store`, the Service `store` and the HTTPRoute `s
 ## Requirements
 
 - The pods terminate TLS themselves, and a `BackendTLSPolicy` tells Envoy to use TLS.
-- The TLS library of the application supports `X25519MLKEM768`, and the application reads its groups from the configuration that Valence injects. See [Configure the runtime](workload-pods.md#configure-the-runtime).
-- No GitOps controller reverts the fields that Valence changes: `spec.rules` of the HTTPRoute, and the selector of the Service.
+- The TLS library of the application supports `X25519MLKEM768`, and the application reads its groups from the configuration that Epitaxy injects. See [Configure the runtime](workload-pods.md#configure-the-runtime).
+- No GitOps controller reverts the fields that Epitaxy changes: `spec.rules` of the HTTPRoute, and the selector of the Service.
 - The backends of the HTTPRoute that name the Service are in the namespace of the policy.
 
-An autoscaler can stay. In this mode, Valence does not change the replicas of your Deployment.
+An autoscaler can stay. In this mode, Epitaxy does not change the replicas of your Deployment.
 
 ## 1. Check that Envoy offers the hybrid group
 
@@ -40,7 +40,7 @@ Without a hybrid offer, the rollout waits with the reason `NoHybridCallers`.
 
 ## 2. Extend the BackendTLSPolicy
 
-During the canary stages, Valence creates a second Service with the suffix `-valence-canary`. Envoy uses TLS only for Services that a `BackendTLSPolicy` names.
+During the canary stages, Epitaxy creates a second Service with the suffix `-epitaxy-canary`. Envoy uses TLS only for Services that a `BackendTLSPolicy` names.
 
 > **Do not skip this step.** Without the second entry, Envoy sends plaintext to the canary pods. The requests fail, and the breaker does not see a TLS failure.
 
@@ -51,7 +51,7 @@ metadata: {name: store, namespace: store}
 spec:
   targetRefs:
   - {group: "", kind: Service, name: store}
-  - {group: "", kind: Service, name: store-valence-canary}
+  - {group: "", kind: Service, name: store-epitaxy-canary}
   validation:
     hostname: store.store.svc
     caCertificateRefs: [{group: "", kind: ConfigMap, name: classical-ca}]
@@ -59,14 +59,14 @@ spec:
 
 ```sh
 kubectl -n store patch backendtlspolicy store --type=json \
-  -p '[{"op":"add","path":"/spec/targetRefs/-","value":{"group":"","kind":"Service","name":"store-valence-canary"}}]'
+  -p '[{"op":"add","path":"/spec/targetRefs/-","value":{"group":"","kind":"Service","name":"store-epitaxy-canary"}}]'
 ```
 
 ## 3. Create the policy
 
 ```yaml
 # policy.yaml
-apiVersion: valence.isochore.github.io/v1alpha1
+apiVersion: epitaxy.isochore.github.io/v1alpha1
 kind: CryptoMigrationPolicy
 metadata: {name: store, namespace: store}
 spec:
@@ -85,7 +85,7 @@ spec:
 kubectl apply -f policy.yaml
 ```
 
-The pods keep their certificate. To let Valence issue it, see [Let Valence issue the certificate](workload-pods.md#let-valence-issue-the-certificate).
+The pods keep their certificate. To let Epitaxy issue it, see [Let Epitaxy issue the certificate](workload-pods.md#let-epitaxy-issue-the-certificate).
 The field `hostname` of the `BackendTLSPolicy` must then be a DNS name of a Service that selects the pods, for example `store.store.svc`, and `caCertificateRefs` must include the CA of the issuer.
 
 ## 4. Watch the rollout
@@ -104,13 +104,13 @@ kubectl -n store get httproute store -o jsonpath='{.spec.rules[0].backendRefs}{"
 ```text
 NAME                                   READY   UP-TO-DATE   AVAILABLE   AGE
 deployment.apps/store                  2/2     2            2           12m
-deployment.apps/store-valence-canary   1/1     1            1           3s
+deployment.apps/store-epitaxy-canary   1/1     1            1           3s
 
 NAME                           TYPE        CLUSTER-IP      EXTERNAL-IP   PORT(S)    AGE
 service/store                  ClusterIP   10.96.154.218   <none>        8443/TCP   12m
-service/store-valence-canary   ClusterIP   10.96.242.45    <none>        8443/TCP   1s
+service/store-epitaxy-canary   ClusterIP   10.96.242.45    <none>        8443/TCP   1s
 
-[{"group":"","kind":"Service","name":"store","port":8443,"weight":80},{"group":"","kind":"Service","name":"store-valence-canary","port":8443,"weight":20}]
+[{"group":"","kind":"Service","name":"store","port":8443,"weight":80},{"group":"","kind":"Service","name":"store-epitaxy-canary","port":8443,"weight":20}]
 ```
 
 This example has a step of 20 percent.
@@ -122,7 +122,7 @@ kubectl -n store get cryptomigrationpolicy store \
   -o jsonpath='{.status.conditions[?(@.type=="DataPlaneProgrammed")].message}{"\n"}'
 ```
 
-After the last step, Valence restarts your Deployment with the new configuration, restores the route and scales the canary Deployment to 0.
+After the last step, Epitaxy restarts your Deployment with the new configuration, restores the route and scales the canary Deployment to 0.
 For this time, the number of pods is higher than normal. Check the quota of the namespace.
 
 ```json

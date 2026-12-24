@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! The kubelet atomic writer pattern for `ValenceCsiEphemeral` volumes.
+//! The kubelet atomic writer pattern for `EpitaxyCsiEphemeral` volumes.
 //!
 //! The writer fills a new directory `..<timestamp>`, points the symlink `..data_tmp` to it and
 //! renames that symlink over `..data`. Top-level names are symlinks into `..data`. A reader that

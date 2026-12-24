@@ -105,7 +105,7 @@ pub struct SyncConfig {
     pub address: String,
     pub server_name: String,
     pub tls: Arc<rustls::ClientConfig>,
-    /// Projected token with audience `valence-operator`.
+    /// Projected token with audience `epitaxy-operator`.
     pub token: TokenFile,
     pub version: String,
 }

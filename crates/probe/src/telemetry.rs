@@ -19,7 +19,7 @@ use crate::flow::{Observation, Outcome};
 use crate::quota::{Caps, Quota};
 use crate::window::{Flow, Window, octets};
 
-/// One `valence.security.quantum_downgrade` event.
+/// One `epitaxy.security.quantum_downgrade` event.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Downgrade {
     pub caller: String,
@@ -274,12 +274,12 @@ mod tests {
             name: "web-c".into(),
             labels: labels(&[
                 ("app", "web"),
-                ("valence.isochore.github.io/cohort", "canary"),
+                ("epitaxy.isochore.github.io/cohort", "canary"),
                 (RATCHET_STRICT, "true"),
             ]),
             ips: vec!["10.0.0.5".parse().unwrap()],
             workload_kind: "Deployment",
-            workload_name: "web-valence-canary".into(),
+            workload_name: "web-epitaxy-canary".into(),
             ..Default::default()
         });
         c.put_policy(Policy {
@@ -367,7 +367,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             (f.name.as_str(), f.tunnel, f.policy_name.as_str()),
-            ("web-valence-canary", Tunnel::Hbone, "")
+            ("web-epitaxy-canary", Tunnel::Hbone, "")
         );
         o.local = "127.0.0.1:15001".parse().unwrap();
         let relayed = t.observe(o, &c, &zt, SystemTime::UNIX_EPOCH, &mut fx);
@@ -393,7 +393,7 @@ mod tests {
                 .unwrap();
             assert_eq!(
                 (f.kind, f.name.as_str(), f.peer.as_str()),
-                ("Deployment", "web-valence-canary", "198.51.100.0/24")
+                ("Deployment", "web-epitaxy-canary", "198.51.100.0/24")
             );
         }
         // Unknown outcomes go neither to the fuse nor into the quota.
@@ -475,7 +475,7 @@ mod tests {
             got,
             [("kernel", "SocketReset", 0, 3), ("quic", "Alert", 0, 3)]
         );
-        assert_eq!(fx.downgrades[0].callee, "shop/web-valence-canary");
+        assert_eq!(fx.downgrades[0].callee, "shop/web-epitaxy-canary");
         // The blocked socket is no handshake and no canary outcome; the host flow has no policy.
         assert_eq!(fx.outcomes.len(), 2);
         let b = t.close(SystemTime::UNIX_EPOCH, ProbeCounters::default());

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! The `csi.valence.isochore.github.io` node plugin for ephemeral inline volumes.
+//! The `csi.epitaxy.isochore.github.io` node plugin for ephemeral inline volumes.
 //!
 //! The node-driver-registrar sidecar registers the plugin with the kubelet. The kubelet dials the
 //! registration socket with the socket path as the HTTP/2 `:authority`, which h2 rejects, so a
@@ -29,7 +29,7 @@ pub mod pb {
     }
 }
 
-pub const DRIVER: &str = "csi.valence.isochore.github.io";
+pub const DRIVER: &str = "csi.epitaxy.isochore.github.io";
 const TOKENS: &str = "csi.storage.k8s.io/serviceAccount.tokens";
 const CTX: &str = "csi.storage.k8s.io/";
 
@@ -177,7 +177,7 @@ pub fn parse_publish(
         .into_iter()
         .find(|(aud, _)| aud == DRIVER)
         .map(|(_, t)| t.token)
-        .ok_or_else(|| invalid("no token for audience csi.valence.isochore.github.io"))?;
+        .ok_or_else(|| invalid("no token for audience csi.epitaxy.isochore.github.io"))?;
     Ok(Publish {
         volume_id: r.volume_id.clone(),
         target,
@@ -401,7 +401,7 @@ mod tests {
                 .collect(),
             secrets: [(
                 TOKENS.to_string(),
-                r#"{"csi.valence.isochore.github.io":{"token":"t","expirationTimestamp":"2026-12-20T10:00:00Z"}}"#
+                r#"{"csi.epitaxy.isochore.github.io":{"token":"t","expirationTimestamp":"2026-12-20T10:00:00Z"}}"#
                     .to_string(),
             )]
             .into(),

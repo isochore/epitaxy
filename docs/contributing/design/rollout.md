@@ -44,11 +44,11 @@ The soak starts at the transition time of the condition `Progressing`, so it als
 
 Pods get a new configuration only at a start. In the pod modes, the entry to `HybridEnforced`, `PurePQCCanary`, `PurePQCEnforced` and `RolledBack` restarts the target. The restart key is the entry time of the stage, so a repeated reconcile does not restart the pods again.
 
-The webhook does not set `valence.isochore.github.io/injected` on a canary pod while the plan of its replica has no canary groups. The cache of a replica can be one stage behind. The kernel guard would cut off a pod that has the annotation without the groups.
+The webhook does not set `epitaxy.isochore.github.io/injected` on a canary pod while the plan of its replica has no canary groups. The cache of a replica can be one stage behind. The kernel guard would cut off a pod that has the annotation without the groups.
 
 ## Object writes
 
-The operator uses server-side apply with the field manager `valence-operator`. An apply that omits an owned field removes it, so each apply repeats all owned fields.
+The operator uses server-side apply with the field manager `epitaxy-operator`. An apply that omits an owned field removes it, so each apply repeats all owned fields.
 The operator reads the programmed state from the API server and not from its cache. A cached object can show the success of the previous generation.
 
 | Object | Writer | Note |
@@ -62,7 +62,7 @@ The operator reads the programmed state from the API server and not from its cac
 | `ClusterTrustBundle` | Operator | A copy of the anchors of the issuer |
 | Certificate requests | Operator | One for each signing request of an agent |
 | Webhook configurations and the `APIService` | The Helm chart, and cert-manager for `caBundle` | The operator only reads them. An RBAC rule cannot limit `create` to a name, and no admission policy applies to a webhook configuration |
-| Secret `valence-serving-ca` | Leader of the operator | cert-manager copies its CA bundle to each `caBundle` |
+| Secret `epitaxy-serving-ca` | Leader of the operator | cert-manager copies its CA bundle to each `caBundle` |
 | Canary `APIService` | Leader of the operator | Exists only during a rotation. Owned by a ClusterRole of the chart, so an uninstall removes it |
 
 ### Replica move
@@ -71,7 +71,7 @@ In `ReplicaCanary`, the operator moves replicas between two Deployments, and Kub
 
 R is the sum of both Deployments. An interruption between the two writes would change this sum, and each repetition would add pods. The order and one annotation prevent it:
 
-1. Write the canary Deployment with its new count and the annotation `valence.isochore.github.io/replica-move`, which holds the previous count of the target and the total.
+1. Write the canary Deployment with its new count and the annotation `epitaxy.isochore.github.io/replica-move`, which holds the previous count of the target and the total.
 2. Write the target with the remaining count.
 
 After an interruption, the target still has the previous count of the annotation, and the recorded total is correct. If the target has another count, step 2 finished, or a user or an autoscaler changed it. Then the sum is correct.
@@ -84,7 +84,7 @@ In `UpstreamBackendWeighted`, the target keeps all replicas. The canary pods hav
 
 To start a canary:
 
-1. Label each target pod and its template with `valence.isochore.github.io/cohort: baseline`.
+1. Label each target pod and its template with `epitaxy.isochore.github.io/cohort: baseline`.
 2. Add this label to the selector of each baseline Service. Before step 1 is complete, this would remove endpoints.
 3. Scale the canary Deployment up and wait for its rollout.
 4. Set the route weight. A weight on pods that are not ready gives errors that the breaker cannot see, because the gateway answers without a handshake.
@@ -270,9 +270,9 @@ The canary chain has other keys, derived with HKDF-SHA256 from the ring. A clien
 
 A server must not present a certificate that a caller cannot verify. The callers come from the document of the workload, and each caller needs one proof:
 
-- Its pod projects a `ClusterTrustBundle` that contains the new anchor. For a bundle of Valence, the projection must name the bundle or require the label `valence.isochore.github.io/policy-namespace`. A policy author controls the other labels, so a projection by them could trust the CA of another tenant.
-- It mounts the SPIRE volume, and the bundle that SPIRE publishes contains the anchor. A bundle of Valence is no proof here, because SPIRE does not read it.
-- A person set `valence.isochore.github.io/trust-synced` with the digest of the bundle.
+- Its pod projects a `ClusterTrustBundle` that contains the new anchor. For a bundle of Epitaxy, the projection must name the bundle or require the label `epitaxy.isochore.github.io/policy-namespace`. A policy author controls the other labels, so a projection by them could trust the CA of another tenant.
+- It mounts the SPIRE volume, and the bundle that SPIRE publishes contains the anchor. A bundle of Epitaxy is no proof here, because SPIRE does not read it.
+- A person set `epitaxy.isochore.github.io/trust-synced` with the digest of the bundle.
 
 The kubelet updates a projected volume at its next pod sync. The stage waits for 2 minutes after the publication, because no API shows the content of a volume.
 The operator compares the CA of the test certificate and not the intermediate, which can change with each renewal.
@@ -296,7 +296,7 @@ A webhook can stop a cluster. These rules prevent it, and `internal/admission/lo
 The webhook and the aggregated API use certificates of the internal CA. One rule keeps them valid: each `caBundle` always contains the CA of each certificate that a server can have. No order of writes and no crash then gives an untrusted server.
 
 1. Request the new certificates.
-2. Add the new CA to the Secret `valence-serving-ca`. The cainjector of cert-manager adds it to the `caBundle` of both webhook configurations and of the `APIService`.
+2. Add the new CA to the Secret `epitaxy-serving-ca`. The cainjector of cert-manager adds it to the `caBundle` of both webhook configurations and of the `APIService`.
 3. Create an `APIService` for a canary group with only the new CA, served with the new certificate on a separate port.
 4. When the kube-apiserver reports it as available, and each `caBundle` contains the new CA, write the new certificates to the serving Secrets.
 5. After the overlap, remove the old CA from the Secret.
@@ -314,7 +314,7 @@ A replica is ready without a certificate. The first certificate needs a ready re
 | Mode | Note for a change |
 | :--- | :--- |
 | `EnvoySds` | The server has only the state-of-the-world protocol, because Envoy Gateway configures it. It answers only for resources that exist: Envoy rejects a response that lacks a requested resource. |
-| `ValenceCsiEphemeral` | Files change with the atomic writer pattern of the kubelet: a new directory, and then one rename of a symlink. A reader never sees a key and a certificate of different pairs. The pod can change the volume, see [below](#a-volume-that-the-pod-can-change). |
+| `EpitaxyCsiEphemeral` | Files change with the atomic writer pattern of the kubelet: a new directory, and then one rename of a symlink. A reader never sees a key and a certificate of different pairs. The pod can change the volume, see [below](#a-volume-that-the-pod-can-change). |
 | `ControlPlanePodCertificateRequest` | A denial is final for the kubelet. The signer therefore reads the pod and the policy from the API server and not from its cache. |
 | `ExistingCertificate` | The directive has no SDS plan, and the canary filter chain is a copy with other groups. |
 
@@ -324,7 +324,7 @@ A replica is ready without a certificate. The first certificate needs a ready re
 - An acknowledgement never waits for the telemetry certificate. A missing access log must not block a rollback.
 - The SDS cluster of the agent is part of the patch. In the mode `EnvoySds`, Envoy Gateway generates it from the SDS Secret.
 - `initial_fetch_timeout` keeps its default. A listener with its own certificate must not wait for the agent.
-- A change to this mode is not possible. The running pods would keep the certificate of Valence and stop its renewal without a sign. A native pod gets the volume or the Secret only at a start, so for pods the change from this mode is not possible either.
+- A change to this mode is not possible. The running pods would keep the certificate of Epitaxy and stop its renewal without a sign. A native pod gets the volume or the Secret only at a start, so for pods the change from this mode is not possible either.
 - A change from this mode to `EnvoySds` is possible on a Gateway. The listener keeps its Secret until you change `certificateRefs`, and the `jsonPath` filters leave it alone until then.
 
 ### A volume that the pod can change

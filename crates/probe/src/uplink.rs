@@ -2,7 +2,7 @@
 
 //! The two gRPC clients of the probe: `TelemetryIngest.Report` to the engine leader and
 //! `NodeLocal.Outcomes` to the credential agent of the node. Both are client streams on the
-//! authenticated Valence channel. While the peer is away, a bounded buffer keeps the newest
+//! authenticated Epitaxy channel. While the peer is away, a bounded buffer keeps the newest
 //! messages and drops the oldest: the engine only counts a batch as late after its window
 //! closed, and the fuse looks at the last seconds. A reconnect waits with an exponential
 //! backoff. The protocol acknowledges a stream as a whole, so messages that were already on a

@@ -1,6 +1,6 @@
-# Valence documentation
+# Epitaxy documentation
 
-Start with the [overview](overview.md), or install Valence in a local cluster with the [quickstart](getting-started/quickstart.md).
+Start with the [overview](overview.md), or install Epitaxy in a local cluster with the [quickstart](getting-started/quickstart.md).
 
 ## Reading paths
 
@@ -22,7 +22,7 @@ Start with the [overview](overview.md), or install Valence in a local cluster wi
 | [Sensor](concepts/sensor.md) | What does the eBPF program see, and what not? |
 | [Live CBOM](concepts/live-cbom.md) | What is in the inventory, and what do the levels mean? |
 | [Rollout](concepts/rollout.md) | Which stages does a policy have, and what does each step need? |
-| [Circuit breaker](concepts/circuit-breaker.md) | When does Valence stop a canary? |
+| [Circuit breaker](concepts/circuit-breaker.md) | When does Epitaxy stop a canary? |
 | [Credentials](concepts/credentials.md) | How do certificates and trust anchors reach a pod? |
 | [Security model](concepts/security-model.md) | Which privileges and threats must you accept? |
 
@@ -55,7 +55,7 @@ Start with the [overview](overview.md), or install Valence in a local cluster wi
 | [Helm values](reference/helm-values.md) | Values of the chart |
 | [Conditions](reference/conditions.md) | Condition types and reasons, with a remedy for each |
 | [Metrics](reference/metrics.md) | Metrics and labels |
-| [Labels and annotations](reference/labels-and-annotations.md) | Keys that you set, and keys that Valence sets |
+| [Labels and annotations](reference/labels-and-annotations.md) | Keys that you set, and keys that Epitaxy sets |
 | [Feature gates](reference/feature-gates.md) | Alpha features |
 | [Algorithms](reference/algorithms.md) | Names, codepoints and security levels |
 | [Interoperability](reference/interoperability.md) | Tested TLS libraries |

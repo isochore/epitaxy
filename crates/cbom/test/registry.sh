@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Publishes a CBOM with valence-cbom-engine code to zot (referrers API) and to distribution
+# Publishes a CBOM with epitaxy-cbom-engine code to zot (referrers API) and to distribution
 # (referrers tag schema), then verifies the attestation with cosign. Runs in the VM.
 # Usage: test/registry.sh <cosign binary>
 set -euo pipefail
 cosign=$1
 here=$(cd "$(dirname "$0")" && pwd)
 dir=$(mktemp -d)
-net=valence-cbom-registry-$$
+net=epitaxy-cbom-registry-$$
 ctrs=()
 cleanup() {
 	for c in "${ctrs[@]}"; do docker rm -f "$c" >/dev/null 2>&1 || true; done
@@ -71,7 +71,7 @@ for reg in zot distribution; do
 	if [ "$reg" = distribution ]; then
 		digest=${uri#*@}
 		curl -fsS --cacert "$dir/ca.crt" -H 'Accept: application/vnd.oci.image.index.v1+json' \
-			"https://127.0.0.1:$port/v2/valence/vm/payments/deployment-api/manifests/${digest/:/-}" >"$dir/index.json"
+			"https://127.0.0.1:$port/v2/epitaxy/vm/payments/deployment-api/manifests/${digest/:/-}" >"$dir/index.json"
 		grep -q application/vnd.dev.sigstore.bundle.v0.3+json "$dir/index.json" || { cat "$dir/index.json"; exit 1; }
 		echo "== distribution: the referrers tag lists the bundle"
 	fi

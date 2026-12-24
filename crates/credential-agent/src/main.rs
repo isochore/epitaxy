@@ -18,10 +18,10 @@ use tokio::sync::watch;
 use tokio_stream::wrappers::UnixListenerStream;
 use tonic::transport::Server;
 
-/// Node agent of Valence: the csi.valence.isochore.github.io driver, per-pod Envoy SDS, the local fuse and the
+/// Node agent of Epitaxy: the csi.epitaxy.isochore.github.io driver, per-pod Envoy SDS, the local fuse and the
 /// generation fence.
 #[derive(Parser)]
-#[command(name = "valence-credential-agent", version)]
+#[command(name = "epitaxy-credential-agent", version)]
 struct Args {
     /// Name of the node that the agent runs on.
     #[arg(long, env = "NODE_NAME")]
@@ -30,31 +30,31 @@ struct Args {
     #[arg(long, default_value = "/var/lib/kubelet")]
     kubelet_dir: PathBuf,
     /// Directory for the state that the agent keeps across restarts.
-    #[arg(long, default_value = "/var/lib/valence/agent")]
+    #[arg(long, default_value = "/var/lib/epitaxy/agent")]
     state_dir: PathBuf,
     /// `host:port` or `unix:<path>` of the operator leader.
-    #[arg(long, default_value = "valence-operator.valence-system.svc:8443")]
+    #[arg(long, default_value = "epitaxy-operator.epitaxy-system.svc:8443")]
     operator_address: String,
     /// Name that the certificate of the operator must have.
-    #[arg(long, default_value = "valence-operator.valence-system.svc")]
+    #[arg(long, default_value = "epitaxy-operator.epitaxy-system.svc")]
     operator_server_name: String,
-    /// Projected ServiceAccount token with audience valence-operator.
-    #[arg(long, default_value = "/var/run/secrets/valence/operator/token")]
+    /// Projected ServiceAccount token with audience epitaxy-operator.
+    #[arg(long, default_value = "/var/run/secrets/epitaxy/operator/token")]
     operator_token_file: PathBuf,
-    /// Valence internal CA bundle.
-    #[arg(long, default_value = "/etc/valence/ca/ca.crt")]
+    /// Epitaxy internal CA bundle.
+    #[arg(long, default_value = "/etc/epitaxy/ca/ca.crt")]
     ca_file: PathBuf,
     /// Serving certificate and key of the NodeLocal socket.
-    #[arg(long, default_value = "/etc/valence/tls/tls.crt")]
+    #[arg(long, default_value = "/etc/epitaxy/tls/tls.crt")]
     tls_cert_file: PathBuf,
     /// Key of the serving certificate of the NodeLocal socket.
-    #[arg(long, default_value = "/etc/valence/tls/tls.key")]
+    #[arg(long, default_value = "/etc/epitaxy/tls/tls.key")]
     tls_key_file: PathBuf,
     /// Unix socket on which the probe reports handshake outcomes.
-    #[arg(long, default_value = "/var/run/valence/agent.sock")]
+    #[arg(long, default_value = "/var/run/epitaxy/agent.sock")]
     node_local_socket: PathBuf,
-    /// `<namespace>/<name>` of the ServiceAccount of valence-probe.
-    #[arg(long, default_value = "valence-system/valence-probe")]
+    /// `<namespace>/<name>` of the ServiceAccount of epitaxy-probe.
+    #[arg(long, default_value = "epitaxy-system/epitaxy-probe")]
     probe_service_account: String,
     /// Address of `/metrics` and `/healthz`.
     #[arg(long, default_value = "0.0.0.0:9090")]
@@ -76,14 +76,14 @@ async fn main() -> ExitCode {
     match run(Args::parse()).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            tracing::error!(error = %e, "valence-credential-agent failed");
+            tracing::error!(error = %e, "epitaxy-credential-agent failed");
             ExitCode::FAILURE
         }
     }
 }
 
 async fn run(a: Args) -> Result<(), BoxError> {
-    // kube-rs uses the process provider for the API server; Valence channels set their own.
+    // kube-rs uses the process provider for the API server; Epitaxy channels set their own.
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let (ns, sa) = a
         .probe_service_account
@@ -162,7 +162,7 @@ async fn run(a: Args) -> Result<(), BoxError> {
         shutdown.clone(),
     ));
     ready_tx.send_replace(true);
-    tracing::info!(node = %a.node_name, "valence-credential-agent ready");
+    tracing::info!(node = %a.node_name, "epitaxy-credential-agent ready");
 
     let mut fatal = agent.fatal();
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
@@ -188,17 +188,17 @@ async fn run(a: Args) -> Result<(), BoxError> {
     }
 }
 
-/// Writes the seccomp profiles of valence-probe into the kubelet seccomp directory. The agent does
+/// Writes the seccomp profiles of epitaxy-probe into the kubelet seccomp directory. The agent does
 /// it, because it already has the kubelet directory: no other pod needs a writable host path for it.
 fn install_seccomp_profiles(kubelet_dir: &Path) -> std::io::Result<()> {
     const PROFILES: [(&str, &[u8]); 2] = [
         (
-            "valence-probe.json",
-            include_bytes!("../../probe/seccomp/valence-probe.json"),
+            "epitaxy-probe.json",
+            include_bytes!("../../probe/seccomp/epitaxy-probe.json"),
         ),
         (
-            "valence-probe-deep.json",
-            include_bytes!("../../probe/seccomp/valence-probe-deep.json"),
+            "epitaxy-probe-deep.json",
+            include_bytes!("../../probe/seccomp/epitaxy-probe-deep.json"),
         ),
     ];
     let dir = kubelet_dir.join("seccomp");
@@ -219,7 +219,7 @@ mod tests {
     #[test]
     fn the_probe_profiles_replace_older_ones() {
         let dir = tempfile::tempdir().unwrap();
-        for name in ["valence-probe.json", "valence-probe-deep.json"] {
+        for name in ["epitaxy-probe.json", "epitaxy-probe-deep.json"] {
             let path = dir.path().join("seccomp").join(name);
             install_seccomp_profiles(dir.path()).unwrap();
             let installed = std::fs::read(&path).unwrap();

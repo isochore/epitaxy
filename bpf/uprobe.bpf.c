@@ -15,35 +15,35 @@
 #include <bpf/bpf_tracing.h>
 #include <bpf/bpf_core_read.h>
 
-#define VL_DER_SMALL 2048
-#define VL_DER_MAX 16384
-#define VL_CHAIN_MAX 4
+#define EP_DER_SMALL 2048
+#define EP_DER_MAX 16384
+#define EP_CHAIN_MAX 4
 /* A certificate in constant use is copied once in this time and pod, so the
  * cost of a busy process is the lookup. */
-#define VL_RESEND_NS (300ULL * 1000000000)
+#define EP_RESEND_NS (300ULL * 1000000000)
 /* New certificates of one cgroup in one second. A static OpenSSL also parses
  * its trust store with the function that the program watches. */
-#define VL_RATE 256
-#define VL_PID_LEVELS 4
+#define EP_RATE 256
+#define EP_PID_LEVELS 4
 
 char LICENSE[] SEC("license") = "Dual BSD/GPL";
 
-enum vl_cert_kind {
-	VL_CERT_OWN = 1,     /* the process presents it */
-	VL_CERT_PEER = 2,    /* the server that the process connects to presented it */
-	VL_CERT_PENDING = 3, /* a peer certificate; the record VL_CERT_SERVER confirms the role */
-	VL_CERT_SERVER = 4,  /* no data: the pending chain of the task is the one of a server */
+enum ep_cert_kind {
+	EP_CERT_OWN = 1,     /* the process presents it */
+	EP_CERT_PEER = 2,    /* the server that the process connects to presented it */
+	EP_CERT_PENDING = 3, /* a peer certificate; the record EP_CERT_SERVER confirms the role */
+	EP_CERT_SERVER = 4,  /* no data: the pending chain of the task is the one of a server */
 };
 
-enum vl_cert_counter {
-	VL_CERT_CNT_RB_DROP = 0,
-	VL_CERT_CNT_INVALID,
-	VL_CERT_CNT_TOO_LONG,
-	VL_CERT_CNT_RATE_LIMITED,
-	VL_CERT_CNT_MAX,
+enum ep_cert_counter {
+	EP_CERT_CNT_RB_DROP = 0,
+	EP_CERT_CNT_INVALID,
+	EP_CERT_CNT_TOO_LONG,
+	EP_CERT_CNT_RATE_LIMITED,
+	EP_CERT_CNT_MAX,
 };
 
-struct vl_cert {
+struct ep_cert {
 	__u64 cgroup_id;
 	__u64 task; /* pid_tgid */
 	__u32 len;
@@ -54,29 +54,29 @@ struct vl_cert {
 
 /* The text of the TLS library in a process. Zero when the library is static
  * and its callers are not known. */
-struct vl_proc {
+struct ep_proc {
 	__u64 start, end;
 };
 
-struct vl_chain {
+struct ep_chain {
 	__u64 end; /* user address after the last certificate */
 	__u32 n;
 	__u32 skip; /* user space has the leaf already */
 };
 
-struct vl_thread {
-	struct vl_chain own, peer;
+struct ep_thread {
+	struct ep_chain own, peer;
 	__u64 i2d_out;
 };
 
-struct vl_seen_key {
+struct ep_seen_key {
 	__u64 cgroup_id;
 	__u32 len;
 	__u32 kind;
 	__u8 tail[16]; /* the end of the signature, unique for a certificate */
 };
 
-struct vl_rate {
+struct ep_rate {
 	__u64 start;
 	__u32 n;
 	__u32 _pad;
@@ -92,7 +92,7 @@ struct {
 	__uint(type, BPF_MAP_TYPE_HASH);
 	__uint(max_entries, 8192);
 	__type(key, __u32);
-	__type(value, struct vl_proc);
+	__type(value, struct ep_proc);
 } procs SEC(".maps");
 
 /* The kernel frees it with the task. An LRU map gives an evicted element to another thread at
@@ -101,13 +101,13 @@ struct {
 	__uint(type, BPF_MAP_TYPE_TASK_STORAGE);
 	__uint(map_flags, BPF_F_NO_PREALLOC);
 	__type(key, int);
-	__type(value, struct vl_thread);
+	__type(value, struct ep_thread);
 } threads SEC(".maps");
 
 struct {
 	__uint(type, BPF_MAP_TYPE_LRU_HASH);
 	__uint(max_entries, 16384);
-	__type(key, struct vl_seen_key);
+	__type(key, struct ep_seen_key);
 	__type(value, __u64);
 } seen SEC(".maps");
 
@@ -115,12 +115,12 @@ struct {
 	__uint(type, BPF_MAP_TYPE_LRU_HASH);
 	__uint(max_entries, 1024);
 	__type(key, __u64);
-	__type(value, struct vl_rate);
+	__type(value, struct ep_rate);
 } rates SEC(".maps");
 
 struct {
 	__uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
-	__uint(max_entries, VL_CERT_CNT_MAX);
+	__uint(max_entries, EP_CERT_CNT_MAX);
 	__type(key, __u32);
 	__type(value, __u64);
 } cert_counters SEC(".maps");
@@ -141,7 +141,7 @@ struct {
 
 /* The PID namespace of the probe. The kernel numbers processes in the initial
  * namespace, which is another one when the node itself is a container. */
-const volatile __u32 vl_pidns;
+const volatile __u32 ep_pidns;
 
 struct ns_common {
 	unsigned int inum;
@@ -164,16 +164,16 @@ struct task_struct {
 } __attribute__((preserve_access_index));
 
 /* No program calls it. Its BTF makes the skeleton generate the Rust types. */
-struct vl_cert_btf {
-	enum vl_cert_kind kind;
-	enum vl_cert_counter counter;
+struct ep_cert_btf {
+	enum ep_cert_kind kind;
+	enum ep_cert_counter counter;
 };
-__attribute__((noinline)) int vl_cert_btf_anchor(struct vl_cert *a, struct vl_cert_btf *b)
+__attribute__((noinline)) int ep_cert_btf_anchor(struct ep_cert *a, struct ep_cert_btf *b)
 {
 	return a && b;
 }
 
-static __always_inline void vl_count(__u32 idx)
+static __always_inline void ep_count(__u32 idx)
 {
 	__u64 *v = bpf_map_lookup_elem(&cert_counters, &idx);
 
@@ -182,38 +182,38 @@ static __always_inline void vl_count(__u32 idx)
 		__sync_fetch_and_add(v, 1);
 }
 
-static __always_inline __u32 vl_tgid(struct task_struct *task)
+static __always_inline __u32 ep_tgid(struct task_struct *task)
 {
 	struct pid *pid = BPF_CORE_READ(task, group_leader, thread_pid);
 	__u32 level = BPF_CORE_READ(pid, level);
 
-	for (int i = 0; i < VL_PID_LEVELS; i++) {
+	for (int i = 0; i < EP_PID_LEVELS; i++) {
 		struct upid u;
 
 		if (i > level || bpf_core_read(&u, sizeof(u), &pid->numbers[i]))
 			break;
-		if (BPF_CORE_READ(u.ns, ns.inum) == vl_pidns)
+		if (BPF_CORE_READ(u.ns, ns.inum) == ep_pidns)
 			return u.nr;
 	}
 	return 0;
 }
 
-static __always_inline struct vl_proc *vl_target(void)
+static __always_inline struct ep_proc *ep_target(void)
 {
 	struct task_struct *task = (void *)bpf_get_current_task();
-	__u32 tgid = vl_tgid(task);
-	struct vl_proc *p = bpf_map_lookup_elem(&procs, &tgid);
+	__u32 tgid = ep_tgid(task);
+	struct ep_proc *p = bpf_map_lookup_elem(&procs, &tgid);
 
 	if (p)
 		return p;
 	/* A forked child has the memory layout of its parent, and a server that
 	 * forks per connection is gone before user space can add the child. */
-	tgid = vl_tgid(BPF_CORE_READ(task, real_parent));
+	tgid = ep_tgid(BPF_CORE_READ(task, real_parent));
 	return bpf_map_lookup_elem(&procs, &tgid);
 }
 
 /* At a function entry: the caller is the TLS library. */
-static __always_inline int vl_from_library(struct pt_regs *ctx, struct vl_proc *p)
+static __always_inline int ep_from_library(struct pt_regs *ctx, struct ep_proc *p)
 {
 	__u64 ret = 0;
 
@@ -226,13 +226,13 @@ static __always_inline int vl_from_library(struct pt_regs *ctx, struct vl_proc *
 }
 
 /* The length of the DER SEQUENCE at `der`, or 0. */
-static __always_inline __u32 vl_der_len(__u64 der, __u64 avail)
+static __always_inline __u32 ep_der_len(__u64 der, __u64 avail)
 {
 	__u8 h[4];
 	__u32 len;
 
 	if (avail < sizeof(h) || bpf_probe_read_user(h, sizeof(h), (void *)der) || h[0] != 0x30) {
-		vl_count(VL_CERT_CNT_INVALID);
+		ep_count(EP_CERT_CNT_INVALID);
 		return 0;
 	}
 	if (h[1] == 0x82)
@@ -242,27 +242,27 @@ static __always_inline __u32 vl_der_len(__u64 der, __u64 avail)
 	else
 		len = 0;
 	if (len < 64 || len > avail) {
-		vl_count(VL_CERT_CNT_INVALID);
+		ep_count(EP_CERT_CNT_INVALID);
 		return 0;
 	}
-	if (len > VL_DER_MAX) {
-		vl_count(VL_CERT_CNT_TOO_LONG);
+	if (len > EP_DER_MAX) {
+		ep_count(EP_CERT_CNT_TOO_LONG);
 		return 0;
 	}
 	return len;
 }
 
 /* Whether user space needs the chain with this leaf. */
-static __always_inline int vl_fresh(__u32 kind, __u64 der, __u32 len)
+static __always_inline int ep_fresh(__u32 kind, __u64 der, __u32 len)
 {
-	struct vl_seen_key k = { .cgroup_id = bpf_get_current_cgroup_id(), .len = len, .kind = kind };
-	struct vl_rate zero = {}, *r;
+	struct ep_seen_key k = { .cgroup_id = bpf_get_current_cgroup_id(), .len = len, .kind = kind };
+	struct ep_rate zero = {}, *r;
 	__u64 now = bpf_ktime_get_ns(), *last;
 
 	if (bpf_probe_read_user(k.tail, sizeof(k.tail), (void *)(der + len - sizeof(k.tail))))
 		return 0;
 	last = bpf_map_lookup_elem(&seen, &k);
-	if (last && now - *last < VL_RESEND_NS)
+	if (last && now - *last < EP_RESEND_NS)
 		return 0;
 	r = bpf_map_lookup_elem(&rates, &k.cgroup_id);
 	if (!r) {
@@ -277,20 +277,20 @@ static __always_inline int vl_fresh(__u32 kind, __u64 der, __u32 len)
 	}
 	/* Not atomic: arm64 has no fetching atomics before Linux 5.18. A lost count, or a write to
 	 * an element that went to another cgroup, only moves the limit of one second. */
-	if (r->n++ >= VL_RATE) {
-		vl_count(VL_CERT_CNT_RATE_LIMITED);
+	if (r->n++ >= EP_RATE) {
+		ep_count(EP_CERT_CNT_RATE_LIMITED);
 		return 0;
 	}
 	bpf_map_update_elem(&seen, &k, &now, BPF_ANY);
 	return 1;
 }
 
-static __always_inline void vl_emit_sized(__u8 kind, __u32 index, __u64 der, __u32 len, const __u32 cap)
+static __always_inline void ep_emit_sized(__u8 kind, __u32 index, __u64 der, __u32 len, const __u32 cap)
 {
-	struct vl_cert *e = bpf_ringbuf_reserve(&certs, sizeof(*e) + cap, 0);
+	struct ep_cert *e = bpf_ringbuf_reserve(&certs, sizeof(*e) + cap, 0);
 
 	if (!e) {
-		vl_count(VL_CERT_CNT_RB_DROP);
+		ep_count(EP_CERT_CNT_RB_DROP);
 		return;
 	}
 	e->cgroup_id = bpf_get_current_cgroup_id();
@@ -302,22 +302,22 @@ static __always_inline void vl_emit_sized(__u8 kind, __u32 index, __u64 der, __u
 	/* The bound is on the register that the helper gets, for the 5.15 verifier. */
 	asm volatile("if %[n] <= %[m] goto +1; %[n] = 0" : [n] "+r"(len) : [m] "i"(cap));
 	if (cap && bpf_probe_read_user(e + 1, len, (void *)der)) {
-		vl_count(VL_CERT_CNT_INVALID);
+		ep_count(EP_CERT_CNT_INVALID);
 		bpf_ringbuf_discard(e, 0);
 		return;
 	}
 	bpf_ringbuf_submit(e, 0);
 }
 
-static __always_inline void vl_emit(__u8 kind, __u32 index, __u64 der, __u32 len)
+static __always_inline void ep_emit(__u8 kind, __u32 index, __u64 der, __u32 len)
 {
-	if (len <= VL_DER_SMALL)
-		vl_emit_sized(kind, index, der, len, VL_DER_SMALL);
+	if (len <= EP_DER_SMALL)
+		ep_emit_sized(kind, index, der, len, EP_DER_SMALL);
 	else
-		vl_emit_sized(kind, index, der, len, VL_DER_MAX);
+		ep_emit_sized(kind, index, der, len, EP_DER_MAX);
 }
 
-static __always_inline struct vl_thread *vl_thread(__u64 flags)
+static __always_inline struct ep_thread *ep_thread(__u64 flags)
 {
 	return bpf_task_storage_get(&threads, bpf_get_current_task_btf(), NULL, flags);
 }
@@ -325,7 +325,7 @@ static __always_inline struct vl_thread *vl_thread(__u64 flags)
 /* Whether the certificate at `der` is the next entry of the message that holds
  * the chain: a 3-byte length follows the certificate before it in TLS 1.2, and
  * the 2-byte length and the data of its extensions come first in TLS 1.3. */
-static __always_inline int vl_is_next(struct vl_chain *c, __u64 der)
+static __always_inline int ep_is_next(struct ep_chain *c, __u64 der)
 {
 	__u8 ext[2];
 
@@ -338,21 +338,21 @@ static __always_inline int vl_is_next(struct vl_chain *c, __u64 der)
 }
 
 /* One certificate of a chain that arrives with one call per certificate. */
-static __always_inline void vl_chain_add(struct vl_chain *c, __u8 kind, __u64 der, __u64 avail)
+static __always_inline void ep_chain_add(struct ep_chain *c, __u8 kind, __u64 der, __u64 avail)
 {
-	__u32 len = vl_der_len(der, avail);
+	__u32 len = ep_der_len(der, avail);
 
 	if (!len) {
 		c->n = 0;
 		c->end = 0;
 		return;
 	}
-	if (!vl_is_next(c, der)) {
+	if (!ep_is_next(c, der)) {
 		c->n = 0;
-		c->skip = !vl_fresh(kind, der, len);
+		c->skip = !ep_fresh(kind, der, len);
 	}
-	if (!c->skip && c->n < VL_CHAIN_MAX)
-		vl_emit(kind, c->n, der, len);
+	if (!c->skip && c->n < EP_CHAIN_MAX)
+		ep_emit(kind, c->n, der, len);
 	c->n++;
 	c->end = der + len;
 }
@@ -360,40 +360,40 @@ static __always_inline void vl_chain_add(struct vl_chain *c, __u8 kind, __u64 de
 /* X509 *d2i_X509(X509 **a, const unsigned char **in, long len): libssl calls
  * it for each certificate of the peer. */
 SEC("uprobe")
-int valence_ossl_d2i(struct pt_regs *ctx)
+int epitaxy_ossl_d2i(struct pt_regs *ctx)
 {
-	struct vl_proc *p = vl_target();
-	struct vl_thread *t;
+	struct ep_proc *p = ep_target();
+	struct ep_thread *t;
 	__u64 der = 0;
 
 	bpf_tail_call(ctx, &no_programs, 0);
-	if (!p || (p->start && !vl_from_library(ctx, p)))
+	if (!p || (p->start && !ep_from_library(ctx, p)))
 		return 0;
-	t = vl_thread(BPF_LOCAL_STORAGE_GET_F_CREATE);
+	t = ep_thread(BPF_LOCAL_STORAGE_GET_F_CREATE);
 	if (t && !bpf_probe_read_user(&der, sizeof(der), (void *)PT_REGS_PARM2(ctx)))
-		vl_chain_add(&t->peer, VL_CERT_PENDING, der, PT_REGS_PARM3(ctx));
+		ep_chain_add(&t->peer, EP_CERT_PENDING, der, PT_REGS_PARM3(ctx));
 	return 0;
 }
 
 /* X509_STORE_CTX_set_default(ctx, name): libssl selects the purpose of the
  * peer chain that it verifies next: "ssl_server" in a client. */
 SEC("uprobe")
-int valence_ossl_purpose(struct pt_regs *ctx)
+int epitaxy_ossl_purpose(struct pt_regs *ctx)
 {
 	static const char want[12] = "ssl_server";
-	struct vl_proc *p = vl_target();
-	struct vl_thread *t;
+	struct ep_proc *p = ep_target();
+	struct ep_thread *t;
 	char name[12] = {};
 
 	bpf_tail_call(ctx, &no_programs, 0);
-	if (!p || (p->start && !vl_from_library(ctx, p)))
+	if (!p || (p->start && !ep_from_library(ctx, p)))
 		return 0;
-	t = vl_thread(0);
+	t = ep_thread(0);
 	if (!t || !t->peer.n)
 		return 0;
 	bpf_probe_read_user_str(name, sizeof(name), (void *)PT_REGS_PARM2(ctx));
 	if (!t->peer.skip && !__builtin_memcmp(name, want, sizeof(want)))
-		vl_emit_sized(VL_CERT_SERVER, 0, 0, 0, 0);
+		ep_emit_sized(EP_CERT_SERVER, 0, 0, 0, 0);
 	t->peer.n = 0;
 	t->peer.end = 0;
 	return 0;
@@ -402,24 +402,24 @@ int valence_ossl_purpose(struct pt_regs *ctx)
 /* int i2d_X509(const X509 *a, unsigned char **out): libssl calls it for each
  * certificate that it sends. The encoding is complete at the return. */
 SEC("uprobe")
-int valence_ossl_i2d(struct pt_regs *ctx)
+int epitaxy_ossl_i2d(struct pt_regs *ctx)
 {
-	struct vl_proc *p = vl_target();
-	struct vl_thread *t;
+	struct ep_proc *p = ep_target();
+	struct ep_thread *t;
 
 	bpf_tail_call(ctx, &no_programs, 0);
-	if (!p || !vl_from_library(ctx, p) || !PT_REGS_PARM2(ctx))
+	if (!p || !ep_from_library(ctx, p) || !PT_REGS_PARM2(ctx))
 		return 0;
-	t = vl_thread(BPF_LOCAL_STORAGE_GET_F_CREATE);
+	t = ep_thread(BPF_LOCAL_STORAGE_GET_F_CREATE);
 	if (t)
 		t->i2d_out = PT_REGS_PARM2(ctx);
 	return 0;
 }
 
 SEC("uretprobe")
-int valence_ossl_i2d_ret(struct pt_regs *ctx)
+int epitaxy_ossl_i2d_ret(struct pt_regs *ctx)
 {
-	struct vl_thread *t = vl_thread(0);
+	struct ep_thread *t = ep_thread(0);
 	__u64 out, end = 0;
 	int len = (int)PT_REGS_RC(ctx);
 
@@ -429,49 +429,49 @@ int valence_ossl_i2d_ret(struct pt_regs *ctx)
 	out = t->i2d_out;
 	t->i2d_out = 0;
 	if (len > 0 && !bpf_probe_read_user(&end, sizeof(end), (void *)out))
-		vl_chain_add(&t->own, VL_CERT_OWN, end - len, len);
+		ep_chain_add(&t->own, EP_CERT_OWN, end - len, len);
 	return 0;
 }
 
 /* Go ABIInternal: the integer arguments, the receiver first. */
 #if defined(__TARGET_ARCH_arm64)
-#define VL_GO_ARG1(ctx) (__PT_REGS_CAST(ctx)->regs[1])
-#define VL_GO_ARG2(ctx) (__PT_REGS_CAST(ctx)->regs[2])
+#define EP_GO_ARG1(ctx) (__PT_REGS_CAST(ctx)->regs[1])
+#define EP_GO_ARG2(ctx) (__PT_REGS_CAST(ctx)->regs[2])
 /* Rust returns the large Result through x8. */
-#define VL_RUST_ARG1(ctx) (__PT_REGS_CAST(ctx)->regs[1])
-#define VL_RUST_ARG2(ctx) (__PT_REGS_CAST(ctx)->regs[2])
-#define VL_RUST_ARG3(ctx) (__PT_REGS_CAST(ctx)->regs[3])
+#define EP_RUST_ARG1(ctx) (__PT_REGS_CAST(ctx)->regs[1])
+#define EP_RUST_ARG2(ctx) (__PT_REGS_CAST(ctx)->regs[2])
+#define EP_RUST_ARG3(ctx) (__PT_REGS_CAST(ctx)->regs[3])
 #else
-#define VL_GO_ARG1(ctx) (__PT_REGS_CAST(ctx)->rbx)
-#define VL_GO_ARG2(ctx) (__PT_REGS_CAST(ctx)->rcx)
+#define EP_GO_ARG1(ctx) (__PT_REGS_CAST(ctx)->rbx)
+#define EP_GO_ARG2(ctx) (__PT_REGS_CAST(ctx)->rcx)
 /* Rust returns the large Result through the pointer in rdi. */
-#define VL_RUST_ARG1(ctx) (__PT_REGS_CAST(ctx)->rdx)
-#define VL_RUST_ARG2(ctx) (__PT_REGS_CAST(ctx)->rcx)
-#define VL_RUST_ARG3(ctx) (__PT_REGS_CAST(ctx)->r8)
+#define EP_RUST_ARG1(ctx) (__PT_REGS_CAST(ctx)->rdx)
+#define EP_RUST_ARG2(ctx) (__PT_REGS_CAST(ctx)->rcx)
+#define EP_RUST_ARG3(ctx) (__PT_REGS_CAST(ctx)->r8)
 #endif
 
-struct vl_slice {
+struct ep_slice {
 	__u64 ptr, len;
 };
 
 /* `index` of a chain whose certificate has exactly `s.len` bytes. Returns 0 to stop. */
-static __always_inline int vl_chain_item(__u8 kind, __u32 index, struct vl_slice s)
+static __always_inline int ep_chain_item(__u8 kind, __u32 index, struct ep_slice s)
 {
-	__u32 len = vl_der_len(s.ptr, s.len);
+	__u32 len = ep_der_len(s.ptr, s.len);
 
-	if (!len || len != s.len || (!index && !vl_fresh(kind, s.ptr, len)))
+	if (!len || len != s.len || (!index && !ep_fresh(kind, s.ptr, len)))
 		return 0;
-	vl_emit(kind, index, s.ptr, len);
+	ep_emit(kind, index, s.ptr, len);
 	return 1;
 }
 
-static __always_inline void vl_go_chain(__u8 kind, __u64 list, __u64 n)
+static __always_inline void ep_go_chain(__u8 kind, __u64 list, __u64 n)
 {
-	for (__u32 i = 0; i < VL_CHAIN_MAX && i < n; i++) {
-		struct vl_slice s;
+	for (__u32 i = 0; i < EP_CHAIN_MAX && i < n; i++) {
+		struct ep_slice s;
 
 		/* A slice has 24 bytes: pointer, length and capacity. */
-		if (bpf_probe_read_user(&s, sizeof(s), (void *)(list + i * 24)) || !vl_chain_item(kind, i, s))
+		if (bpf_probe_read_user(&s, sizeof(s), (void *)(list + i * 24)) || !ep_chain_item(kind, i, s))
 			return;
 	}
 }
@@ -479,43 +479,43 @@ static __always_inline void vl_go_chain(__u8 kind, __u64 list, __u64 n)
 /* crypto/tls.selectSignatureScheme(vers uint16, c *Certificate, ...): only
  * certificates of this process get here. The chain is the first field. */
 SEC("uprobe")
-int valence_go_own(struct pt_regs *ctx)
+int epitaxy_go_own(struct pt_regs *ctx)
 {
-	struct vl_slice s;
+	struct ep_slice s;
 
 	bpf_tail_call(ctx, &no_programs, 0);
-	if (vl_target() && !bpf_probe_read_user(&s, sizeof(s), (void *)VL_GO_ARG1(ctx)))
-		vl_go_chain(VL_CERT_OWN, s.ptr, s.len);
+	if (ep_target() && !bpf_probe_read_user(&s, sizeof(s), (void *)EP_GO_ARG1(ctx)))
+		ep_go_chain(EP_CERT_OWN, s.ptr, s.len);
 	return 0;
 }
 
 /* crypto/tls.(*Conn).verifyServerCertificate(certificates [][]byte) */
 SEC("uprobe")
-int valence_go_peer(struct pt_regs *ctx)
+int epitaxy_go_peer(struct pt_regs *ctx)
 {
 	bpf_tail_call(ctx, &no_programs, 0);
-	if (vl_target())
-		vl_go_chain(VL_CERT_PEER, VL_GO_ARG1(ctx), VL_GO_ARG2(ctx));
+	if (ep_target())
+		ep_go_chain(EP_CERT_PEER, EP_GO_ARG1(ctx), EP_GO_ARG2(ctx));
 	return 0;
 }
 
 /* <T as rustls::verify::ServerCertVerifier>::verify_server_cert(&self,
  * end_entity: &CertificateDer, intermediates: &[CertificateDer], ...). A
  * CertificateDer has 24 bytes: the capacity or a tag, the pointer and the
- * length. Rust does not promise this, so vl_chain_item checks each value. */
+ * length. Rust does not promise this, so ep_chain_item checks each value. */
 SEC("uprobe")
-int valence_rustls_peer(struct pt_regs *ctx)
+int epitaxy_rustls_peer(struct pt_regs *ctx)
 {
-	__u64 list = VL_RUST_ARG2(ctx), n = VL_RUST_ARG3(ctx);
-	struct vl_slice s;
+	__u64 list = EP_RUST_ARG2(ctx), n = EP_RUST_ARG3(ctx);
+	struct ep_slice s;
 
 	bpf_tail_call(ctx, &no_programs, 0);
-	if (!vl_target() || bpf_probe_read_user(&s, sizeof(s), (void *)(VL_RUST_ARG1(ctx) + 8)) ||
-	    !vl_chain_item(VL_CERT_PEER, 0, s))
+	if (!ep_target() || bpf_probe_read_user(&s, sizeof(s), (void *)(EP_RUST_ARG1(ctx) + 8)) ||
+	    !ep_chain_item(EP_CERT_PEER, 0, s))
 		return 0;
-	for (__u32 i = 0; i < VL_CHAIN_MAX - 1 && i < n; i++) {
+	for (__u32 i = 0; i < EP_CHAIN_MAX - 1 && i < n; i++) {
 		if (bpf_probe_read_user(&s, sizeof(s), (void *)(list + i * 24 + 8)) ||
-		    !vl_chain_item(VL_CERT_PEER, i + 1, s))
+		    !ep_chain_item(EP_CERT_PEER, i + 1, s))
 			return 0;
 	}
 	return 0;

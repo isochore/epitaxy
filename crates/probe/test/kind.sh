@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
 # Creates the kind cluster of the probe test, prepares the node, loads the images, runs
-# the kind test and deletes the cluster. VALENCE_KEEP_KIND=1 keeps the cluster.
+# the kind test and deletes the cluster. EPITAXY_KEEP_KIND=1 keeps the cluster.
 # `make test-probe-kind` sets the variables.
 set -eu
 cd "$(dirname "$0")/../../.."
@@ -10,7 +10,7 @@ export KUBECONFIG="$HOME/.kube/$PROBE_KIND_CLUSTER" KIND_NODE="$PROBE_KIND_CLUST
 export PROBE_IMAGE PROBE_PEER_IMAGE AGENT_IMAGE
 cleanup() {
 	rm -f "$archive"
-	if [ -z "${VALENCE_KEEP_KIND:-}" ]; then
+	if [ -z "${EPITAXY_KEEP_KIND:-}" ]; then
 		kind delete cluster --name "$PROBE_KIND_CLUSTER"
 		rm -f "$KUBECONFIG"
 	fi
@@ -31,7 +31,7 @@ done
 # A kind node has no bpffs; a host with systemd mounts it at boot.
 docker exec "$KIND_NODE" sh -c 'mountpoint -q /sys/fs/bpf || mount -t bpf bpf /sys/fs/bpf'
 docker exec "$KIND_NODE" mkdir -p /var/lib/kubelet/seccomp
-docker cp crates/probe/seccomp/valence-probe.json "$KIND_NODE:/var/lib/kubelet/seccomp/valence-probe.json"
-kubectl apply -f config/crd/valence.isochore.github.io_cryptomigrationpolicies.yaml
-kubectl wait --for=condition=Established crd/cryptomigrationpolicies.valence.isochore.github.io --timeout=60s
+docker cp crates/probe/seccomp/epitaxy-probe.json "$KIND_NODE:/var/lib/kubelet/seccomp/epitaxy-probe.json"
+kubectl apply -f config/crd/epitaxy.isochore.github.io_cryptomigrationpolicies.yaml
+kubectl wait --for=condition=Established crd/cryptomigrationpolicies.epitaxy.isochore.github.io --timeout=60s
 cargo test --locked -p probe --test probe-kind -- --ignored --nocapture

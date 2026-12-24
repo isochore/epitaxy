@@ -9,8 +9,8 @@
       "type": "application", "bom-ref": "workload/payments-prod/Deployment/payments-api",
       "group": "payments-prod", "name": "payments-api",
       "properties": [
-        { "name": "valence:workload:kind", "value": "Deployment" },
-        { "name": "valence:posture:digest", "value": "sha256:2d7f1c9a0b3e4d5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7" }
+        { "name": "epitaxy:workload:kind", "value": "Deployment" },
+        { "name": "epitaxy:posture:digest", "value": "sha256:2d7f1c9a0b3e4d5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7" }
       ]
     }
   },
@@ -32,10 +32,10 @@
         }
       },
       "properties": [
-        { "name": "valence:role", "value": "server" },
-        { "name": "valence:edge:peer", "value": "spiffe://cluster.local/ns/payments-prod/sa/checkout" },
-        { "name": "valence:tunnel", "value": "none" },
-        { "name": "valence:fips:mode", "value": "Standard" }
+        { "name": "epitaxy:role", "value": "server" },
+        { "name": "epitaxy:edge:peer", "value": "spiffe://cluster.local/ns/payments-prod/sa/checkout" },
+        { "name": "epitaxy:tunnel", "value": "none" },
+        { "name": "epitaxy:fips:mode", "value": "Standard" }
       ]
     },
     {
@@ -44,8 +44,8 @@
         "primitive": "combiner", "cryptoFunctions": ["keygen", "encapsulate", "decapsulate"],
         "classicalSecurityLevel": 128, "nistQuantumSecurityLevel": 3 } },
       "properties": [
-        { "name": "valence:tls:namedGroup", "value": "0x11EC" },
-        { "name": "valence:hybrid:secretOrder", "value": "ML-KEM-768,X25519" }
+        { "name": "epitaxy:tls:namedGroup", "value": "0x11EC" },
+        { "name": "epitaxy:hybrid:secretOrder", "value": "ML-KEM-768,X25519" }
       ]
     },
     {

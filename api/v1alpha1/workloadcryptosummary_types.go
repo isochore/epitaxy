@@ -4,7 +4,7 @@ package v1alpha1
 
 import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-// WorkloadCryptoSummary holds the observed cryptography of one workload. valence-cbom-engine writes it.
+// WorkloadCryptoSummary holds the observed cryptography of one workload. epitaxy-cbom-engine writes it.
 // Short name: wcs.
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

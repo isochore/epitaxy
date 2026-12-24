@@ -42,7 +42,7 @@ provision:
   format: ini
   expression: .Socket.SocketUser="{{.User}}"
 - mode: data
-  path: /etc/sysctl.d/90-valence-kind.conf
+  path: /etc/sysctl.d/90-epitaxy-kind.conf
   content: |
     # Several kind clusters at once need more inotify instances than the default of 128.
     fs.inotify.max_user_instances = 1024
@@ -55,11 +55,11 @@ provision:
     [safe]
     	directory = *
 - mode: data
-  path: /etc/profile.d/valence.sh
+  path: /etc/profile.d/epitaxy.sh
   content: |
     export PATH="/usr/local/go/bin:$HOME/go/bin:$PATH"
     # A VM-local target directory keeps Linux artifacts apart from host builds in the shared mount.
-    export CARGO_TARGET_DIR="$HOME/.cache/valence/target"
+    export CARGO_TARGET_DIR="$HOME/.cache/epitaxy/target"
 - mode: system
   script: |
     #!/bin/bash

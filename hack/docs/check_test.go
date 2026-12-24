@@ -178,7 +178,7 @@ func TestMetrics(t *testing.T) {
 		names, labels = set{}, set{}
 		for _, line := range strings.Split(body, "\n") {
 			cells := strings.Split(line, "|")
-			if len(cells) < 5 || !strings.Contains(cells[1], "`valence") {
+			if len(cells) < 5 || !strings.Contains(cells[1], "`epitaxy") {
 				continue
 			}
 			names.add(cells[1], "`([a-z_.]+)`")
@@ -196,14 +196,14 @@ func TestMetrics(t *testing.T) {
 	}
 
 	for component, files := range map[string][]string{
-		"valence-probe":            {"crates/probe/src/metrics.rs"},
-		"valence-cbom-engine":      {"crates/cbom/src/metrics.rs", "crates/cbom/src/engine.rs"},
-		"valence-credential-agent": {"crates/credential-agent/src/metrics.rs"},
+		"epitaxy-probe":            {"crates/probe/src/metrics.rs"},
+		"epitaxy-cbom-engine":      {"crates/cbom/src/metrics.rs", "crates/cbom/src/engine.rs"},
+		"epitaxy-credential-agent": {"crates/credential-agent/src/metrics.rs"},
 	} {
 		code := source(files...)
 		names, labels := section(component)
-		want := set{}.add(source(files[0]), `"(valence\.[a-z_.]+)"`)
-		delete(want, "valence.security.quantum_downgrade") // a log event
+		want := set{}.add(source(files[0]), `"(epitaxy\.[a-z_.]+)"`)
+		delete(want, "epitaxy.security.quantum_downgrade") // a log event
 		same(t, component+" names", want, names)
 		// KeyValue::new("key", ...) or a ("key", value) pair of a label set.
 		keys := set{}.add(code, `KeyValue::new\(\s*"([a-z_]+)"`).
@@ -225,15 +225,15 @@ func TestMetrics(t *testing.T) {
 	for _, p := range sources(t, ".go", "internal/admission", "internal/rollout") {
 		operator.WriteString(read(t, p))
 	}
-	names, labels := section("valence-operator")
-	same(t, "operator names", set{}.add(operator.String(), `Meter\("valence-operator"\)\.[A-Za-z0-9]+\("(valence\.[a-z_.]+)"`), names)
+	names, labels := section("epitaxy-operator")
+	same(t, "operator names", set{}.add(operator.String(), `Meter\("epitaxy-operator"\)\.[A-Za-z0-9]+\("(epitaxy\.[a-z_.]+)"`), names)
 	same(t, "operator labels", set{}.add(operator.String(), `attribute\.[A-Za-z0-9]+\("([a-z_]+)"`), labels)
 
 	cache := read(t, "internal/apiserver/cache.go")
-	names, labels = section("valence-apiserver")
+	names, labels = section("epitaxy-apiserver")
 	want := set{}
 	for n := range (set{}).add(cache, `Name:\s+"([a-z_]+)"`) {
-		want["valence_apiserver_"+n] = true
+		want["epitaxy_apiserver_"+n] = true
 	}
 	same(t, "apiserver names", want, names)
 	same(t, "apiserver labels", set{}.add(cache, `\[\]string\{"([a-z_]+)"\}`), labels)
@@ -242,10 +242,10 @@ func TestMetrics(t *testing.T) {
 func TestLabelsAndAnnotations(t *testing.T) {
 	code := set{}
 	for _, path := range append(sources(t, ".go", "cmd", "internal", "api"), sources(t, ".rs", "crates")...) {
-		code.add(read(t, path), `["']valence\.isochore\.github\.io/([a-zA-Z0-9-]+)`)
+		code.add(read(t, path), `["']epitaxy\.isochore\.github\.io/([a-zA-Z0-9-]+)`)
 	}
 	delete(code, "v1alpha1")
-	same(t, "valence.isochore.github.io keys", code, set{}.add(read(t, "docs/reference/labels-and-annotations.md"), "`valence\\.isochore\\.github\\.io/([a-zA-Z0-9-]+)`"))
+	same(t, "epitaxy.isochore.github.io keys", code, set{}.add(read(t, "docs/reference/labels-and-annotations.md"), "`epitaxy\\.isochore\\.github\\.io/([a-zA-Z0-9-]+)`"))
 }
 
 func TestFeatureGates(t *testing.T) {

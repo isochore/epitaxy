@@ -4,16 +4,16 @@ Each section starts from an alert or a symptom and ends with a check. The exampl
 
 | Symptom | Section |
 | :--- | :--- |
-| Alert `ValenceBreakerTripped`, breaker `Tripped` or `HoldForReview` | [A breaker tripped](#a-breaker-tripped) |
-| Alert `ValenceRollbackHeld`, `RollbackHeld` is `True` | [Failures after a finished migration](#failures-after-a-finished-migration) |
+| Alert `EpitaxyBreakerTripped`, breaker `Tripped` or `HoldForReview` | [A breaker tripped](#a-breaker-tripped) |
+| Alert `EpitaxyRollbackHeld`, `RollbackHeld` is `True` | [Failures after a finished migration](#failures-after-a-finished-migration) |
 | `Progressing` has the reason `ClassicalCallersBlockEnforcement` | [Classical callers block enforcement](#classical-callers-block-enforcement) |
 | Clients lose connections after enforcement | [Enforcement cuts off a client](#enforcement-cuts-off-a-client) |
 | A policy waits for a long time | [A policy does not progress](#a-policy-does-not-progress) |
-| Alert `ValenceDowngrade` | [A downgrade anomaly](#a-downgrade-anomaly) |
+| Alert `EpitaxyDowngrade` | [A downgrade anomaly](#a-downgrade-anomaly) |
 | `kubectl apply` fails with a message about a sunset rule | [A webhook blocks changes](#a-webhook-blocks-changes) |
-| Alert `ValenceUninjectedPods`, no operator pod is ready | [The operator is down](#the-operator-is-down) |
+| Alert `EpitaxyUninjectedPods`, no operator pod is ready | [The operator is down](#the-operator-is-down) |
 | Pods stay in `ContainerCreating` or `Terminating` | [The agent is down](#the-agent-is-down) |
-| Alert `ValenceCbomVerificationFails`, `Verified` is `False` | [LiveCBOM objects do not verify](#livecbom-objects-do-not-verify) |
+| Alert `EpitaxyCbomVerificationFails`, `Verified` is `False` | [LiveCBOM objects do not verify](#livecbom-objects-do-not-verify) |
 | `ServingCertificateRotationBlocked` is `True` | [A serving certificate does not rotate](#a-serving-certificate-does-not-rotate) |
 | You must stop a migration now | [Stop a migration](#stop-a-migration) |
 
@@ -37,7 +37,7 @@ The canary is off already. Clients use the previous configuration, so you've tim
 2. Find out how the handshakes failed. The label `outcome` tells you the side that stopped them, and `alert_desc` has the number of the TLS alert (RFC 8446 section 6).
 
    ```promql
-   sum by (cohort, outcome, alert_desc) (increase(valence_tls_handshake_failures_total{namespace="shop",workload=~"shop(-valence-canary)?"}[1h]))
+   sum by (cohort, outcome, alert_desc) (increase(epitaxy_tls_handshake_failures_total{namespace="shop",workload=~"shop(-epitaxy-canary)?"}[1h]))
    ```
 
 3. Match the pattern to a cause.
@@ -55,7 +55,7 @@ The canary is off already. Clients use the previous configuration, so you've tim
 
    ```sh
    G=$(kubectl -n shop get cryptomigrationpolicy shop -o jsonpath='{.status.breaker.trippedGeneration}')
-   kubectl -n shop annotate cryptomigrationpolicy/shop valence.isochore.github.io/acknowledge-trip="$G" --overwrite
+   kubectl -n shop annotate cryptomigrationpolicy/shop epitaxy.isochore.github.io/acknowledge-trip="$G" --overwrite
    ```
 
 6. Check that the breaker is `Closed`.
@@ -107,8 +107,8 @@ The policy has the mode `ProxyReject` or `SocketReset`, and the next stage would
    ```
 
    When the message names no caller, the engine does not know the callers of a full period yet. Wait until the time in the message.
-   When it names nodes, their probes don't report. Find out why `valence-probe` doesn't run there. The 24 hours start again when the nodes report. When the time in the message moves again and again, a probe loses events. See [Blind spots](monitoring.md#blind-spots).
-   When it tells that `valence-cbom-engine` does not update the summary, find out why the engine doesn't run.
+   When it names nodes, their probes don't report. Find out why `epitaxy-probe` doesn't run there. The 24 hours start again when the nodes report. When the time in the message moves again and again, a probe loses events. See [Blind spots](monitoring.md#blind-spots).
+   When it tells that `epitaxy-cbom-engine` does not update the summary, find out why the engine doesn't run.
    A pod appears with its namespace and service account. All other callers appear as an address prefix, also pods with host networking and clients behind source address translation.
 
 2. Choose one of these:
@@ -122,7 +122,7 @@ The policy has the mode `ProxyReject` or `SocketReset`, and the next stage would
 
    ```sh
    G=$(kubectl -n shop get cryptomigrationpolicy shop -o jsonpath='{.status.stageGeneration}')
-   kubectl -n shop annotate cryptomigrationpolicy/shop valence.isochore.github.io/accept-classical-callers="$G" --overwrite
+   kubectl -n shop annotate cryptomigrationpolicy/shop epitaxy.isochore.github.io/accept-classical-callers="$G" --overwrite
    ```
 
 4. Check that `status.currentStage` becomes `HybridEnforced`.
@@ -130,7 +130,7 @@ The policy has the mode `ProxyReject` or `SocketReset`, and the next stage would
 The evidence covers 24 hours. Before you accept, look at a longer time for clients that connect seldom:
 
 ```promql
-sum(increase(valence_tls_handshakes_total{namespace="shop",workload="shop",role="server",group_class="classical"}[30d]))
+sum(increase(epitaxy_tls_handshakes_total{namespace="shop",workload="shop",role="server",group_class="classical"}[30d]))
 ```
 
 ## Enforcement cuts off a client
@@ -190,7 +190,7 @@ A connection of an enforced policy used a weaker group or TLS version than befor
 1. Find the caller and the callee.
 
    ```promql
-   sum by (namespace, caller, callee, layer, action) (increase(valence_security_downgrade_anomalies_total[1h]))
+   sum by (namespace, caller, callee, layer, action) (increase(epitaxy_security_downgrade_anomalies_total[1h]))
    ```
 
 2. Ask the owner of the caller about a change: a new image, a rollback, or a new TLS configuration. This is the usual cause.
@@ -206,7 +206,7 @@ A connection of an enforced policy used a weaker group or TLS version than befor
 The message of the API server names the rule, its source and the algorithm:
 
 ```text
-admission webhook "sunset.valence.isochore.github.io" denied the request:
+admission webhook "sunset.epitaxy.isochore.github.io" denied the request:
 CryptoSunsetRule no-new-rsa (Company crypto policy, section 3): privateKey RSA-2048 is sunset
 ```
 
@@ -219,20 +219,20 @@ Decide which case you have.
   kubectl patch cryptosunsetrule <rule> --type=merge -p '{"spec":{"action":"Warn"}}'
   ```
 
-- **You must deploy now, and can't reach the owner.** Use the break-glass annotation. You need the group `valence:break-glass` or `system:masters`.
+- **You must deploy now, and can't reach the owner.** Use the break-glass annotation. You need the group `epitaxy:break-glass` or `system:masters`.
 
   ```yaml
   metadata:
     annotations:
-      valence.isochore.github.io/emergency-bypass: "true"
+      epitaxy.isochore.github.io/emergency-bypass: "true"
   ```
 
-  Remove the annotation after the emergency. Each use raises the alert `ValenceEmergencyBypass`.
+  Remove the annotation after the emergency. Each use raises the alert `EpitaxyEmergencyBypass`.
 
 - **The message says `failed calling webhook`.** The operator doesn't answer, and `webhooks.sunset.failurePolicy` is `Fail`. Go to [The operator is down](#the-operator-is-down). To unblock the cluster first, set the policy to `Ignore`.
 
   ```sh
-  kubectl patch validatingwebhookconfiguration valence-sunset --type=json \
+  kubectl patch validatingwebhookconfiguration epitaxy-sunset --type=json \
     -p '[{"op":"replace","path":"/webhooks/0/failurePolicy","value":"Ignore"}]'
   ```
 
@@ -250,8 +250,8 @@ You have about 8 hours. The agents renew a certificate after 16 of its 24 hours.
 1. Look at the pods and the last log lines.
 
    ```sh
-   kubectl -n valence-system get pods -l app.kubernetes.io/name=valence-operator
-   kubectl -n valence-system logs -l app.kubernetes.io/name=valence-operator --tail=50 --prefix
+   kubectl -n epitaxy-system get pods -l app.kubernetes.io/name=epitaxy-operator
+   kubectl -n epitaxy-system logs -l app.kubernetes.io/name=epitaxy-operator --tail=50 --prefix
    ```
 
 2. Fix the usual causes.
@@ -266,11 +266,11 @@ You have about 8 hours. The agents renew a certificate after 16 of its 24 hours.
 3. After the repair, find the pods that started in the meantime. They run without the hybrid configuration.
 
    ```sh
-   kubectl get pods -A -l valence.isochore.github.io/cohort -o json | jq -r '.items[]
-     | select(.metadata.annotations["valence.isochore.github.io/injected"] == null) | "\(.metadata.namespace)/\(.metadata.name)"'
+   kubectl get pods -A -l epitaxy.isochore.github.io/cohort -o json | jq -r '.items[]
+     | select(.metadata.annotations["epitaxy.isochore.github.io/injected"] == null) | "\(.metadata.namespace)/\(.metadata.name)"'
    ```
 
-   A pod without the label `valence.isochore.github.io/cohort` never reached the webhook, and this list doesn't show it. The metric `valence_admission_uninjected_pods` counts both kinds for each policy.
+   A pod without the label `epitaxy.isochore.github.io/cohort` never reached the webhook, and this list doesn't show it. The metric `epitaxy_admission_uninjected_pods` counts both kinds for each policy.
 
 4. Restart their Deployments.
 
@@ -280,12 +280,12 @@ You have about 8 hours. The agents renew a certificate after 16 of its 24 hours.
 
 ## The agent is down
 
-Running pods keep their certificates. New pods with a `csi.valence.isochore.github.io` volume stay in `ContainerCreating`, and old ones can stay in `Terminating`, because the kubelet needs the driver for both.
+Running pods keep their certificates. New pods with a `csi.epitaxy.isochore.github.io` volume stay in `ContainerCreating`, and old ones can stay in `Terminating`, because the kubelet needs the driver for both.
 
 1. Find the node.
 
    ```sh
-   kubectl -n valence-system get pods -l app.kubernetes.io/name=valence-credential-agent -o wide
+   kubectl -n epitaxy-system get pods -l app.kubernetes.io/name=epitaxy-credential-agent -o wide
    kubectl -n <namespace> describe pod <pod> | tail -5
    ```
 
@@ -293,14 +293,14 @@ Running pods keep their certificates. New pods with a `csi.valence.isochore.gith
 
    | Message | What to do |
    | :--- | :--- |
-   | `driver name csi.valence.isochore.github.io not found` in the pod events | The agent isn't registered. Restart the agent pod |
+   | `driver name csi.epitaxy.isochore.github.io not found` in the pod events | The agent isn't registered. Restart the agent pod |
    | A message about the fence file | The disk of the node is full or read-only. The agent stops on purpose, because it can't remember a trip. Repair the disk, or drain the node |
    | `is selected by 0 policies, want exactly one` | No policy selects the pod, or it isn't `TargetResolved` yet. Correct `spec.workloadSelector` |
 
 3. Restart the agent, and check that the waiting pods start.
 
    ```sh
-   kubectl -n valence-system delete pod <agent pod>
+   kubectl -n epitaxy-system delete pod <agent pod>
    ```
 
 ## LiveCBOM objects do not verify
@@ -315,8 +315,8 @@ kubectl -n shop get livecbom deployment-shop -o jsonpath='{.status.conditions[0]
 1. When all documents fail, compare the public key of the private key with the published one:
 
    ```sh
-   kubectl -n valence-system get secret valence-cbom-signing -o jsonpath='{.data.key\.pem}' | base64 -d | openssl pkey -pubout
-   kubectl -n valence-system get configmap valence-cbom-signing-pub -o jsonpath='{.data.cosign\.pub}'
+   kubectl -n epitaxy-system get secret epitaxy-cbom-signing -o jsonpath='{.data.key\.pem}' | base64 -d | openssl pkey -pubout
+   kubectl -n epitaxy-system get configmap epitaxy-cbom-signing-pub -o jsonpath='{.data.cosign\.pub}'
    ```
 
    Different keys mean that somebody changed the private key first. Add the public key to the ConfigMap, as in [Rotate the signing key](../guides/cbom-registry.md#rotate-the-signing-key). The objects recover within two minutes.
@@ -331,7 +331,7 @@ kubectl -n shop get livecbom deployment-shop -o jsonpath='{.status.conditions[0]
 The certificate of the API server is valid for 24 hours, and the operator renews it after 16. Before it uses a new one, it tests this certificate on a separate endpoint. A failed test sets a condition and keeps the old certificate, so you've up to 8 hours.
 
 ```sh
-kubectl get apiservice v1alpha1.agility.valence.isochore.github.io \
+kubectl get apiservice v1alpha1.agility.epitaxy.isochore.github.io \
   -o jsonpath='{.status.conditions[?(@.type=="ServingCertificateRotationBlocked")]}{"\n"}'
 ```
 
@@ -339,27 +339,27 @@ kubectl get apiservice v1alpha1.agility.valence.isochore.github.io \
 | :--- | :--- |
 | `CABundleNotInjected` | cert-manager didn't write the new CA into the object that the message names. Look at the log of `cert-manager-cainjector`. The object must have the annotation `cert-manager.io/inject-ca-from-secret`. When it lacks it, run `helm upgrade` with the same values. The operator tries again after 30 minutes |
 | `CanaryUnavailable` | The kube-apiserver can't use the new certificate. After a change to `internalPKI.algorithm: ML-DSA-65`, set it back to `ECDSA-P256`. The operator tries again after 30 minutes |
-| `IssuanceFailed` | cert-manager didn't sign. Look at the `CertificateRequest` objects in `valence-system`. The operator tries again after 1 minute |
+| `IssuanceFailed` | cert-manager didn't sign. Look at the `CertificateRequest` objects in `epitaxy-system`. The operator tries again after 1 minute |
 
 ### Remove a CA from the webhooks
 
 cert-manager adds a new CA to each `caBundle` and removes an old one only after its expiry. When somebody stole the key of the internal CA, remove the old CA yourself.
 
-1. Delete the Secret of the CA. cert-manager creates a new CA, and the operator starts a rotation. With `internalPKI.algorithm: ML-DSA-65`, the name is `valence-internal-ca-mldsa65`.
+1. Delete the Secret of the CA. cert-manager creates a new CA, and the operator starts a rotation. With `internalPKI.algorithm: ML-DSA-65`, the name is `epitaxy-internal-ca-mldsa65`.
 
    ```sh
-   kubectl -n valence-system delete secret valence-internal-ca
+   kubectl -n epitaxy-system delete secret epitaxy-internal-ca
    ```
 
-2. Wait until the Secret `valence-serving-ca` holds one certificate. This takes `servingCertificates.caOverlap` plus some minutes.
+2. Wait until the Secret `epitaxy-serving-ca` holds one certificate. This takes `servingCertificates.caOverlap` plus some minutes.
 3. Empty each `caBundle`. cert-manager writes it again from the Secret within some seconds.
 
    ```sh
-   kubectl patch mutatingwebhookconfiguration valence-pods --type=json \
+   kubectl patch mutatingwebhookconfiguration epitaxy-pods --type=json \
      -p '[{"op":"remove","path":"/webhooks/0/clientConfig/caBundle"}]'
-   kubectl patch validatingwebhookconfiguration valence-sunset --type=json \
+   kubectl patch validatingwebhookconfiguration epitaxy-sunset --type=json \
      -p '[{"op":"remove","path":"/webhooks/0/clientConfig/caBundle"},{"op":"remove","path":"/webhooks/1/clientConfig/caBundle"}]'
-   kubectl patch apiservice v1alpha1.agility.valence.isochore.github.io --type=json \
+   kubectl patch apiservice v1alpha1.agility.epitaxy.isochore.github.io --type=json \
      -p '[{"op":"remove","path":"/spec/caBundle"}]'
    ```
 
@@ -375,5 +375,5 @@ cert-manager adds a new CA to each `caBundle` and removes an old one only after 
   The operator restores the routes, the Service and the replicas before the object disappears.
   Pods that the webhook configured keep the hybrid groups until they restart. Hybrid groups in these pods don't harm a classical client.
 
-  Pods with a `csi.valence.isochore.github.io` volume can't renew their certificate without a policy. Within 24 hours, change the volume back to your earlier Secret, or create the policy again.
+  Pods with a `csi.epitaxy.isochore.github.io` volume can't renew their certificate without a policy. Within 24 hours, change the volume back to your earlier Secret, or create the policy again.
   With `deliveryMode: ExistingCertificate`, the certificate is yours, and this step isn't necessary.

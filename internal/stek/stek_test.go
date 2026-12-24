@@ -91,7 +91,7 @@ func TestRotateAndPrune(t *testing.T) {
 
 func TestSecretName(t *testing.T) {
 	a, err := SecretName("shop", "prod-gw")
-	if err != nil || a != "valence-stek-shop.prod-gw" {
+	if err != nil || a != "epitaxy-stek-shop.prod-gw" {
 		t.Fatalf("SecretName = %q, %v", a, err)
 	}
 	if b, err := SecretName("shop-prod", "gw"); err != nil || a == b {

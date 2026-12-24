@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# A gateway that calls a TLS backend. The backend gets its certificates from a csi.valence.isochore.github.io volume.
+# A gateway that calls a TLS backend. The backend gets its certificates from a csi.epitaxy.isochore.github.io volume.
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata: {name: gateway, namespace: {{.NS}}}
@@ -43,7 +43,7 @@ spec:
   rules:
   - backendRefs: [{name: shop, port: 8443}]
 ---
-# The policy names the canary Service too, which Valence creates during the canary stages.
+# The policy names the canary Service too, which Epitaxy creates during the canary stages.
 # Without it, the gateway sends plaintext to the canary pods.
 apiVersion: gateway.networking.k8s.io/v1
 kind: BackendTLSPolicy
@@ -51,7 +51,7 @@ metadata: {name: shop, namespace: {{.NS}}}
 spec:
   targetRefs:
   - {group: "", kind: Service, name: shop}
-  - {group: "", kind: Service, name: shop-valence-canary}
+  - {group: "", kind: Service, name: shop-epitaxy-canary}
   validation:
     hostname: shop.{{.NS}}.svc
     caCertificateRefs: [{group: "", kind: ConfigMap, name: e2e-ca}]
@@ -79,14 +79,14 @@ spec:
         resources: {requests: {cpu: 5m, memory: 16Mi}}
         readinessProbe: {tcpSocket: {port: 8443}, periodSeconds: 2}
         volumeMounts:
-        - {name: credentials, mountPath: /var/run/valence/credentials, readOnly: true}
+        - {name: credentials, mountPath: /var/run/epitaxy/credentials, readOnly: true}
       volumes:
       - name: credentials
         csi:
-          driver: csi.valence.isochore.github.io
+          driver: csi.epitaxy.isochore.github.io
           volumeAttributes: {mode: files, policy: {{.NS}}/shop}
 ---
-apiVersion: valence.isochore.github.io/v1alpha1
+apiVersion: epitaxy.isochore.github.io/v1alpha1
 kind: CryptoMigrationPolicy
 metadata: {name: shop, namespace: {{.NS}}}
 spec:
@@ -95,7 +95,7 @@ spec:
     certificateStrategy: ClassicalCertWithHybridKEM
     preferredTlsGroups: [X25519MLKEM768]
   credentialBindings:
-    deliveryMode: ValenceCsiEphemeral
+    deliveryMode: EpitaxyCsiEphemeral
     classicalFallbackIssuerRef: {name: e2e-ecdsa-ca, kind: ClusterIssuer, group: cert-manager.io}
   rolloutStrategy:
     executionMode: UpstreamBackendWeighted

@@ -63,7 +63,7 @@ type Config struct {
 	Listeners                  []Listener
 	// KeepCertificate leaves the certificate of each chain as Envoy Gateway generated it.
 	KeepCertificate bool
-	// BaselineSecret is the SDS name of the generated chains: valence/<namespace>/<policy>/baseline.
+	// BaselineSecret is the SDS name of the generated chains: epitaxy/<namespace>/<policy>/baseline.
 	BaselineSecret string
 	WeightBps      int32
 	Seed           uint64
@@ -85,20 +85,20 @@ type Config struct {
 
 // CanaryChainName is the name of the canary copy of target chain n.
 func CanaryChainName(policy string, n int) string {
-	return fmt.Sprintf("valence-canary-%s-%d", policy, n)
+	return fmt.Sprintf("epitaxy-canary-%s-%d", policy, n)
 }
 
 func exemptChainName(policy string, n, k int) string {
-	return fmt.Sprintf("valence-exempt-%s-%d-%d", policy, n, k)
+	return fmt.Sprintf("epitaxy-exempt-%s-%d-%d", policy, n, k)
 }
 
-// SecretName returns the SDS resource name valence/<namespace>/<policy>/<suffix>.
+// SecretName returns the SDS resource name epitaxy/<namespace>/<policy>/<suffix>.
 func SecretName(namespace, policy, suffix string) string {
-	return "valence/" + namespace + "/" + policy + "/" + suffix
+	return "epitaxy/" + namespace + "/" + policy + "/" + suffix
 }
 
 // PolicyName is the name of the EnvoyPatchPolicy of a CryptoMigrationPolicy.
-func PolicyName(policy string) string { return "valence-" + policy }
+func PolicyName(policy string) string { return "epitaxy-" + policy }
 
 // EnvoyPatchPolicy returns the patch as an unstructured EnvoyPatchPolicy.
 func EnvoyPatchPolicy(c Config) (*unstructured.Unstructured, error) {
@@ -388,7 +388,7 @@ func exemptionPredicate(e Exemption) (map[string]any, error) {
 				"typed_config": map[string]any{
 					"@type":       "type.googleapis.com/envoy.extensions.matching.input_matchers.ip.v3.Ip",
 					"cidr_ranges": ranges,
-					"stat_prefix": "valence_exemption",
+					"stat_prefix": "epitaxy_exemption",
 				},
 			},
 		}})
@@ -411,14 +411,14 @@ func accessLog(c Config) map[string]any {
 	}
 	var attrs []any
 	for _, o := range ops {
-		attrs = append(attrs, map[string]any{"key": "valence." + strings.ToLower(o), "value": map[string]any{"string_value": "%" + o + "%"}})
+		attrs = append(attrs, map[string]any{"key": "epitaxy." + strings.ToLower(o), "value": map[string]any{"string_value": "%" + o + "%"}})
 	}
 	return map[string]any{
 		"name": "envoy.access_loggers.open_telemetry",
 		"typed_config": map[string]any{
 			"@type": "type.googleapis.com/envoy.extensions.access_loggers.open_telemetry.v3.OpenTelemetryAccessLogConfig",
 			"common_config": map[string]any{
-				"log_name":              "valence",
+				"log_name":              "epitaxy",
 				"transport_api_version": "V3",
 				"grpc_service":          map[string]any{"envoy_grpc": map[string]any{"cluster_name": telemetryCluster(c)}},
 			},
@@ -427,13 +427,13 @@ func accessLog(c Config) map[string]any {
 	}
 }
 
-func telemetryCluster(c Config) string { return "valence-telemetry-" + c.Policy }
+func telemetryCluster(c Config) string { return "epitaxy-telemetry-" + c.Policy }
 
 // sdsCluster is the cluster of the SDS socket of the agent. Envoy Gateway generates one only for a
 // listener with a gateway.envoyproxy.io/sds Secret.
 func sdsCluster(c Config) string {
 	if c.KeepCertificate {
-		return "valence-sds-" + c.Policy
+		return "epitaxy-sds-" + c.Policy
 	}
 	return SDSClusterName(c.SDSURL)
 }
@@ -474,8 +474,8 @@ func sdsConfig(c Config, name string) map[string]any {
 }
 
 // telemetryClusterJSON is the OTLP cluster to the engine. It uses TLS 1.3 with
-// X25519MLKEM768 only (the maximum must be explicit: Envoy defaults to TLS 1.2 for a client), the client certificate valence/telemetry-client and the
-// internal CA valence/telemetry-trust from the node agent.
+// X25519MLKEM768 only (the maximum must be explicit: Envoy defaults to TLS 1.2 for a client), the client certificate epitaxy/telemetry-client and the
+// internal CA epitaxy/telemetry-trust from the node agent.
 func telemetryClusterJSON(c Config) map[string]any {
 	name := telemetryCluster(c)
 	return map[string]any{
@@ -504,12 +504,12 @@ func telemetryClusterJSON(c Config) map[string]any {
 				"sni":   c.TelemetryHost,
 				"common_tls_context": map[string]any{
 					"tls_params":                         map[string]any{"tls_minimum_protocol_version": "TLSv1_3", "tls_maximum_protocol_version": "TLSv1_3", "ecdh_curves": []any{"X25519MLKEM768"}},
-					"tls_certificate_sds_secret_configs": []any{sdsConfig(c, "valence/telemetry-client")},
+					"tls_certificate_sds_secret_configs": []any{sdsConfig(c, "epitaxy/telemetry-client")},
 					"combined_validation_context": map[string]any{
 						"default_validation_context": map[string]any{"match_typed_subject_alt_names": []any{map[string]any{
 							"san_type": "DNS", "matcher": map[string]any{"exact": c.TelemetryHost},
 						}}},
-						"validation_context_sds_secret_config": sdsConfig(c, "valence/telemetry-trust"),
+						"validation_context_sds_secret_config": sdsConfig(c, "epitaxy/telemetry-trust"),
 					},
 				},
 			},

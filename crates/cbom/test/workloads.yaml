@@ -72,7 +72,7 @@ spec:
       containers:
       - {name: app, image: PEERS_IMAGE, args: [sleep]}
 ---
-apiVersion: valence.isochore.github.io/v1alpha1
+apiVersion: epitaxy.isochore.github.io/v1alpha1
 kind: CryptoMigrationPolicy
 metadata: {name: gw, namespace: payments}
 spec:
@@ -81,11 +81,11 @@ spec:
 ---
 apiVersion: v1
 kind: ServiceAccount
-metadata: {name: valence-probe, namespace: valence-system}
+metadata: {name: epitaxy-probe, namespace: epitaxy-system}
 ---
 apiVersion: v1
 kind: ServiceAccount
-metadata: {name: valence-operator, namespace: valence-system}
+metadata: {name: epitaxy-operator, namespace: epitaxy-system}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -112,10 +112,10 @@ spec:
         - {name: GROUP, value: X25519MLKEM768}
         - {name: PEER, value: "spiffe://cluster.local/ns/payments/sa/checkout"}
         volumeMounts:
-        - {name: telemetry, mountPath: /etc/valence/telemetry, readOnly: true}
-        - {name: ca, mountPath: /etc/valence/ca, readOnly: true}
+        - {name: telemetry, mountPath: /etc/epitaxy/telemetry, readOnly: true}
+        - {name: ca, mountPath: /etc/epitaxy/ca, readOnly: true}
       volumes:
       - name: telemetry
         secret: {secretName: envoy-sim-telemetry}
       - name: ca
-        configMap: {name: valence-internal-ca}
+        configMap: {name: epitaxy-internal-ca}

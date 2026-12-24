@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! The uplinks against real TLS servers on the Valence channel module:
+//! The uplinks against real TLS servers on the Epitaxy channel module:
 //! buffering while the engine is away, oldest-first drops, and the reconnect.
 
 #[path = "peers.rs"]
