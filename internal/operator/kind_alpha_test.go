@@ -232,9 +232,10 @@ func alphaPlatform(t *testing.T, k kube, c client.Client) *testenv.Engine {
 	k.run("-n", "valence-system", "rollout", "status", "deployment/valence-operator", "--timeout=300s")
 	k.run("-n", "valence-system", "rollout", "status", "daemonset/valence-credential-agent", "--timeout=300s")
 	k.run("-n", "reference-ca", "rollout", "status", "deployment/reference-ca", "--timeout=300s")
+	// A ready operator has no webhook certificate at first, and a pod that starts then gets no credentials.
 	poll(t, 5*time.Minute, "the pod webhook and the LiveCBOM API", func() (bool, string) {
-		for _, args := range [][]string{{"-n", "valence-system", "get", "secret", "valence-operator-webhook-tls"}, {"get", "--raw", "/apis/agility.valence.isochore.github.io/v1alpha1"}} {
-			cmd := exec.Command("kubectl", args...)
+		for _, path := range []string{"/api/v1/namespaces/valence-system/services/https:valence-operator:9443/proxy/mutate-pods", "/apis/agility.valence.isochore.github.io/v1alpha1"} {
+			cmd := exec.Command("kubectl", "get", "--raw", path)
 			cmd.Env = append(os.Environ(), "KUBECONFIG="+k.kubeconfig)
 			if out, err := cmd.CombinedOutput(); err != nil {
 				return false, string(out)
