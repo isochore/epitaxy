@@ -26,6 +26,8 @@ flowchart LR
   api --> user[kubectl get livecboms]
 ```
 
+With the Helm value `inventoryOnly: true`, the cluster has the summaries and not the `LiveCBOM` API. The engine writes documents only when you set `cbom.ociRepository`. Read them from the registry with [cosign](../guides/cbom-registry.md#verify-a-document-with-cosign).
+
 ## The posture digest
 
 A document changes only when the posture of the workload changes. More traffic of the same kind changes counters and no document.

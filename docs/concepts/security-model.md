@@ -17,6 +17,7 @@ Give it to the person who approves the installation.
 | :--- | :--- | :--- | :--- |
 | Probe | `CAP_BPF`, `CAP_NET_ADMIN`; read-only root; seccomp profile; no host PID, no host network; AppArmor `Unconfined`, SELinux type `spc_t` | Reads pods and policies. No Secrets | Metadata of the traffic on the node. With these capabilities, also the power to read and drop packets of the node |
 | Probe with deep discovery | Adds host PID, `CAP_PERFMON`, `CAP_SYS_PTRACE` | The same | All private keys and service account tokens on the node |
+| Probe with `inventoryOnly` | The same, but with the seccomp profile of the container runtime (`RuntimeDefault`) | The same | The same |
 | Credential agent | Privileged container, because it mounts volumes into pods | Reads pods. No Secrets, cannot sign | All pods on the node, with their Secrets. Not other nodes |
 | CBOM engine | None | Reads workloads and certificates. Two Secrets by name: signing key, registry password | Forged CBOM documents |
 | Operator | None | Changes Deployments, Services, HTTPRoutes, pods, webhooks. Reads EndpointSlices. Creates `CertificateRequest`. Secrets in `valence-system` only | The cluster: it can patch Deployments in every namespace. It also signs certificates for the pods of each policy |
@@ -30,12 +31,15 @@ The kubelet sets this label only on a volume without `readOnly: true`. The volum
 A pod can change the content of its own `csi.valence.yukiku.me` volume. The agent follows no link in the volume and does not read the files back. A pod can damage its own credentials or delay their renewal, but not those of another pod.
 The agent gives certificates and session ticket keys only to a pod that the operator bound to the policy. A volume that names a policy is not sufficient.
 
-The chart tests compare the rendered privileges with two lists: [`privileges.txt`](../../charts/valence/testdata/privileges.txt) for the default installation and [`privileges-deep-discovery.txt`](../../charts/valence/testdata/privileges-deep-discovery.txt) with deep discovery.
+With the Helm value `inventoryOnly: true`, only the probe and the CBOM engine run. No component is privileged, and none can change a workload.
+
+The chart tests compare the rendered privileges with three lists: [`privileges.txt`](../../charts/valence/testdata/privileges.txt) for the default installation, [`privileges-inventory-only.txt`](../../charts/valence/testdata/privileges-inventory-only.txt) with `inventoryOnly` and [`privileges-deep-discovery.txt`](../../charts/valence/testdata/privileges-deep-discovery.txt) with deep discovery.
 A change in a later version is visible in the difference of these files.
 
 ## Connections between the components
 
 All connections use TLS 1.3 with `X25519MLKEM768`, and certificates from a CA that the chart creates for this purpose.
+With `inventoryOnly`, a hook Job of the chart creates this CA and the certificate of the engine, and then discards the key of the CA. The key of the engine is in the Secret `valence-cbom-engine-tls`, and not in the Helm release. The probe mounts a ConfigMap with the CA only.
 A caller authenticates with a service account token of 1 hour lifetime. The audience names one receiver, so a stolen token does not work elsewhere.
 For an agent, the operator answers a signing request only when:
 
@@ -96,6 +100,6 @@ On a pod, the annotation only prevents the injection. The policy does not guard 
 
 ## Data that leaves the cluster
 
-Valence sends CBOM documents to the registry that you configure, and metrics to the OTLP endpoint that you configure. It contacts nothing else.
+Valence sends CBOM documents to the registry that you configure, if any, and metrics to the OTLP endpoint that you configure. It contacts nothing else.
 A document describes the internal structure of your cluster: workload names, peers and algorithms. Give the registry the access rules of an internal inventory.
 Client addresses appear in it only as `/24` or `/48` prefixes. The probes send complete addresses to the engine, which does not store them.

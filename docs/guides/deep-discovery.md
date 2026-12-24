@@ -28,6 +28,7 @@ The third point is the audit. A security review of the cluster must include this
 - Linux 6.6 or later for the library probes. On an older kernel, only the file scan works, and the metric shows the state `kernel_too_old`.
 - x86-64 or arm64.
 - A policy for `valence-system` that permits host PID and the capabilities.
+- A full installation. The credential agent installs the seccomp profile of these pods, and `inventoryOnly: true` has no agent.
 
 ## What it finds
 

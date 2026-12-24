@@ -22,6 +22,8 @@ kubectl -n valence-system create secret docker-registry valence-cbom-registry-pu
   --docker-server=registry.example.com --docker-username=<pull user> --docker-password=<password>
 ```
 
+With `inventoryOnly: true`, nothing pulls, so the second Secret is not necessary.
+
 Then set the Helm values `cbom.ociRepository`, and `cbom.registryCAConfigMap` for a private CA. See [Installation](../getting-started/installation.md#3-prepare-the-registry).
 
 Check the result:
@@ -36,6 +38,7 @@ registry.example.com/security/cbom/production-1/shop/deployment-shop@sha256:7bc2
 [{"lastTransitionTime":"2026-12-22T23:36:50Z","message":"The artifact matches its digest and has an attestation signed by a CBOM verification key.","reason":"Verified","status":"True","type":"Verified"}]
 ```
 
+With `inventoryOnly: true`, the second command fails, because the cluster has no `LiveCBOM` API.
 An empty first line means that the engine published nothing yet. `valence_cbom_publications_total` counts the results.
 
 ## Read a document

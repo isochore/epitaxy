@@ -89,7 +89,7 @@ Read [Deep discovery](../guides/deep-discovery.md) before you turn it on.
 
 ## The kernel guard
 
-A policy with `downgradeProtection.mode: SocketReset` lets the sensor act.
+A policy with `downgradeProtection.mode: SocketReset` lets the sensor act. An installation with `inventoryOnly: true` has no policies, so its sensor only observes.
 For a protected pod, the programs read each ServerHello. When the selected group is not hybrid, or the version is below TLS 1.3, they drop the packets from the client after that point. The client waits, and then receives a reset.
 This takes about 0.8 seconds in a local network, and up to about 3 seconds on slow paths.
 

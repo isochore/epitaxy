@@ -5,16 +5,21 @@ For a first look in a local cluster, use the [quickstart](quickstart.md).
 
 The installation changes no workload. Valence starts with the inventory, and a workload changes only when you create a `CryptoMigrationPolicy`.
 
+There are two installations. Both have the same chart.
+
+- The full installation has the inventory, the policies and the `LiveCBOM` API.
+- [Inventory only](#inventory-only) shows which workload and which client negotiate which groups. It has fewer requirements and no privileged container.
+
 ## Requirements
 
-| Part | Requirement |
-| :--- | :--- |
-| Kubernetes | 1.36 or later. 1.37 or later for ML-DSA certificates on workloads (`ClusterTrustBundle`) and for pod certificates |
-| Nodes | Linux 5.15 or later with BTF (`/sys/kernel/btf/vmlinux`), cgroup v2, a mounted `/sys/fs/bpf`, x86-64 or arm64 |
-| cert-manager | v1.22 |
-| OCI registry | HTTPS, with a certificate that the engine can verify. Plain HTTP is not supported |
-| Envoy Gateway | v1.10 with Gateway API v1.4, only for policies on a Gateway |
-| Helm | 3 or 4, with OCI support |
+| Part | Full installation | Inventory only |
+| :--- | :--- | :--- |
+| Kubernetes | 1.36 or later. 1.37 or later for ML-DSA certificates on workloads (`ClusterTrustBundle`) and for pod certificates | 1.33 or later |
+| Nodes | Linux 5.15 or later with BTF (`/sys/kernel/btf/vmlinux`), cgroup v2, a mounted `/sys/fs/bpf`, x86-64 or arm64 | The same |
+| cert-manager | v1.22 | Not used |
+| OCI registry | HTTPS, with a certificate that the engine can verify. Plain HTTP is not supported | Optional |
+| Envoy Gateway | v1.10 with Gateway API v1.4, only for policies on a Gateway | Not used |
+| Helm | 3 or 4, with OCI support | 3 or 4 |
 
 On Google Kubernetes Engine (GKE), use a Standard cluster. On private nodes, the webhooks need no additional firewall rule.
 
@@ -22,8 +27,113 @@ GKE Dataplane V2 works, but Google [does not support custom eBPF programs](https
 
 Nodes with SELinux in enforcing mode work. The test used one node with Rocky Linux 10.3, CRI-O 1.37 and container-selinux 2.250. Other distributions, and containerd with SELinux, are not tested.
 
-The agent runs a privileged container, and the probe needs `CAP_BPF` and `CAP_NET_ADMIN`. A cluster with Pod Security Admission must permit this in `valence-system`.
+The agent runs a privileged container, and the probe needs `CAP_BPF` and `CAP_NET_ADMIN`. With inventory only, there is no agent, and the probe needs the same capabilities. A cluster with Pod Security Admission must permit this in `valence-system`.
 The [security model](../concepts/security-model.md) lists all privileges.
+
+## Inventory only
+
+Build the images as in [step 4](#4-build-the-images). Then install the chart with one value:
+
+```sh
+helm upgrade --install valence charts/valence \
+  --namespace valence-system --create-namespace --wait \
+  --values bin/e2e-images.yaml --set inventoryOnly=true
+```
+
+Set `clusterName` too when you collect the data of more than one cluster.
+
+```sh
+kubectl -n valence-system get pods
+```
+
+```text
+NAME                                   READY   STATUS    RESTARTS   AGE
+valence-cbom-engine-5cf855bf76-f9jbb   1/1     Running   0          105s
+valence-cbom-engine-5cf855bf76-sbl2b   1/1     Running   0          105s
+valence-probe-br7zn                    1/1     Running   0          105s
+valence-probe-q9xw7                    1/1     Running   0          105s
+valence-probe-tl7wp                    1/1     Running   0          105s
+valence-probe-z95lr                    1/1     Running   0          105s
+```
+
+After about one minute, each workload with TLS, QUIC or SSH traffic has a summary. `kubectl get workloadcryptosummaries -A` lists all of them. This cluster has a server and two clients in the namespace `demo`:
+
+```sh
+kubectl get workloadcryptosummaries -n demo
+```
+
+```text
+NAME                    KEM-LEVEL   OUTBOUND-KEM-LEVEL   SIGNATURE-LEVEL   QUIC   TUNNELS   OBSERVED
+deployment-new-client   0                                0                                  36s
+deployment-old-client   0                                0                                  96s
+deployment-server       0                                0                                  36s
+```
+
+`KEM-LEVEL` 0 of `deployment-server` means that the server accepted a classical key exchange. A workload that serves no TLS, such as the two clients, always has 0. The status has the counters of the last 10 minutes and names the client:
+
+```sh
+kubectl -n demo get workloadcryptosummary deployment-server \
+  -o jsonpath='{.status.handshakesByGroupClass}{"\n"}{.status.topBlockingLegacyCallers}{"\n"}'
+```
+
+```text
+{"classical":96,"hybridMLKEM":96}
+[{"handshakes":96,"identity":"spiffe://cluster.local/ns/demo/sa/old-client","namedGroup":29,"tlsVersion":772,"withoutHybridOffer":96}]
+```
+
+The old client is the ServiceAccount `old-client`, and the group 29 is `X25519`; the [algorithms reference](../reference/algorithms.md) has all numbers. `withoutHybridOffer` counts the handshakes in which the client offered no hybrid group. [Live CBOM](../concepts/live-cbom.md) explains the other fields.
+
+### What is missing
+
+- Policies and sunset rules. The cluster does not know these types, so `kubectl apply` of a policy fails with `no matches for kind "CryptoMigrationPolicy"`.
+- The `LiveCBOM` API, the credential agent, the CSI driver, the operator, and all webhooks.
+- [Deep discovery](../guides/deep-discovery.md). The chart refuses it together with `inventoryOnly`.
+- The counters from the access logs of Envoy, and the downgrade detection that uses them.
+- The CBOM documents, while `cbom.ociRepository` is empty. When you set it, the engine signs and pushes each document as in the full installation. Do [step 3](#3-prepare-the-registry) first, and read a document with [cosign](../guides/cbom-registry.md#verify-a-document-with-cosign).
+
+Without a registry, a new engine leader starts from the summaries. They keep the callers without a hybrid offer (up to 10 for each workload) and the classical destinations.
+The levels, the counters and the other connections come back with the next traffic. A workload without new traffic shows no key exchange until then.
+
+### Renew the certificate
+
+A hook Job creates the certificate of the engine. It is valid for 10 years, the same as the internal CA of the full installation, because nothing renews it between two runs of Helm.
+Each `helm upgrade` replaces it when less than half of this time is left.
+
+To replace it now, delete the Secret and run `helm upgrade` again with the same values:
+
+```sh
+kubectl -n valence-system delete secret valence-cbom-engine-tls
+helm upgrade valence charts/valence --namespace valence-system --reuse-values --wait
+```
+
+The engine and the probes read the new files without a restart, after the kubelet updated them. This takes up to about two minutes. A probe that must connect again in this time waits, and keeps a limited amount of data.
+
+### Change to the full installation
+
+The full installation needs Kubernetes 1.36. Do the steps [1](#1-install-cert-manager) to [3](#3-prepare-the-registry) below, and then:
+
+```sh
+helm upgrade valence charts/valence --namespace valence-system --wait --timeout 10m \
+  --reuse-values --set inventoryOnly=false --set cbom.ociRepository=<registry host>/<path>
+```
+
+cert-manager then replaces the certificate in the Secret `valence-cbom-engine-tls`. The inventory continues. Some telemetry can get lost while the probes restart, because the old probes do not trust the new certificate. In a test cluster with four nodes, this took one minute.
+The ConfigMap `valence-cbom-engine-ca` has no use after this. You can delete it.
+
+The other direction is not possible with an upgrade, because policies and volumes can be in use. [Uninstall](#uninstall) Valence, delete its CRDs, and install it again. While the CRDs of the policies exist, the cluster accepts a policy that nothing acts on.
+
+### Remove it
+
+```sh
+helm uninstall valence --namespace valence-system --wait
+kubectl delete crd workloadcryptosummaries.valence.yukiku.me
+kubectl delete namespace valence-system
+```
+
+`helm uninstall` keeps the CRD with all summaries, and the objects that the hook Jobs created.
+With a registry, save the ConfigMap `valence-cbom-signing-pub` before you delete the namespace. Without this public key, nobody can verify the published documents.
+
+The steps below are for the full installation.
 
 ## 1. Install cert-manager
 
@@ -189,6 +299,8 @@ An agent of an earlier version rejects a volume with `mode: telemetry`. An Envoy
 Earlier versions read only the first Gateway in `targetRefs`. When a policy names more listeners, it moves all of them after the upgrade. Remove the ones that must not change.
 
 ## Uninstall
+
+This section is for the full installation. For inventory only, see [Remove it](#remove-it).
 
 Pods with a `csi.valence.yukiku.me` volume cannot terminate without the agent, and a changed route stays changed without the operator. Remove the uses first.
 

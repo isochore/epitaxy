@@ -22,6 +22,8 @@ Each component writes the reason of a failure to its log. A policy reports its s
 | `install the chart in namespace valence-system` | The release has another namespace | Add `--namespace valence-system` |
 | `ImagePullBackOff` | No images are published | Build and push them, and set `image.registry`. See [Installation](../getting-started/installation.md#4-build-the-images) |
 | The probe stays in `CreateContainerError` for more than one minute | The agent did not install the seccomp profile on the node | Look at the agent pod of the same node |
+| `the full installation needs Kubernetes 1.36 or later` | The cluster is older | Upgrade the cluster, or set `inventoryOnly=true`. See [Inventory only](../getting-started/installation.md#inventory-only) |
+| `no matches for kind "CryptoMigrationPolicy"` | The installation has `inventoryOnly=true` | [Change to the full installation](../getting-started/installation.md#change-to-the-full-installation) |
 | The probe exits at once | The kernel has no BTF, or is older than 5.15 | Check `/sys/kernel/btf/vmlinux` and `uname -r` on the node |
 | Pods of the agent do not appear | Pod Security Admission rejects a privileged pod | Label the namespace `valence-system` with `pod-security.kubernetes.io/enforce=privileged` |
 | `APIService v1alpha1.agility.valence.yukiku.me` does not exist | The operator creates it after it issued the serving certificate | Read the operator log. Usually cert-manager is not ready |
@@ -71,7 +73,7 @@ No `WorkloadCryptoSummary` exists after two minutes. Follow the data from its so
 
 | Symptom | Cause | Remedy |
 | :--- | :--- | :--- |
-| The summary has no `latestCbomOciUri` | The engine did not publish yet, or the push fails | Read the engine log. Typical messages are `x509`, `401` and `connection refused` |
+| The summary has no `latestCbomOciUri` | The engine did not publish yet, the push fails, or `cbom.ociRepository` is empty | Read the engine log. Typical messages are `x509`, `401` and `connection refused` |
 | `Verified` is `Unknown`, `RegistryUnavailable` | The API server does not reach the registry | Check the pull Secret, the CA and the egress port. A NetworkPolicy sees the port of the pod, see [Network policies](../getting-started/installation.md#network-policies) |
 | `Verified` is `False` | A check of the document failed | See the [runbook](runbooks.md#livecbom-objects-do-not-verify) |
 | `forbidden` for a user | `LiveCBOM` needs its own permission | Bind the ClusterRole `valence-livecbom-reader` |
