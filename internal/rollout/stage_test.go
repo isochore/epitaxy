@@ -245,6 +245,8 @@ func TestAdvance(t *testing.T) {
 			{"no legacy callers", "ProxyReject", "", full, true},
 			{"a caller that the summary does not name", "ProxyReject", "", with(func(c *classicalCallers) { c.more, c.latest = true, t0 }), false},
 			{"evidence of a part of the period", "ProxyReject", "", with(func(c *classicalCallers) { c.since = t0.Add(-58 * time.Minute) }), false},
+			{"a node without telemetry", "SocketReset", "", with(func(c *classicalCallers) { c.unobserved = []string{"node-1"} }), false},
+			{"accepted without telemetry", "SocketReset", "4", with(func(c *classicalCallers) { c.unobserved = []string{"node-1"} }), true},
 			{"AuditAndAlert", "AuditAndAlert", "", legacy, true},
 		} {
 			for from, to := range map[string]string{HybridCanary: HybridEnforced, PurePQCCanary: PurePQCEnforced} {

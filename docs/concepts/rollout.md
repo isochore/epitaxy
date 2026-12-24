@@ -157,10 +157,18 @@ The [runbook](../operations/runbooks.md#classical-callers-block-enforcement) has
 The engine collects the evidence from the first server handshake of the workload, also without a policy. It is in the field `callerEvidence` of the `WorkloadCryptoSummary`, and it survives a change of the engine leader.
 The engine flag `--evidence-period` changes the 24 hours.
 
+The evidence is only as good as the telemetry, so the 24 hours start again after each gap:
+
+- No engine ran for more than 2 minutes.
+- A node that runs a pod of the workload sent no telemetry for more than 2 minutes. The field `unobservedNodes` names such nodes, and the policy waits while there is one.
+- The probe of such a node lost an event that can hide a handshake. The metrics in [Blind spots](../operations/monitoring.md#blind-spots) show the cause.
+
+The field `lastGap` has the time of the last gap. Without a gap, `since` is the time of the first server handshake.
+
 This has five limits:
 
 - A caller that connects less often than once in the period is not in the evidence. Compare with `valence_tls_handshakes_total{group_class="classical"}` over a longer time before you select a rejecting mode.
-- The evidence starts again when no engine ran for more than 2 minutes. A probe that does not run on a node leaves a gap that the evidence does not show.
+- A gap of less than 2 minutes in the reports of a node does not count. Such a gap occurs when a probe or the engine restarts, and when a new node starts. A caller that connected only in this time is not in the evidence.
 - The list has 10 callers. When a caller does not fit, the policy waits as if the list named it, also when an exemption covers it.
 - The gate acts when the policy enters the stage. When you change `mode` in an enforced stage, the change is active at once and passes no gate.
 - After `classicalSunsetDeadline`, the operator removes the classical groups and the exemptions from all chains of the policy.

@@ -265,12 +265,21 @@ impl Peers {
     }
 }
 
+/// The longest time without telemetry after which the caller evidence still counts as complete: a
+/// change of the leader, a restart of a probe, or the first pod of a new node. The probes keep the
+/// flows of 30 seconds.
+pub const MAX_GAP: Secs = 120;
+
 /// The callers that offered no hybrid and no pure ML-KEM group. A policy that rejects them waits
 /// until the evidence covers `Limits::evidence_period` without such a caller.
 #[derive(Debug, Default)]
 pub struct CallerEvidence {
     /// Every such caller since this time was in the list. 0 before the first server handshake.
     pub since: Secs,
+    /// The last time at which a node of the workload lost events or stopped its reports.
+    pub gap: Secs,
+    /// Nodes of the workload without a report for more than `MAX_GAP`.
+    pub unobserved: Vec<String>,
     pub callers: Peers,
     /// Last handshake of a caller that left the full list. 0 when none did.
     pub omitted: Secs,
@@ -285,6 +294,20 @@ impl CallerEvidence {
         }
         before != (self.callers.len(), self.omitted > 0)
     }
+
+    /// Starts the evidence again at `now`.
+    pub fn restart(&mut self, now: Secs) {
+        self.since = now;
+        self.gap = now;
+    }
+}
+
+/// What the default probe of a node reported.
+struct Coverage {
+    /// End of the last window, or the time at which the engine learned of the node.
+    until: Secs,
+    /// The probe lost events, or windows are missing, since the last `Model::expire`.
+    gap: bool,
 }
 
 /// Bounds of `pending_marks`, so the summary status keeps its size bound.
@@ -629,6 +652,8 @@ pub struct Cluster {
     pub ca_bundles: HashMap<String, Vec<CaBundle>>,
     pub wireguard_nodes: HashSet<String>,
     pub guard: HashMap<String, KernelGuardSelfTest>,
+    /// By node: the nodes that run pods, and those that report.
+    coverage: HashMap<String, Coverage>,
     pub sunset: Vec<SunsetRule>,
     /// Labels of each namespace, for the `namespaceSelector` of sunset rules.
     pub namespaces: HashMap<String, BTreeMap<String, String>>,
@@ -834,6 +859,49 @@ impl Cluster {
     /// The policy of a workload: the policy of its first pod.
     pub fn workload_policy(&self, w: &WorkloadKey) -> Option<&Policy> {
         self.workload_pods(w).find_map(|p| self.policy_of(p))
+    }
+
+    /// Records the window of a batch from the default probe of `node`. `lost` tells that the probe
+    /// lost events in it.
+    pub fn covered(&mut self, node: &str, start: Secs, end: Secs, lost: bool, now: Secs) {
+        let c = self.coverage.entry(node.to_owned()).or_insert(Coverage {
+            until: now,
+            gap: false,
+        });
+        c.gap |= lost || start > c.until + MAX_GAP;
+        c.until = c.until.max(end);
+    }
+
+    /// Learns the nodes that run pods and forgets those that stopped both.
+    fn track_nodes(&mut self, now: Secs) {
+        let nodes: HashSet<&str> = self.pods.values().map(|p| p.node.as_str()).collect();
+        self.coverage
+            .retain(|n, c| c.until + MAX_GAP >= now || nodes.contains(n.as_str()));
+        for n in nodes {
+            if !n.is_empty() && !self.coverage.contains_key(n) {
+                let c = Coverage {
+                    until: now,
+                    gap: false,
+                };
+                self.coverage.insert(n.to_owned(), c);
+            }
+        }
+    }
+
+    /// The nodes of the workload that stopped their reports, and whether one of its nodes had a gap.
+    fn unobserved(&self, w: &WorkloadKey, now: Secs) -> (Vec<String>, bool) {
+        let nodes: BTreeSet<&str> = self.workload_pods(w).map(|p| p.node.as_str()).collect();
+        let mut silent = Vec::new();
+        let mut gap = false;
+        for n in nodes {
+            if let Some(c) = self.coverage.get(n) {
+                gap |= c.gap;
+                if c.until + MAX_GAP < now {
+                    silent.push(n.to_owned());
+                }
+            }
+        }
+        (silent, gap)
     }
 
     /// Nodes that run pods of the workload.
@@ -1204,11 +1272,11 @@ impl Model {
                 posture.group_class(),
                 GroupClass::Classical | GroupClass::ObsoleteDraft
             ) || posture.tls_version < 0x0304;
+            let id = peer.as_deref().unwrap_or(&f.peer_identity);
+            let (g, v) = (posture.named_group, posture.tls_version);
             if legacy && hs > 0 && transport != Transport::Ssh {
                 let no_offer = if offers_pq(f) { 0 } else { hs };
                 b.no_offer += no_offer;
-                let id = peer.as_deref().unwrap_or(&f.peer_identity);
-                let (g, v) = (posture.named_group, posture.tls_version);
                 let same =
                     |c: &&mut LegacyCaller| (&*c.peer, c.named_group, c.tls_version) == (id, g, v);
                 if let Some(c) = b.legacy.iter_mut().find(same) {
@@ -1223,9 +1291,11 @@ impl Model {
                         no_offer,
                     });
                 }
-                if no_offer > 0 {
-                    w.unsaved |= w.evidence.add((id.to_owned(), g, v), hs, now);
-                }
+            }
+            // The probe lost track of a connection with an unknown outcome. Its caller still counts.
+            let connections = hs.saturating_add(f.outcome_unknown_count);
+            if legacy && connections > 0 && transport != Transport::Ssh && !offers_pq(f) {
+                w.unsaved |= w.evidence.add((id.to_owned(), g, v), connections, now);
             }
         }
         if !f.jwt_alg.is_empty()
@@ -1383,6 +1453,7 @@ impl Model {
         let cutoff = now.saturating_sub(self.limits.edge_ttl);
         let evidence_cutoff = now.saturating_sub(self.limits.evidence_period);
         let slot = self.limits.slot(now);
+        self.cluster.track_nodes(now);
         let cluster = &self.cluster;
         let edges = &mut self.edges;
         self.workloads.retain(|k, w| {
@@ -1399,6 +1470,12 @@ impl Model {
             e.callers.map.retain(|_, (_, t)| *t >= evidence_cutoff);
             if e.omitted < evidence_cutoff {
                 e.omitted = 0;
+            }
+            let (silent, gap) = cluster.unobserved(k, now);
+            if e.since > 0 && (gap || silent != e.unobserved) {
+                e.restart(now);
+                e.unobserved = silent;
+                w.unsaved = true;
             }
             for certs in [&mut w.seen_certs, &mut w.peer_certs] {
                 let before = certs.len();
@@ -1421,6 +1498,9 @@ impl Model {
                 && w.buckets.is_empty()
                 && cluster.workload_pods(k).next().is_none())
         });
+        for c in self.cluster.coverage.values_mut() {
+            c.gap = false;
+        }
     }
 
     /// Restores the marks that the summary status of a workload held for the next publication.

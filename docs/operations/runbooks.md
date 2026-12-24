@@ -107,6 +107,7 @@ The policy has the mode `ProxyReject` or `SocketReset`, and the next stage would
    ```
 
    When the message names no caller, the engine does not know the callers of a full period yet. Wait until the time in the message.
+   When it names nodes, their probes don't report. Find out why `valence-probe` doesn't run there. The 24 hours start again when the nodes report. When the time in the message moves again and again, a probe loses events. See [Blind spots](monitoring.md#blind-spots).
    A pod appears with its namespace and service account. All other callers appear as an address prefix, also pods with host networking and clients behind source address translation.
 
 2. Choose one of these:

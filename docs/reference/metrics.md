@@ -30,7 +30,7 @@ Labels that several metrics use:
 | `valence.security.downgrade_anomalies` | counter | `namespace`, `caller`, `callee`, `layer`, `action` | Handshakes below the recorded floor of the pod. `layer` is `kernel` with `action` `SocketReset`, or `quic` with `action` `Alert`. |
 | `valence.probe.ringbuf_dropped_events` | counter | `node`, `ring` | Events that did not fit in a kernel ring buffer. `ring` is `events`, `capture`, or `quic`. |
 | `valence.probe.capture_truncated` | counter | `node`, `direction` | Handshake captures that reached the size limit. `direction` is `c2s` or `s2c`. |
-| `valence.probe.parser_events` | counter | `node`, `reason` | Events of the kernel parser. `reason` is `desync`, `step_limit`, `stream_limit`, `malformed`, `missed_on_listener`, `storage_create_failed`, `ipv6_ext_skipped`, or `cb_flags_failed`. |
+| `valence.probe.parser_events` | counter | `node`, `reason` | Events of the kernel parser. `reason` is `desync`, `step_limit`, `stream_limit`, `malformed`, `missed_on_listener`, `storage_create_failed`, `ipv6_ext_skipped`, or `cb_flags_failed`. `missed_on_listener` counts a ClientHello that arrived before the kernel made the socket. |
 | `valence.probe.dropped` | counter | `node`, `reason` | Data that a limit or a full queue dropped. `reason` names the limit. See the list below. |
 | `valence.probe.certificate_files` | counter | `node`, `result` | Certificate files that deep discovery examined. `result` is `read`, `too_large`, `denied`, `limit`, `filesystem`, or `refused`. |
 | `valence.probe.tls_libraries` | gauge | `node`, `library`, `state` | Binaries with a TLS library that pods run. `library` is `openssl`, `boringssl`, `rustls`, or `go`. `state` is `attached`, `not_instrumentable`, `kernel_too_old`, or `failed`. |

@@ -4,7 +4,7 @@
 [![e2e](https://github.com/isochore/valence/actions/workflows/e2e.yaml/badge.svg?branch=main)](https://github.com/isochore/valence/actions/workflows/e2e.yaml)
 
 **Find the clients that still need classical TLS, and enforce post-quantum TLS on Kubernetes when none is left.**
-Valence shows which clients of each workload still use classical key exchange. A policy can then refuse classical handshakes, after 24 hours in which every client offered a post-quantum group. Valence also moves servers to ML-DSA certificates in canary steps, and rolls back when clients fail.
+Valence shows which clients of each workload still use classical key exchange. A policy can then refuse classical handshakes, after 24 hours in which every client that Valence saw offered a post-quantum group. Valence also moves servers to ML-DSA certificates in canary steps, and rolls back when clients fail.
 
 [Quickstart](docs/getting-started/quickstart.md) · [Documentation](docs/README.md) · [Architecture](docs/concepts/architecture.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
@@ -27,7 +27,7 @@ Valence starts where the defaults stop. The [overview](docs/overview.md) describ
 | Feature | What it does |
 | :--- | :--- |
 | Classical callers by name | An eBPF sensor on each node reads TLS, QUIC and SSH handshakes, and names the callers of each workload by service account or network. It doesn't terminate connections or decrypt application data. |
-| Evidence before enforcement | A policy that refuses classical clients waits until each caller offered a hybrid group for 24 hours. A client that connects less often isn't in this evidence, and you can set a longer period. |
+| Evidence before enforcement | A policy that refuses classical clients waits until each caller offered a hybrid group for 24 hours. The 24 hours start again when a node stops reporting or loses events. A client that connects less often isn't in this evidence, and you can set a longer period. |
 | Refusal in the proxy or in the kernel | Envoy Gateway rejects the handshake, or the sensor drops the connection to a pod. The application doesn't take part. |
 | ML-DSA certificates with a way back | A canary gets the new certificate first, and a circuit breaker compares it with the baseline. A local fuse on each node replaces a failing certificate without the control plane. |
 | Hybrid groups where defaults don't reach | The same canary moves an Envoy Gateway listener, a Gateway backend or a Deployment that has a fixed list of classical groups. |

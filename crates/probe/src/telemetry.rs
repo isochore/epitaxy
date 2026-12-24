@@ -12,7 +12,9 @@ use proto::agility::v1::{
 };
 
 use crate::cgroup::Owner;
-use crate::cluster::{Attribution, Cluster, DEFAULT_ALERT_CAP, DEFAULT_HANDSHAKE_CAP, Floor, Pod};
+use crate::cluster::{
+    Attribution, Cluster, DEFAULT_ALERT_CAP, DEFAULT_HANDSHAKE_CAP, Floor, HBONE_PORT, Pod,
+};
 use crate::flow::{Observation, Outcome};
 use crate::quota::{Caps, Quota};
 use crate::window::{Flow, Window, octets};
@@ -57,6 +59,9 @@ pub struct Telemetry {
     pub self_test: KernelGuardSelfTest,
     /// Observations of this window without a known owner. They are not reported.
     pub pod_unknown: u64,
+    /// Observations of this window that are absent from the flows and can be a TLS handshake
+    /// with a server pod.
+    pub lost: u64,
     chains: HashMap<(String, String, Vec<u8>), SystemTime>,
 }
 
@@ -73,6 +78,7 @@ impl Telemetry {
             start: now,
             self_test: KernelGuardSelfTest::Unspecified,
             pod_unknown: 0,
+            lost: 0,
             chains: HashMap::new(),
         }
     }
@@ -91,6 +97,8 @@ impl Telemetry {
             Attribution::Local(local) => local,
             Attribution::PodUnknown => {
                 self.pod_unknown += 1;
+                let server = o.role != Role::Client && o.local.port() != HBONE_PORT;
+                self.lost += u64::from(server && o.transport != Transport::Ssh);
                 return None;
             }
             Attribution::Relayed => return None,
@@ -196,6 +204,7 @@ impl Telemetry {
         let start = std::mem::replace(&mut self.start, now);
         self.quota.reset();
         self.pod_unknown = 0;
+        self.lost = 0;
         CryptoTelemetryBatch {
             node_name: self.node.clone(),
             window_start: Some(start.into()),
@@ -533,11 +542,23 @@ mod tests {
             )
             .is_none()
         );
-        assert_eq!(t.pod_unknown, 1);
+        assert_eq!((t.pod_unknown, t.lost), (1, 1));
         assert!(
             t.close(SystemTime::UNIX_EPOCH, ProbeCounters::default())
                 .flows
                 .is_empty()
         );
+        // These cannot hide a caller of a server.
+        for set in [
+            |o: &mut Observation| o.role = Role::Client,
+            |o: &mut Observation| o.transport = Transport::Ssh,
+            |o: &mut Observation| o.local.set_port(HBONE_PORT),
+        ] {
+            let mut o = crate::window::tests::obs(Outcome::Ok);
+            set(&mut o);
+            let fx = &mut Effects::default();
+            t.observe(o, &c, &owner_of("nope"), SystemTime::UNIX_EPOCH, fx);
+        }
+        assert_eq!((t.pod_unknown, t.lost), (3, 0));
     }
 }

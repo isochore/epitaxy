@@ -19,7 +19,7 @@ use tokio::sync::{broadcast, mpsc, watch};
 
 use crate::cbom::{self, Snapshot};
 use crate::metrics::{self, Totals};
-use crate::model::{Model, Owner, Secs, SunsetRule, WorkloadKey};
+use crate::model::{MAX_GAP, Model, Owner, Secs, SunsetRule, WorkloadKey};
 
 /// A published document: (digest, URI, `postureLastSeen` of the status).
 type Unrestored = (String, String, Value);
@@ -646,7 +646,7 @@ impl Engine {
     /// that the registry did not give in `RESTORE_WAIT`.
     /// `previous` is the time at which the previous leader renewed the Lease the last time.
     pub async fn hydrate(&self, kube: &kube::Client, previous: Secs) -> Result<(), String> {
-        let watched = now().saturating_sub(previous) <= MAX_HANDOVER;
+        let watched = now().saturating_sub(previous) <= MAX_GAP;
         let api: Api<DynamicObject> = Api::all_with(kube.clone(), &summary_resource());
         let mut lp = ListParams::default().limit(500);
         loop {
@@ -804,9 +804,6 @@ struct KeyRotation {
     totals: Totals,
 }
 
-/// The longest time without a leader after which the caller evidence still counts as complete. The
-/// probes keep the flows of 30 seconds, and a handover takes less than this limit.
-const MAX_HANDOVER: Secs = 120;
 /// How long a new leader waits for the documents before it serves.
 const RESTORE_WAIT: Duration = Duration::from_secs(30);
 const RESTORE_RETRY: Duration = Duration::from_secs(30);
@@ -1179,6 +1176,89 @@ pub(crate) mod tests {
         assert_eq!(
             (restored.callers.len(), restored.omitted),
             (10, start + 27 * HOUR)
+        );
+    }
+
+    /// The evidence starts again when a node of the workload stops its reports or reports lost
+    /// events. A short pause, such as a restart of the probe, does not count.
+    #[test]
+    fn a_gap_restarts_the_caller_evidence() {
+        let k = envoy().workload;
+        let start = now() - 7200;
+        let e = engine();
+        let mut rx = lock(&e.writes_rx).take().unwrap();
+        let mut m = lock(&e.model);
+        m.expire(start);
+        m.ingest_flow("n1", &flow("198.51.100.0/24"), start)
+            .unwrap();
+        e.save(&mut m, &k);
+        assert!(rx.try_recv().is_ok());
+        // Returns the start of the evidence, the silent nodes, and whether a write is due.
+        let mut at = |m: &mut Model, t: Secs| {
+            m.expire(t);
+            e.save(m, &k);
+            let v = &m.workloads[&k].evidence;
+            (v.since, v.unobserved.clone(), rx.try_recv().is_ok())
+        };
+        let none = Vec::new;
+        let n1 = || vec!["n1".to_owned()];
+
+        let t = start + 60;
+        m.cluster.covered("n1", t - 1, t, false, t);
+        assert_eq!(at(&mut m, t + 120), (start, none(), false), "a short pause");
+        m.cluster.covered("n1", t + 119, t + 120, false, t + 120);
+        assert_eq!(at(&mut m, t + 121), (start, none(), false), "it is over");
+
+        let t = t + 121;
+        m.cluster.covered("n9", t - 1, t, true, t);
+        assert_eq!(at(&mut m, t), (start, none(), false), "another node");
+        m.cluster.covered("n1", t - 1, t, true, t);
+        assert_eq!(at(&mut m, t), (t, none(), true), "lost events");
+        assert_eq!(at(&mut m, t + 10), (t, none(), false), "one time only");
+
+        let silent = t + 121;
+        assert_eq!(at(&mut m, silent), (silent, n1(), true), "a silent node");
+        assert_eq!(at(&mut m, silent + 600), (silent, n1(), false));
+        let st = status::status(&m, &Snapshot::of(&m, &k), &m.evidence(&k, 100), None, 100);
+        let restored = status::evidence(&st, true, silent + 700).unwrap();
+        assert_eq!(
+            (restored.since, restored.gap),
+            (silent + 700, silent + 700),
+            "a new leader does not know how long the node was silent"
+        );
+
+        let back = silent + 900;
+        m.cluster.covered("n1", back - 1, back, false, back);
+        assert_eq!(at(&mut m, back), (back, none(), true), "it reports again");
+        let st = status::status(&m, &Snapshot::of(&m, &k), &m.evidence(&k, 100), None, 100);
+        let restored = status::evidence(&st, true, back + 5).unwrap();
+        assert_eq!((restored.since, restored.gap), (back, back));
+
+        // Batches from the buffer of the probe arrive after an outage of the engine. The missing
+        // windows are a gap, also when `expire` never saw the node as silent.
+        m.cluster
+            .covered("n1", back + 130, back + 131, false, back + 131);
+        assert_eq!(at(&mut m, back + 131).0, back + 131, "missing windows");
+    }
+
+    /// The kernel can lose track of a connection. Its caller still counts, unless it is known to
+    /// offer a hybrid group.
+    #[test]
+    fn a_caller_with_an_unknown_outcome_counts() {
+        let e = engine();
+        let k = envoy().workload;
+        let mut m = lock(&e.model);
+        for (peer, offered) in [("203.0.113.0/24", 0x001D), ("198.51.100.0/24", 0x11EC)] {
+            let mut f = flow(peer);
+            f.offered_groups = vec![offered];
+            f.handshake_success_count = 0;
+            f.outcome_unknown_count = 2;
+            m.ingest_flow("n1", &f, 100).unwrap();
+        }
+        let caller = ("203.0.113.0/24".to_owned(), 0x001D, 0x0304);
+        assert_eq!(
+            m.workloads[&k].evidence.callers.top(),
+            [(&caller, (2, 100))]
         );
     }
 

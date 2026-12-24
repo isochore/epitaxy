@@ -821,7 +821,7 @@ static __always_inline int vl_skb(struct __sk_buff *skb, __u8 egress)
 		int kind;
 
 		if (sk->state == BPF_TCP_LISTEN) {
-			if (p.poff < p.len)
+			if (p.poff < p.len && vl_match(skb, &p) == VL_MATCH_TLS)
 				vl_cnt(VALENCE_CNT_MISSED_ON_LISTENER);
 			return egress || vl_listener(skb, sk, &p);
 		}

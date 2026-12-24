@@ -55,6 +55,7 @@ enum KernelGuardSelfTest {
 message ProbeCounters {
   uint64 ringbuf_dropped_events = 1; uint64 capture_truncated = 2; uint64 cursor_desync = 3;
   uint64 missed_on_listener = 4; uint64 quic_flows_evicted = 5;
+  uint64 lost_handshakes = 6;  // events without which a handshake can be absent from the flows
 }
 
 // One entry per aggregation key and window. The key is workload_namespace, workload_kind, workload_name,

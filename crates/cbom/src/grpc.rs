@@ -37,8 +37,8 @@ pub const MAX_FLOWS_PER_BATCH: usize = 16_384;
 pub const MAX_CERTIFICATES_PER_BATCH: usize = 4_096;
 pub const MAX_LOG_RECORDS: usize = 10_000;
 const MAX_ATTRIBUTE_BYTES: usize = 1024;
-/// A probe sends one batch per second. Bursts after a reconnect stay below this rate.
-const MAX_BATCHES_PER_SECOND: u32 = 20;
+/// A probe sends one batch per second. After a reconnect it sends the 30 batches of its buffer.
+const MAX_BATCHES_PER_SECOND: u32 = 40;
 /// A token expires after 3600 s; the stream ends before, so the probe reconnects with a fresh one.
 const MAX_STREAM: Duration = Duration::from_secs(15 * 60);
 const MAX_CLOCK_SKEW: Secs = 10;
@@ -116,7 +116,11 @@ impl Ingest {
             // Deep discovery runs no self-test and must not hide the result of the default probe.
             match b.kernel_guard_self_test() {
                 KernelGuardSelfTest::Unspecified => {}
-                r => m.guard_result(node, r),
+                r => {
+                    m.guard_result(node, r);
+                    let lost = b.counters.as_ref().is_some_and(|c| c.lost_handshakes > 0);
+                    m.cluster.covered(node, start, end, lost, t);
+                }
             }
             for c in &b.certificates {
                 if let Err(r) = m.ingest_certificate(node, c, t) {

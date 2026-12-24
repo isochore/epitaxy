@@ -124,6 +124,10 @@ spec:
                       type: object
                     maxItems: 10
                     type: array
+                  lastGap:
+                    description: Time of the last gap. Unset when there was none.
+                    format: date-time
+                    type: string
                   omittedLastSeen:
                     description: Last handshake of a caller that is not in the full
                       list. Unset when the list is complete.
@@ -136,10 +140,17 @@ spec:
                     type: integer
                   since:
                     description: |-
-                      The engine knows every such caller since this time. It starts again when no engine ran for more
-                      than two minutes.
+                      The engine knows every such caller since this time. It starts again at each gap: no engine ran
+                      for more than two minutes, a node of the workload sent no telemetry for more than two minutes,
+                      or the probe of such a node lost events.
                     format: date-time
                     type: string
+                  unobservedNodes:
+                    description: Nodes of the workload that send no telemetry now.
+                    items:
+                      type: string
+                    maxItems: 64
+                    type: array
                 required:
                 - periodSeconds
                 - since

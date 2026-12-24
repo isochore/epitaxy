@@ -114,10 +114,12 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `since` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | The engine knows every such caller since this time. It starts again when no engine ran for more<br />than two minutes. |  |  |
+| `since` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | The engine knows every such caller since this time. It starts again at each gap: no engine ran<br />for more than two minutes, a node of the workload sent no telemetry for more than two minutes,<br />or the probe of such a node lost events. |  |  |
 | `periodSeconds` _integer_ | How long a caller counts after its last handshake. |  | Minimum: 1 <br /> |
 | `callers` _[ClassicalPeer](#classicalpeer) array_ | The callers, at most 10, the most used first. |  | MaxItems: 10 <br /> |
 | `omittedLastSeen` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | Last handshake of a caller that is not in the full list. Unset when the list is complete. |  | Optional: \{\} <br /> |
+| `lastGap` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | Time of the last gap. Unset when there was none. |  | Optional: \{\} <br /> |
+| `unobservedNodes` _string array_ | Nodes of the workload that send no telemetry now. |  | MaxItems: 64 <br /> |
 
 
 #### CanaryRolloutSpec

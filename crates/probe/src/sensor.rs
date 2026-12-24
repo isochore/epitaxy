@@ -150,6 +150,7 @@ pub fn run(
             } else if obs.len() > MAX_HELD_OBSERVATIONS {
                 let over = obs.len() - MAX_HELD_OBSERVATIONS;
                 obs.drain(..over);
+                tel.lost += over as u64;
                 metrics.dropped("held_observations", over as u64);
             }
         }
@@ -351,7 +352,20 @@ fn close(
     metrics.dropped("flow_keys", keys);
     metrics.dropped("flow_peers", peers);
     metrics.dropped("owner_unknown", tel.pod_unknown);
+    // Not here: a lost capture chunk, because its connection then counts as one without a hybrid
+    // offer, and a cursor that stops, because its connection has the outcome `Unknown`.
+    let lost_handshakes = c(Counter::VALENCE_CNT_RB_DROP_EVENTS)
+        + c(Counter::VALENCE_CNT_RB_DROP_QUIC)
+        + c(Counter::VALENCE_CNT_MISSED_ON_LISTENER)
+        + c(Counter::VALENCE_CNT_STORAGE_CREATE_FAILED)
+        + c(Counter::VALENCE_CNT_IPV6_EXT_SKIPPED)
+        + c(Counter::VALENCE_CNT_CB_FLAGS_FAILED)
+        + (b.pipe.tcp_evicted - a.pipe.tcp_evicted)
+        + (b.pipe.quic_evicted - a.pipe.quic_evicted)
+        + keys
+        + tel.lost;
     let counters = ProbeCounters {
+        lost_handshakes,
         ringbuf_dropped_events: c(Counter::VALENCE_CNT_RB_DROP_EVENTS)
             + c(Counter::VALENCE_CNT_RB_DROP_CAPTURE)
             + c(Counter::VALENCE_CNT_RB_DROP_QUIC),

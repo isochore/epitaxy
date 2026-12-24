@@ -16,7 +16,7 @@ use opentelemetry_proto::tonic::common::v1::{AnyValue, KeyValue, any_value};
 use opentelemetry_proto::tonic::logs::v1::{LogRecord, ResourceLogs, ScopeLogs};
 use proto::agility::v1::{
     CertificateOrigin, CertificateSummary, CertificateUse, CryptoTelemetryBatch, FlowCryptoSummary,
-    KernelGuardSelfTest, Role, TelemetryAck, Transport, WorkloadCertificate,
+    KernelGuardSelfTest, ProbeCounters, Role, TelemetryAck, Transport, WorkloadCertificate,
 };
 use proto::channel::{self, Authenticator};
 use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair, SanType};
@@ -582,4 +582,22 @@ async fn deep_discovery_batches_add_only_certificates() {
     assert_eq!(m.evidence(&key, now()).handshakes, 5);
     assert_eq!(m.cluster.guard["n1"], KernelGuardSelfTest::Passed);
     assert_eq!(m.workloads[&key].seen_certs.len(), 1);
+    drop(m);
+
+    let since = |b: &CryptoTelemetryBatch, t| {
+        ingest.batch("n1", b, &mut TelemetryAck::default()).unwrap();
+        let mut m = lock(&engine.model);
+        m.expire(t);
+        m.workloads[&key].evidence.since
+    };
+    let t = now() + 30;
+    assert!(since(&default_probe, t) < t);
+    let lossy = CryptoTelemetryBatch {
+        counters: Some(ProbeCounters {
+            lost_handshakes: 1,
+            ..Default::default()
+        }),
+        ..default_probe.clone()
+    };
+    assert_eq!(since(&lossy, t), t, "the probe lost events");
 }

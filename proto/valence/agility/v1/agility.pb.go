@@ -710,6 +710,7 @@ type ProbeCounters struct {
 	CursorDesync         uint64                 `protobuf:"varint,3,opt,name=cursor_desync,json=cursorDesync,proto3" json:"cursor_desync,omitempty"`
 	MissedOnListener     uint64                 `protobuf:"varint,4,opt,name=missed_on_listener,json=missedOnListener,proto3" json:"missed_on_listener,omitempty"`
 	QuicFlowsEvicted     uint64                 `protobuf:"varint,5,opt,name=quic_flows_evicted,json=quicFlowsEvicted,proto3" json:"quic_flows_evicted,omitempty"`
+	LostHandshakes       uint64                 `protobuf:"varint,6,opt,name=lost_handshakes,json=lostHandshakes,proto3" json:"lost_handshakes,omitempty"` // events without which a handshake can be absent from the flows
 	unknownFields        protoimpl.UnknownFields
 	sizeCache            protoimpl.SizeCache
 }
@@ -775,6 +776,13 @@ func (x *ProbeCounters) GetMissedOnListener() uint64 {
 func (x *ProbeCounters) GetQuicFlowsEvicted() uint64 {
 	if x != nil {
 		return x.QuicFlowsEvicted
+	}
+	return 0
+}
+
+func (x *ProbeCounters) GetLostHandshakes() uint64 {
+	if x != nil {
+		return x.LostHandshakes
 	}
 	return 0
 }
@@ -3273,13 +3281,14 @@ const file_valence_agility_v1_agility_proto_rawDesc = "" +
 	"\x05flows\x18\x04 \x03(\v2%.valence.agility.v1.FlowCryptoSummaryR\x05flows\x12=\n" +
 	"\bcounters\x18\x05 \x01(\v2!.valence.agility.v1.ProbeCountersR\bcounters\x12\\\n" +
 	"\x16kernel_guard_self_test\x18\x06 \x01(\x0e2'.valence.agility.v1.KernelGuardSelfTestR\x13kernelGuardSelfTest\x12K\n" +
-	"\fcertificates\x18\a \x03(\v2'.valence.agility.v1.WorkloadCertificateR\fcertificates\"\xf3\x01\n" +
+	"\fcertificates\x18\a \x03(\v2'.valence.agility.v1.WorkloadCertificateR\fcertificates\"\x9c\x02\n" +
 	"\rProbeCounters\x124\n" +
 	"\x16ringbuf_dropped_events\x18\x01 \x01(\x04R\x14ringbufDroppedEvents\x12+\n" +
 	"\x11capture_truncated\x18\x02 \x01(\x04R\x10captureTruncated\x12#\n" +
 	"\rcursor_desync\x18\x03 \x01(\x04R\fcursorDesync\x12,\n" +
 	"\x12missed_on_listener\x18\x04 \x01(\x04R\x10missedOnListener\x12,\n" +
-	"\x12quic_flows_evicted\x18\x05 \x01(\x04R\x10quicFlowsEvicted\"\x8f\x11\n" +
+	"\x12quic_flows_evicted\x18\x05 \x01(\x04R\x10quicFlowsEvicted\x12'\n" +
+	"\x0flost_handshakes\x18\x06 \x01(\x04R\x0elostHandshakes\"\x8f\x11\n" +
 	"\x11FlowCryptoSummary\x12-\n" +
 	"\x12workload_namespace\x18\x01 \x01(\tR\x11workloadNamespace\x12#\n" +
 	"\rworkload_name\x18\x02 \x01(\tR\fworkloadName\x12#\n" +

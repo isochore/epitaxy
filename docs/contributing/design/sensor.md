@@ -34,7 +34,7 @@ Creation is the expensive step, and most packets belong to bulk transfers. The p
 Consequences and rules:
 
 - STARTTLS works, because the match does not need the first byte of the connection. A handshake after more than 16,384 bytes is not seen.
-- A ClientHello in the third segment of the TCP handshake arrives on the listener socket, which has no storage. The program counts it as missed.
+- A ClientHello in the third segment of the TCP handshake arrives on the listener socket, which has no storage. The program counts it as missed, and the evidence about the callers of the node starts again.
 - A strict server socket is different: it has storage from the start. [Guard](#guard) tells you why.
 - Some paths drop large packets and send no ICMP error. Of a ClientHello in two segments, the server then sees only the second one. When the first data on a server socket has a sequence number after a gap, the program reports one lost segment. This report is evidence for the check `PathMss` and not a connection. The retransmission of the first segment starts the usual tracking.
 - The payload length comes from `skb->len`. The IP header has the length 0 in a BIG TCP packet.

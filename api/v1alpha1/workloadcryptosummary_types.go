@@ -213,8 +213,9 @@ type LegacyCaller struct {
 // CallerEvidence names the callers that offered no hybrid and no pure ML-KEM group. The rollout enters
 // an enforced stage of mode ProxyReject or SocketReset after a full period without such a caller.
 type CallerEvidence struct {
-	// The engine knows every such caller since this time. It starts again when no engine ran for more
-	// than two minutes.
+	// The engine knows every such caller since this time. It starts again at each gap: no engine ran
+	// for more than two minutes, a node of the workload sent no telemetry for more than two minutes,
+	// or the probe of such a node lost events.
 	Since metav1.Time `json:"since"`
 	// How long a caller counts after its last handshake.
 	// +kubebuilder:validation:Minimum=1
@@ -225,6 +226,12 @@ type CallerEvidence struct {
 	// Last handshake of a caller that is not in the full list. Unset when the list is complete.
 	// +optional
 	OmittedLastSeen *metav1.Time `json:"omittedLastSeen,omitempty"`
+	// Time of the last gap. Unset when there was none.
+	// +optional
+	LastGap *metav1.Time `json:"lastGap,omitempty"`
+	// Nodes of the workload that send no telemetry now.
+	// +kubebuilder:validation:MaxItems=64
+	UnobservedNodes []string `json:"unobservedNodes,omitempty"`
 }
 
 // ClassicalPeer is a peer of classical handshakes.

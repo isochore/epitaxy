@@ -77,7 +77,9 @@ type classicalCallers struct {
 	known bool
 	names []string
 	// more is true when the summary does not name every caller.
-	more          bool
+	more bool
+	// unobserved are the nodes whose callers the engine does not see now.
+	unobserved    []string
 	period        time.Duration
 	since, latest time.Time
 }
@@ -133,6 +135,15 @@ func (r *Reconciler) classicalCallers(ctx context.Context, p *v1alpha1.CryptoMig
 			c.more = true
 			c.saw(*e.OmittedLastSeen)
 		}
+		// The canary has no evidence before its first pod, so only its gaps count and not its start.
+		if e.LastGap != nil && e.LastGap.After(c.since) {
+			c.since = e.LastGap.Time
+		}
+		for _, n := range e.UnobservedNodes {
+			if !slices.Contains(c.unobserved, n) {
+				c.unobserved = append(c.unobserved, n)
+			}
+		}
 	}
 	return c, nil
 }
@@ -157,6 +168,8 @@ func callersCondition(p *v1alpha1.CryptoMigrationPolicy, c classicalCallers) che
 	switch {
 	case !c.known:
 		return unknown("NoTelemetry", "the WorkloadCryptoSummary reports no server handshakes yet")
+	case len(c.names) == 0 && !c.more && len(c.unobserved) > 0:
+		return unknown("NodesNotObserved", "no probe reports from these nodes of the workload, so their callers are not known: "+someNames(c.unobserved))
 	case len(c.names) == 0 && !c.more:
 		return fail("None", "every caller since "+c.since.UTC().Format(time.RFC3339)+" offers a hybrid group")
 	}
@@ -174,11 +187,14 @@ func callersCondition(p *v1alpha1.CryptoMigrationPolicy, c classicalCallers) che
 // full period, no caller would have lost its connection, or a person accepted that.
 func enforceable(p *v1alpha1.CryptoMigrationPolicy, st *v1alpha1.CryptoMigrationPolicyStatus, c classicalCallers, now time.Time) (bool, string) {
 	none := c.known && len(c.names) == 0 && !c.more
-	if !enforces(p) || acceptsClassical(p, st) || (none && !now.Before(c.until())) {
+	if !enforces(p) || acceptsClassical(p, st) || (none && len(c.unobserved) == 0 && !now.Before(c.until())) {
 		return true, ""
 	}
 	msg := callersCondition(p, c).msg
-	if c.known {
+	switch {
+	case none && len(c.unobserved) > 0:
+		msg += fmt.Sprintf("; enforcement needs %s of telemetry from every node, so make sure that valence-probe runs on them", duration.HumanDuration(c.period))
+	case c.known:
 		msg += fmt.Sprintf("; enforcement needs %s without a caller that offers no hybrid group, so the rollout waits until %s or later",
 			duration.HumanDuration(c.period), c.until().UTC().Format(time.RFC3339))
 	}

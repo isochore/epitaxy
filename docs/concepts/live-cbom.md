@@ -105,7 +105,7 @@ Look at `handshakesByGroupClass` in the summary to separate the two. It counts t
 
 ### Callers without a hybrid offer
 
-The field `callerEvidence` of the summary names the callers that enforcement would cut off, for 24 hours after their last handshake. The time `since` tells you from when the list is complete.
+The field `callerEvidence` of the summary names the callers that enforcement would cut off, for 24 hours after their last handshake. The time `since` tells you from when the list is complete. The field `lastGap` has the last time at which telemetry was missing, and `unobservedNodes` names the nodes from which it is missing now.
 A policy that rejects classical callers waits for a full period without one. See [Callers that cannot use a hybrid group](rollout.md#callers-that-cannot-use-a-hybrid-group).
 
 ### Outbound connections

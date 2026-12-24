@@ -84,11 +84,17 @@ A status that did not change needs no write.
 
 ## Caller evidence
 
-The gate before an enforced stage asks whether a caller would lose its connection. The absence of a caller proves something only when the engine watched for long enough. The status therefore holds three facts:
+The gate before an enforced stage asks whether a caller would lose its connection. The absence of a caller proves something only when the engine watched for long enough. The status therefore holds five facts:
 
 - The callers without a hybrid offer, each with the time of its last handshake. A caller leaves the list one period after it.
 - The time since when the list is complete.
 - The last handshake of a caller that did not fit. An attacker can fill the list from many addresses, and the policy then waits. The other error would cut off a client.
+- The nodes of the workload that do not report.
+- The time of the last gap. The operator reads it from the summary of the canary Deployment too. That workload is new, so its start time proves nothing.
+
+The engine follows the end of the last window of each node. Each batch names its window, so one comparison finds every way to lose a batch: a full buffer, a broken stream, a stopped probe, a rejected batch. A difference of more than 2 minutes is a gap.
+The probe counts in `lost_handshakes` the events that can hide a handshake and name no workload. Any such event is a gap for all workloads with a pod on the node. A lost capture chunk is not in this count, because the connection then has no offer and counts as a classical caller. A connection with an unknown outcome also counts as a caller, unless its offer has a hybrid group.
+The evidence starts again when a gap begins and when it ends. Between the two, the status does not change, so an outage does not cause a write for each workload in each round.
 
 A new caller is written at once, as a mark is. When the previous leader renewed the Lease less than 2 minutes ago, a new leader keeps the start time. After a longer gap, the evidence starts again.
 The probes keep the flows of 30 seconds while no leader listens. A longer handover below the limit can thus lose a caller that connected only in this time.

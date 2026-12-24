@@ -115,7 +115,7 @@ A stopped rollout makes no metric. A policy that waits for evidence is a normal 
 
 ### Blind spots
 
-A dashboard that shows no classical traffic is only as good as the sensor behind it. These alerts tell you when the sensor lost data.
+A dashboard that shows no classical traffic is only as good as the sensor behind it. These alerts tell you when the sensor lost data. A lost event that can hide a handshake also starts the [evidence before enforcement](../concepts/rollout.md#callers-that-cannot-use-a-hybrid-group) again.
 
 ```yaml
   - alert: ValenceProbeLosesEvents

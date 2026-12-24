@@ -260,21 +260,31 @@ fn evidence_json(e: &CallerEvidence, period: Secs) -> Value {
     if e.omitted > 0 {
         v["omittedLastSeen"] = time(e.omitted);
     }
+    if e.gap > 0 {
+        v["lastGap"] = time(e.gap);
+    }
+    if !e.unobserved.is_empty() {
+        v["unobservedNodes"] = json!(e.unobserved[..e.unobserved.len().min(MAX_NODES)]);
+    }
     v
 }
 
-/// Reads `callerEvidence` back. `complete` is false when no engine watched for some time, and the
-/// evidence then starts again at `now`. The callers of the status still count.
+/// Reads `callerEvidence` back. `complete` is false when no engine watched for some time. Then, and
+/// when a node was silent, the evidence starts again at `now`. The callers of the status still count.
 pub fn evidence(status: &Value, complete: bool, now: Secs) -> Option<CallerEvidence> {
     let v = &status["callerEvidence"];
     let since = seconds(&v["since"])?;
     // The previous engine forgot what is older than its own period.
     let kept = now.saturating_sub(v["periodSeconds"].as_u64()?);
     let mut e = CallerEvidence {
-        since: if complete { since.max(kept) } else { now },
+        since: since.max(kept),
         omitted: seconds(&v["omittedLastSeen"]).unwrap_or(0),
+        gap: seconds(&v["lastGap"]).unwrap_or(0),
         ..CallerEvidence::default()
     };
+    if !complete || v["unobservedNodes"].is_array() {
+        e.restart(now);
+    }
     for (k, (handshakes, last)) in peers(&v["callers"]) {
         e.callers.add(k, handshakes, last);
     }
@@ -329,12 +339,14 @@ pub fn pending_marks(status: &Value) -> Vec<(EdgeKey, Mark)> {
 
 /// Drops node names, then destinations, times and callers, until the status fits. Ratchet marks
 /// stay.
-/// `callerEvidence` records that a caller is missing. One node name stays in each list, so a failed or missing self-test still blocks the `KernelGuard` check.
+/// `callerEvidence` records that a caller is missing. One node name stays in each list, because a
+/// list with one node blocks the same check as a full one.
 fn bound(st: &mut Value) {
     let size = |st: &Value| serde_json::to_vec(st).map_or(0, |b| b.len());
     for (path, keep) in [
         ("/kernelGuard/unreportedNodes", 1),
         ("/kernelGuard/failedNodes", 1),
+        ("/callerEvidence/unobservedNodes", 1),
         ("/topClassicalDestinations", 0),
         ("/topBlockingLegacyCallers", 0),
     ] {
@@ -418,6 +430,7 @@ impl Written {
             e["since"],
             e["callers"].as_array().map(Vec::len),
             e["omittedLastSeen"].is_string(),
+            e["unobservedNodes"].is_array(),
         ]);
         let urgent = [
             &st["latestCbomDigest"],

@@ -46,7 +46,7 @@ The condition message gives the names and the numbers for your case.
 | `InsufficientCanarySamples` | True | The canary does not yet have enough fresh handshakes to pass. | Send traffic to the workload, or wait. |
 | `NoHybridCallers` | True | No caller made a hybrid handshake with the canary. | Send a hybrid handshake, for example with `openssl s_client -groups X25519MLKEM768`. Or set `downgradeProtection.mode` to `AuditAndAlert`, or accept classical callers. |
 | `HybridNotNegotiated` | True | Callers offered hybrid groups, but no handshake used one. | Configure the TLS library of the workload for a hybrid group. |
-| `ClassicalCallersBlockEnforcement` | True | Enforcement would cut off callers that offer no hybrid group, or the evidence covers less than its period of 24 hours. The message has the earliest end of the wait. | Upgrade the callers, or wait. With `ProxyReject`, you can add `downgradeProtection.exemptions`. Or set `valence.isochore.github.io/accept-classical-callers` to `status.stageGeneration`. |
+| `ClassicalCallersBlockEnforcement` | True | Enforcement would cut off callers that offer no hybrid group, or the evidence covers less than its period of 24 hours, or a node does not report. The message has the earliest end of the wait. | Upgrade the callers, or wait. With `ProxyReject`, you can add `downgradeProtection.exemptions`. Or set `valence.isochore.github.io/accept-classical-callers` to `status.stageGeneration`. |
 | `CanaryPodsNotInjected` | True | Canary pods started without the pod webhook. | Make sure that the operator runs. Then delete those pods. |
 | `PodsNotGuarded` | True | The kernel guard does not cover some pods. | Restart the workload. |
 | `ProxyProtocolListener` | True | The listener uses the PROXY protocol. | Turn off the PROXY protocol. To keep the client address, use `externalTrafficPolicy: Local`. |
@@ -115,6 +115,7 @@ This condition can also have a reason of `TrustBundlePublished`, if publication 
 | Reason | Status | What happened | What you do |
 |---|---|---|---|
 | `NoTelemetry` | Unknown | No server handshakes are reported yet. | Send traffic. Make sure that the probe runs. |
+| `NodesNotObserved` | Unknown | No caller without a hybrid group is known, but the probe of a node with a pod of the workload does not report. | Make sure that `valence-probe` runs on the nodes in the message. |
 | `None` | False | Each caller since the start of the evidence offers a hybrid group. | Nothing. |
 | `CutOffByEnforcement` | True | Some callers of the last 24 hours offer no hybrid group, and the enforced stages will cut them off. | Upgrade the callers before enforcement. |
 | `Observed` | True | Some callers of the last 24 hours offer no hybrid group. `AuditAndAlert` continues to serve them. | Upgrade the callers. |
