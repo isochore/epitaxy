@@ -326,6 +326,17 @@ func TestRotationWithoutInjection(t *testing.T) {
 			t.Fatal(err)
 		}
 		issuers.set(issuerCA, ca)
+		// The operator selects the key algorithm from this Secret.
+		eventually(t, 30*time.Second, func() error {
+			var sec corev1.Secret
+			if err := admin.Get(ctx, client.ObjectKey{Namespace: admission.Namespace, Name: issuerCA}, &sec); err != nil {
+				return err
+			}
+			if got := commonNames(t, sec.Data["tls.crt"]); got != name {
+				return fmt.Errorf("the Secret of the CA holds %s", got)
+			}
+			return nil
+		})
 	}
 	issue("internal-ca-3")
 	startOperator(t, opts{})
