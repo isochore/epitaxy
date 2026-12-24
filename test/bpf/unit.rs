@@ -1004,18 +1004,21 @@ fn kernel_guard(r: &mut Rig) -> T {
     Ok(())
 }
 
+/// Client segments as stream offset and bytes.
+type Segments = Vec<(u32, Vec<u8>)>;
+
 /// What arrives from the client must not decide the guard: TCP can split it, reorder it, or
 /// drop a segment that the program already saw.
 fn guard_client_segments(r: &mut Rig) -> T {
     let hello = ch(300);
     let end = hello.len() as u32;
-    let mut cases: Vec<(String, Vec<(u32, Vec<u8>)>)> = (1..=5)
+    let mut cases: Vec<(String, Segments)> = (1..=5)
         .map(|n| {
             let parts = vec![(0, hello[..n].to_vec()), (n as u32, hello[n..].to_vec())];
             (format!("split after {n}"), parts)
         })
         .collect();
-    let mut add = |name: &str, parts: Vec<(u32, Vec<u8>)>| cases.push((name.to_owned(), parts));
+    let mut add = |name: &str, parts: Segments| cases.push((name.to_owned(), parts));
     add("nothing", vec![]);
     add(
         "one byte per segment",
