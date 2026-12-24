@@ -94,7 +94,7 @@ The next section does this for the quickstart.
 
 Do this when all clients can verify an ML-DSA certificate. It needs Kubernetes 1.37, and both ML-DSA feature gates of cert-manager.
 
-1. Give the clients the new trust anchors. Each client pod mounts the `ClusterTrustBundle` of the policy by a label. The bundle does not exist yet, so set `optional`.
+1. Give the clients the new trust anchors. Each client pod mounts the `ClusterTrustBundle` of the policy by the namespace of the policy. The bundle does not exist yet, so set `optional`.
 
    ```yaml
          volumes:
@@ -104,7 +104,7 @@ Do this when all clients can verify an ML-DSA certificate. It needs Kubernetes 1
              - configMap: {name: classical-ca, items: [{key: ca.crt, path: classical.crt}]}
              - clusterTrustBundle:
                  signerName: valence.yukiku.me/workload
-                 labelSelector: {matchLabels: {valence.yukiku.me/trust: shop}}
+                 labelSelector: {matchLabels: {valence.yukiku.me/policy-namespace: shop}}
                  path: pqc.crt
                  optional: true
    ```
@@ -125,7 +125,7 @@ Do this when all clients can verify an ML-DSA certificate. It needs Kubernetes 1
    kubectl -n shop get cryptomigrationpolicy shop -w
    ```
 
-   When your policy has the mode `ValenceCsiEphemeral` already, do not delete it. Set `certificateStrategy`, `targetSignatureAlgorithm`, `pqcIssuerRef` and `trustBundleSelector` in it. It then continues from `HybridEnforced`.
+   When your policy has the mode `ValenceCsiEphemeral` already, do not delete it. Set `certificateStrategy`, `targetSignatureAlgorithm` and `pqcIssuerRef` in it. It then continues from `HybridEnforced`.
 
    The stages after `HybridEnforced` are `TrustSync`, `PurePQCCanary` and `PurePQCEnforced`. In `TrustSync`, the policy waits for the callers and for the kubelets. This takes two to three minutes, because the kubelet reads a new bundle only from time to time. At the end of the stage, these commands show the bundle and this message:
 
@@ -297,6 +297,32 @@ It needs Kubernetes 1.37 and `ReplicaCanary`. ML-DSA keys need Kubernetes 1.38 a
    Each pod has one request with the signer `valence.yukiku.me/workload` and the state `Issued`.
 
 The certificate chain has an intermediate CA of Valence below your `ClusterIssuer`. Clients need only the CA of the issuer.
+
+### Trust another namespace
+
+The file `ca.crt` in the volume has the CAs of the policies in the same namespace only. When your pod calls a server in another namespace, for example `payments`, add a volume to the pod:
+
+```yaml
+volumes:
+- name: payments-ca
+  projected:
+    sources:
+    - clusterTrustBundle:
+        signerName: valence.yukiku.me/workload
+        labelSelector: {matchLabels: {valence.yukiku.me/policy-namespace: payments}}
+        path: ca.crt
+        optional: true
+```
+
+Mount it at a path of its own, and let the application read this file too. An application that can read only one CA file can select more than one namespace with an expression:
+
+```yaml
+labelSelector:
+  matchExpressions:
+  - {key: valence.yukiku.me/policy-namespace, operator: In, values: [shop, payments]}
+```
+
+A CA is not limited to the names of its namespace. Select only namespaces whose policy authors you trust.
 
 ## Go back
 

@@ -146,9 +146,11 @@ type CredentialBindingsSpec struct {
 	// +optional
 	// +kubebuilder:default="valence.yukiku.me/workload"
 	PodCertificateSignerName string `json:"podCertificateSignerName,omitempty"`
-	// Labels that the operator puts on the ClusterTrustBundle of the policy. Callers select the bundle by these
-	// labels. TrustSync uses them to find the callers that already trust the post-quantum CA.
+	// Labels of the bundles of other publishers, for example SPIRE. TrustSync accepts a caller of such a bundle when
+	// it contains the post-quantum CA. The operator also copies matchLabels to the ClusterTrustBundle of the policy.
+	// Callers must select that bundle by the label valence.yukiku.me/policy-namespace, which only the operator sets.
 	// +optional
+	// +kubebuilder:validation:XValidation:rule="!(has(self.matchLabels) && 'valence.yukiku.me/policy-namespace' in self.matchLabels) && !(has(self.matchExpressions) && self.matchExpressions.exists(e, e.key == 'valence.yukiku.me/policy-namespace'))",message="only the operator sets the label valence.yukiku.me/policy-namespace"
 	TrustBundleSelector *metav1.LabelSelector `json:"trustBundleSelector,omitempty"`
 	// A pointer, because false is valid and differs from the default.
 

@@ -90,7 +90,7 @@ This condition can also have a reason of `TrustBundlePublished`, if publication 
 |---|---|---|---|
 | `AnchorUnavailable` | Unknown | The post-quantum test certificate has no CA yet. | Examine `PreFlightCertificateIssuance`. |
 | `CallersUnknown` | Unknown | The `LiveCBOM` of the workload is not available. | Make sure that valence-apiserver and the CBOM engine run. |
-| `CallersUnsynced` | False | Some callers do not trust the new anchors. They are in `status.unsyncedTrustCallers`. | Project the `ClusterTrustBundle` into the callers, with labels that match `trustBundleSelector`. SPIRE callers use the `csi.spiffe.io` volume. For other methods, set `valence.yukiku.me/trust-synced` on the pod. |
+| `CallersUnsynced` | False | Some callers do not trust the new anchors. They are in `status.unsyncedTrustCallers`. | Project the `ClusterTrustBundle` into the callers, by its name or by the signer and the label `valence.yukiku.me/policy-namespace`. The operator does not accept a projection by other labels only. SPIRE callers use the `csi.spiffe.io` volume, and `trustBundleSelector` must match the bundle of SPIRE. For other methods, set `valence.yukiku.me/trust-synced` on the pod. |
 | `WaitingForKubelet` | Unknown | The callers select the anchors, and the kubelets did not write them yet. | Wait. |
 | `Synced` | True | All in-cluster callers have the anchors. | Nothing. |
 

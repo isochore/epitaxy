@@ -67,7 +67,7 @@ spec:
           - configMap: {name: classical-ca, items: [{key: ca.crt, path: classical.crt}]}
           - clusterTrustBundle:
               signerName: valence.yukiku.me/workload
-              labelSelector: {matchLabels: {valence.yukiku.me/trust: composite}}
+              labelSelector: {matchLabels: {valence.yukiku.me/policy-namespace: composite}}
               path: pqc.crt
               optional: true
 ---
@@ -83,7 +83,6 @@ spec:
     deliveryMode: ValenceCsiEphemeral
     classicalFallbackIssuerRef: {name: classical-ca, kind: ClusterIssuer, group: cert-manager.io}
     pqcIssuerRef: {name: composite, kind: ReferenceClusterIssuer, group: reference-ca.valence.yukiku.me}
-    trustBundleSelector: {matchLabels: {valence.yukiku.me/trust: composite}}
   rolloutStrategy:
     executionMode: ReplicaCanary
     canaryStepsPercent: [50]

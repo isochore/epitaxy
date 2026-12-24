@@ -168,7 +168,7 @@ func (h *Pods) Mutate(pod *corev1.Pod, p *v1alpha1.CryptoMigrationPolicy) {
 			break
 		}
 		keyType, ok := h.keyType(p, pl, canary)
-		addPodCertificate(pod, p.Spec.CredentialBindings.PodCertificateSignerName, keyType)
+		addPodCertificate(pod, p.Namespace, p.Spec.CredentialBindings.PodCertificateSignerName, keyType)
 		if !ok {
 			// The canary would prove a classical certificate. Without the annotation, the rollout holds.
 			return
@@ -276,7 +276,7 @@ func addCSIVolume(pod *corev1.Pod, mode, policy, mountPath string) {
 	mountAll(pod, mountPath, mode == "files")
 }
 
-func addPodCertificate(pod *corev1.Pod, signer, keyType string) {
+func addPodCertificate(pod *corev1.Pod, policyNamespace, signer, keyType string) {
 	for _, v := range pod.Spec.Volumes {
 		if v.Projected == nil {
 			continue
@@ -290,11 +290,16 @@ func addPodCertificate(pod *corev1.Pod, signer, keyType string) {
 	if hasVolume(pod, volCredentials) {
 		return
 	}
+	// The administrator of another signer controls all its bundles. The bundles of Valence come from all tenants.
+	trust := &metav1.LabelSelector{}
+	if signer == rollout.SignerName {
+		trust.MatchLabels = map[string]string{rollout.LabelPolicyNamespace: policyNamespace}
+	}
 	pod.Spec.Volumes = append(pod.Spec.Volumes, corev1.Volume{Name: volCredentials, VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{
 		Sources: []corev1.VolumeProjection{
 			{PodCertificate: &corev1.PodCertificateProjection{SignerName: signer, KeyType: keyType, KeyPath: "tls.key", CertificateChainPath: "tls.crt"}},
-			// The signer-linked bundles of the signer; optional, so the pod starts before the first bundle exists.
-			{ClusterTrustBundle: &corev1.ClusterTrustBundleProjection{SignerName: &signer, LabelSelector: &metav1.LabelSelector{}, Path: "ca.crt", Optional: ptr.To(true)}},
+			// Optional, so the pod starts before the first bundle exists.
+			{ClusterTrustBundle: &corev1.ClusterTrustBundleProjection{SignerName: &signer, LabelSelector: trust, Path: "ca.crt", Optional: ptr.To(true)}},
 		},
 	}}})
 	mountAll(pod, CredentialsMountPath, true)

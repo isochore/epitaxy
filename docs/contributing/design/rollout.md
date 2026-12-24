@@ -262,8 +262,8 @@ The canary chain has other keys, derived with HKDF-SHA256 from the ring. A clien
 
 A server must not present a certificate that a caller cannot verify. The callers come from the document of the workload, and each caller needs one proof:
 
-- Its pod projects a `ClusterTrustBundle` that contains the new anchor.
-- It mounts the SPIRE volume, and the bundle that SPIRE publishes contains the anchor.
+- Its pod projects a `ClusterTrustBundle` that contains the new anchor. For a bundle of Valence, the projection must name the bundle or require the label `valence.yukiku.me/policy-namespace`. A policy author controls the other labels, so a projection by them could trust the CA of another tenant.
+- It mounts the SPIRE volume, and the bundle that SPIRE publishes contains the anchor. A bundle of Valence is no proof here, because SPIRE does not read it.
 - A person set `valence.yukiku.me/trust-synced` with the digest of the bundle.
 
 The kubelet updates a projected volume at its next pod sync. The stage waits for 2 minutes after the publication, because no API shows the content of a volume.

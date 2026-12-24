@@ -89,6 +89,7 @@ Read the condition `TargetResolved` first, then `Conflict`, then the conditions 
 | `PreFlightCertificateIssuance`, `IssuerMissing` | `classicalFallbackIssuerRef` or `pqcIssuerRef` is not set | Set it, or keep your certificate with `deliveryMode: ExistingCertificate` |
 | `PreFlightCertificateIssuance`, `IssuanceFailed` | The issuer rejects the request | The message has the answer of the issuer. For ML-DSA, check both cert-manager gates |
 | `TrustSynced` stays `CallersUnsynced`, although the client has the bundle volume | Another pod with the same service account has no such volume. This can be a pod of the target | Give the client its own service account, or mount the bundle in each pod of the account. The old identity stays in the CBOM for 24 hours after its last connection, and counts while other pods use it |
+| `TrustSynced` stays `CallersUnsynced`, and the client selects the bundle by a label of your own | A policy author of another namespace can set the same label, so the operator does not accept it | Select the label `valence.yukiku.me/policy-namespace` with the namespace of the policy |
 | `PreFlightPathMss`, `NoTelemetry` | The workload has no traffic | Send traffic |
 | `PreFlightPathMss`, `PathMssBelowMinimum` | A tunnel or a VPN makes the packets small | Correct the MTU. Do not skip this check: the large handshake can fail there |
 | `PreFlightCredentialReload`, `CredentialNotReloaded` | The application reads its certificate only at its start | Add a reload to the application. A certificate lives 24 hours |

@@ -212,12 +212,15 @@ func testSigner(t *testing.T, op client.Client) {
 		// The chain verifies against the signer-linked ClusterTrustBundle.
 		name := podcert.IntermediateName("classical", &v1alpha1.ExternalIssuerReference{Name: pcrIssuer, Kind: "ClusterIssuer"}, "ECDSA-P256")
 		var ctb certificatesv1.ClusterTrustBundle
-		if err := admin.Get(ctx, client.ObjectKey{Name: "valence.yukiku.me:workload:" + name}, &ctb); err != nil {
+		if err := admin.Get(ctx, client.ObjectKey{Name: "valence.yukiku.me:workload:" + appNS + "." + name}, &ctb); err != nil {
 			t.Fatal(err)
 		}
 		roots, inter := x509.NewCertPool(), x509.NewCertPool()
 		if ctb.Spec.SignerName != podcert.SignerName || !roots.AppendCertsFromPEM([]byte(ctb.Spec.TrustBundle)) {
 			t.Fatalf("ClusterTrustBundle %+v", ctb.Spec)
+		}
+		if o := ctb.OwnerReferences; ctb.Labels["valence.yukiku.me/policy-namespace"] != appNS || len(o) != 1 || o[0].Kind != "Namespace" || o[0].Name != appNS {
+			t.Fatalf("labels %v, owners %+v, want namespace %s", ctb.Labels, o, appNS)
 		}
 		inter.AddCert(chain[1])
 		if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, Intermediates: inter, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}); err != nil {
@@ -263,7 +266,7 @@ func testSigner(t *testing.T, op client.Client) {
 			t.Fatalf("conditions %+v, want Issued", pcr.Status.Conditions)
 		}
 		var ctb certificatesv1.ClusterTrustBundle
-		if err := admin.Get(ctx, client.ObjectKey{Name: "valence.yukiku.me:workload:" + name}, &ctb); err != nil {
+		if err := admin.Get(ctx, client.ObjectKey{Name: "valence.yukiku.me:workload:" + appNS + "." + name}, &ctb); err != nil {
 			t.Fatal(err)
 		}
 		for _, ca := range []*testenv.CA{caP, root2} {

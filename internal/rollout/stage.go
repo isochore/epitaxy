@@ -65,6 +65,9 @@ const (
 	AnnotationReplicaMove = "valence.yukiku.me/replica-move"
 	LabelCohort           = "valence.yukiku.me/cohort"
 	LabelCanaryOf         = "valence.yukiku.me/canary-of"
+	// LabelPolicyNamespace is the namespace of the policy on each ClusterTrustBundle of SignerName. All tenants
+	// share this signer, so only this label separates the CAs that a pod trusts. The CRD reserves the key.
+	LabelPolicyNamespace = "valence.yukiku.me/policy-namespace"
 )
 
 // Condition types other than the PreFlight<Name> checks.

@@ -283,6 +283,14 @@ func TestCryptoMigrationPolicySpecRejects(t *testing.T) {
 			p.Spec.TargetProfile.CertificateStrategy = "ClassicalCertWithHybridKEM"
 			p.Spec.CredentialBindings.DeliveryMode = "ExistingCertificate"
 		}, "ExistingCertificate uses no issuer"},
+		{"reserved label in trustBundleSelector", func(p *v1alpha1.CryptoMigrationPolicy) {
+			p.Spec.CredentialBindings.TrustBundleSelector = &metav1.LabelSelector{MatchLabels: map[string]string{"valence.yukiku.me/policy-namespace": "shop"}}
+		}, "only the operator sets the label valence.yukiku.me/policy-namespace"},
+		{"reserved label in an expression of trustBundleSelector", func(p *v1alpha1.CryptoMigrationPolicy) {
+			p.Spec.CredentialBindings.TrustBundleSelector = &metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{
+				{Key: "valence.yukiku.me/policy-namespace", Operator: metav1.LabelSelectorOpExists},
+			}}
+		}, "only the operator sets the label valence.yukiku.me/policy-namespace"},
 		{
 			"alert cap above handshake cap", ro(func(r *v1alpha1.CanaryRolloutSpec) { r.CallerPrefixAlertCap = 51 }),
 			"callerPrefixAlertCap must not exceed callerPrefixHandshakeCap",

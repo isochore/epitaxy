@@ -97,7 +97,7 @@ spec:
           keyType: ECDSAP256
           credentialBundlePath: bundle.pem
 ---
-# Another pod that projects the signer-linked ClusterTrustBundles.
+# Another pod that projects the signer-linked ClusterTrustBundles of the namespace.
 apiVersion: v1
 kind: Pod
 metadata:
@@ -116,5 +116,5 @@ spec:
       sources:
       - clusterTrustBundle:
           signerName: valence.yukiku.me/workload
-          labelSelector: {}
+          labelSelector: {matchLabels: {valence.yukiku.me/policy-namespace: pki}}
           path: ca.crt

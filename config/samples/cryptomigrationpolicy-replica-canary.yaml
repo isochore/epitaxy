@@ -24,9 +24,6 @@ spec:
       name: ecdsa-p256-ca
       kind: Issuer
       group: cert-manager.io
-    trustBundleSelector:
-      matchLabels:
-        valence.yukiku.me/trust: ledger
   rolloutStrategy:
     executionMode: ReplicaCanary
   downgradeProtection:

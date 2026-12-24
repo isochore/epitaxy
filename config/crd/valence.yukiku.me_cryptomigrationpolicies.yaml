@@ -122,8 +122,9 @@ spec:
                     type: string
                   trustBundleSelector:
                     description: |-
-                      Labels that the operator puts on the ClusterTrustBundle of the policy. Callers select the bundle by these
-                      labels. TrustSync uses them to find the callers that already trust the post-quantum CA.
+                      Labels of the bundles of other publishers, for example SPIRE. TrustSync accepts a caller of such a bundle when
+                      it contains the post-quantum CA. The operator also copies matchLabels to the ClusterTrustBundle of the policy.
+                      Callers must select that bundle by the label valence.yukiku.me/policy-namespace, which only the operator sets.
                     properties:
                       matchExpressions:
                         description: matchExpressions is a list of label selector
@@ -168,6 +169,11 @@ spec:
                         type: object
                     type: object
                     x-kubernetes-map-type: atomic
+                    x-kubernetes-validations:
+                    - message: only the operator sets the label valence.yukiku.me/policy-namespace
+                      rule: '!(has(self.matchLabels) && ''valence.yukiku.me/policy-namespace''
+                        in self.matchLabels) && !(has(self.matchExpressions) && self.matchExpressions.exists(e,
+                        e.key == ''valence.yukiku.me/policy-namespace''))'
                 type: object
                 x-kubernetes-validations:
                 - message: ExistingCertificate uses no issuer and no trustBundleSelector

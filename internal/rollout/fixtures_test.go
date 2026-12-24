@@ -69,6 +69,22 @@ func summaries(t *testing.T, ns, name string, callers ...string) {
 	create(t, lc)
 }
 
+// projectingPod is a caller with a projected ClusterTrustBundle.
+func projectingPod(ns string, ref corev1.ClusterTrustBundleProjection) *corev1.Pod {
+	ref.Path = "ca.pem"
+	return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "projected"}, Spec: corev1.PodSpec{Containers: container(), Volumes: []corev1.Volume{{
+		Name: "trust", VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{Sources: []corev1.VolumeProjection{{ClusterTrustBundle: &ref}}}},
+	}}}}
+}
+
+// spireBundle is the bundle with the new root that the SPIRE k8s_clustertrustbundle BundlePublisher writes.
+func spireBundle(ns string) *certificatesv1.ClusterTrustBundle {
+	return &certificatesv1.ClusterTrustBundle{
+		ObjectMeta: metav1.ObjectMeta{Name: "spire-" + ns, Labels: map[string]string{"valence.yukiku.me/trust": ns}},
+		Spec:       certificatesv1.ClusterTrustBundleSpec{TrustBundle: string(kube.Issuers["pqc-ca"].PEM)},
+	}
+}
+
 // callerPods creates callers of the workload with each kind of TrustSync
 // evidence, and one caller without evidence. It returns that caller.
 func callerPods(t *testing.T, ns string) []string {
@@ -79,14 +95,9 @@ func callerPods(t *testing.T, ns string) []string {
 			ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "annotated", Annotations: map[string]string{rollout.AnnotationTrustSynced: rollout.BundleDigest(pqc.PEM)}},
 			Spec:       corev1.PodSpec{Containers: container()},
 		},
-		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "projected"}, Spec: corev1.PodSpec{Containers: container(), Volumes: []corev1.Volume{{
-			Name: "trust", VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{Sources: []corev1.VolumeProjection{{
-				ClusterTrustBundle: &corev1.ClusterTrustBundleProjection{
-					SignerName: ptr.To("valence.yukiku.me/workload"), Path: "ca.pem",
-					LabelSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"valence.yukiku.me/trust": ns}},
-				},
-			}}}},
-		}}}},
+		projectingPod(ns, corev1.ClusterTrustBundleProjection{
+			SignerName: ptr.To("valence.yukiku.me/workload"), LabelSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"valence.yukiku.me/policy-namespace": ns}},
+		}),
 		&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "spire-client"}},
 		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "spire"}, Spec: corev1.PodSpec{
 			Containers: container(), ServiceAccountName: "spire-client",
@@ -94,12 +105,7 @@ func callerPods(t *testing.T, ns string) []string {
 		}},
 		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "late"}, Spec: corev1.PodSpec{Containers: container()}},
 	)
-	// The SPIRE k8s_clustertrustbundle BundlePublisher writes a bundle with the new root.
-	spire := &certificatesv1.ClusterTrustBundle{
-		ObjectMeta: metav1.ObjectMeta{Name: "spire-" + ns, Labels: map[string]string{"valence.yukiku.me/trust": ns}},
-		Spec:       certificatesv1.ClusterTrustBundleSpec{TrustBundle: string(pqc.PEM)},
-	}
-	create(t, spire)
+	create(t, spireBundle(ns))
 	return []string{ns + "/annotated", ns + "/projected", "spiffe://cluster.local/ns/" + ns + "/sa/spire-client", ns + "/late", "203.0.113.0/24"}
 }
 

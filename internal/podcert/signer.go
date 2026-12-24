@@ -36,6 +36,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	certificatesv1ac "k8s.io/client-go/applyconfigurations/certificates/v1"
+	metav1ac "k8s.io/client-go/applyconfigurations/meta/v1"
 	"k8s.io/utils/clock"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
@@ -56,7 +57,7 @@ import (
 // +kubebuilder:rbac:groups=cert-manager.io,namespace=valence-system,resources=certificates,verbs=get;create
 
 const (
-	SignerName       = "valence.yukiku.me/workload"
+	SignerName       = rollout.SignerName
 	namespace        = "valence-system"
 	maxLifetime      = 86400 * time.Second
 	minLifetime      = 3600 * time.Second
@@ -316,17 +317,22 @@ func (s *Signer) intermediate(ctx context.Context, p *v1alpha1.CryptoMigrationPo
 	if len(root) == 0 {
 		root = sec.Data["tls.crt"]
 	}
-	if err := s.publish(ctx, name, slot, root); err != nil {
+	if err := s.publish(ctx, p.Namespace, name, slot, root); err != nil {
 		return nil, err
 	}
 	return ca, nil
 }
 
 // publish writes root into the signer-linked ClusterTrustBundle of the
-// intermediate. After a root change, the old root stays until every leaf under
-// it is expired, because running pods still present those leaves.
-func (s *Signer) publish(ctx context.Context, name, slot string, root []byte) error {
-	name = "valence.yukiku.me:workload:" + name
+// intermediate for the policy namespace ns: the pods of a tenant must not trust the
+// issuer that another tenant selects. After a root change, the old root stays until every
+// leaf under it is expired, because running pods still present those leaves.
+func (s *Signer) publish(ctx context.Context, ns, name, slot string, root []byte) error {
+	name = "valence.yukiku.me:workload:" + ns + "." + name
+	var owner corev1.Namespace
+	if err := s.APIReader.Get(ctx, client.ObjectKey{Name: ns}, &owner); err != nil {
+		return fmt.Errorf("get Namespace %s: %w", ns, err)
+	}
 	var got certificatesv1.ClusterTrustBundle
 	if err := s.APIReader.Get(ctx, client.ObjectKey{Name: name}, &got); client.IgnoreNotFound(err) != nil {
 		return fmt.Errorf("get ClusterTrustBundle %s: %w", name, err)
@@ -344,7 +350,8 @@ func (s *Signer) publish(ctx context.Context, name, slot string, root []byte) er
 	if len(old) > 0 {
 		ann[annotationOldRoots], ann[annotationOldRootsUntil] = string(old), until
 	}
-	ctb := certificatesv1ac.ClusterTrustBundle(name).WithLabels(map[string]string{"valence.yukiku.me/slot": slot}).WithAnnotations(ann).
+	ctb := certificatesv1ac.ClusterTrustBundle(name).WithLabels(map[string]string{"valence.yukiku.me/slot": slot, rollout.LabelPolicyNamespace: ns}).
+		WithOwnerReferences(metav1ac.OwnerReference().WithAPIVersion("v1").WithKind("Namespace").WithName(ns).WithUID(owner.UID)).WithAnnotations(ann).
 		WithSpec(certificatesv1ac.ClusterTrustBundleSpec().WithSignerName(SignerName).WithTrustBundle(string(admission.Union(root, old))))
 	if err := s.Client.Apply(ctx, ctb, fieldOwner, client.ForceOwnership); err != nil {
 		return fmt.Errorf("apply ClusterTrustBundle %s: %w", name, err)

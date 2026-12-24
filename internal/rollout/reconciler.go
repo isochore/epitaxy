@@ -565,7 +565,8 @@ func (r *Reconciler) trustSync(ctx context.Context, p *v1alpha1.CryptoMigrationP
 		return false, err
 	}
 	if len(st.UnsyncedTrustCallers) > 0 {
-		set(metav1.ConditionFalse, "CallersUnsynced", fmt.Sprintf("%d callers lack the PQC trust anchors", len(st.UnsyncedTrustCallers)))
+		set(metav1.ConditionFalse, "CallersUnsynced", fmt.Sprintf("%d callers lack the PQC trust anchors; "+
+			"project ClusterTrustBundle %s by name, or by signerName with the label %s: %s", len(st.UnsyncedTrustCallers), TrustBundleName(p), LabelPolicyNamespace, p.Namespace))
 		return false, nil
 	}
 	if c := meta.FindStatusCondition(st.Conditions, CondTrustPublished); now.Sub(c.LastTransitionTime.Time) < trustPropagation {

@@ -29,6 +29,7 @@ Do not change these keys.
 | `valence.yukiku.me/slot` | annotation | operator | `CertificateRequest` | The credential slot. |
 | `valence.yukiku.me/slot` | label | operator | `ClusterTrustBundle` | The credential slot. |
 | `valence.yukiku.me/pod-uid` | annotation | operator | `CertificateRequest` | The UID of the pod that the certificate is for. |
+| `valence.yukiku.me/policy-namespace` | label | operator | `ClusterTrustBundle` | The namespace of the policy. Callers select the bundles by it. |
 | `valence.yukiku.me/current-root` | annotation | operator | `ClusterTrustBundle` | The current root certificate. |
 | `valence.yukiku.me/previous-roots` | annotation | operator | `ClusterTrustBundle` | Roots that stay in the bundle after a root change. |
 | `valence.yukiku.me/previous-roots-until` | annotation | operator | `ClusterTrustBundle` | The time (RFC 3339) when the operator removes the previous roots. |

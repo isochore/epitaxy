@@ -613,7 +613,19 @@ func testDeliveryVolumes(t *testing.T, op client.Client) {
 			}
 			if ctb := src[1].ClusterTrustBundle; ctb == nil || *ctb.SignerName != "valence.yukiku.me/workload" || ctb.Path != "ca.crt" || !*ctb.Optional {
 				t.Fatalf("%s: clusterTrustBundle %+v", cohort, src[1].ClusterTrustBundle)
+			} else if want := (&metav1.LabelSelector{MatchLabels: map[string]string{"valence.yukiku.me/policy-namespace": appNS}}); !cmp.Equal(ctb.LabelSelector, want) {
+				t.Fatalf("%s: the pod trusts the bundles of other tenants: selector %+v", cohort, ctb.LabelSelector)
 			}
+		}
+	})
+	t.Run("ControlPlanePodCertificateRequest with another signer", func(t *testing.T) {
+		pod := &corev1.Pod{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "app"}}}}
+		p := &v1alpha1.CryptoMigrationPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: appNS, Name: "other-signer"}}
+		p.Spec.CredentialBindings = v1alpha1.CredentialBindingsSpec{DeliveryMode: rollout.PCR, PodCertificateSignerName: "example.com/ca"}
+		(&admission.Pods{Clock: clock.RealClock{}, PodCertificates: true}).Mutate(pod, p)
+		ctb := pod.Spec.Volumes[0].Projected.Sources[1].ClusterTrustBundle
+		if *ctb.SignerName != "example.com/ca" || !cmp.Equal(ctb.LabelSelector, &metav1.LabelSelector{}) {
+			t.Fatalf("clusterTrustBundle %+v, want all bundles of the signer", ctb)
 		}
 	})
 }

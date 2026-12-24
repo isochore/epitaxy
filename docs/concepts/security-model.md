@@ -47,6 +47,7 @@ For an agent, the operator answers a signing request only when:
 | An active attacker removes the hybrid group from a handshake | TLS 1.3 protects the negotiation. Valence reports a weaker connection, and can reject it | In `AuditAndAlert`, the connection works |
 | Larger handshakes break clients | PreFlight checks, canary steps, two breakers | Clients that never connect during the canary |
 | Tokens signed with RS256 after TLS is migrated | Reports the token algorithm in the CBOM and in the signature level | Valence does not change tokens |
+| A policy author publishes a CA for the clients of another namespace | The operator sets the namespace of the policy on each trust bundle, and the projections of Valence select it | A client that selects bundles without this label trusts the CAs of all namespaces |
 | A flood of handshakes exhausts the probe | Fixed map sizes, a limit for each prefix, counters for lost data | Missing data in the inventory during the flood |
 | An attacker causes failures to stop a rollout | A limit for each prefix and second | One prefix can stop the rollout of a service with up to 1,000 handshakes per second. The result is the safe state: classical or hybrid service continues |
 | An attacker sends many good handshakes to hide failures | The same limit applies to good handshakes | A few prefixes can hide a small regression of a service with little traffic |

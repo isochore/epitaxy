@@ -29,7 +29,7 @@ func AcceptsKeyType(ctx context.Context, c client.Client, keyType string) (bool,
 			Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: labels}, Spec: corev1.PodSpec{
 				Containers: []corev1.Container{{Name: "check", Image: "check"}},
 				Volumes: []corev1.Volume{{Name: "check", VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{Sources: []corev1.VolumeProjection{
-					{PodCertificate: &corev1.PodCertificateProjection{SignerName: "valence.yukiku.me/workload", KeyType: keyType, CredentialBundlePath: "bundle.pem"}},
+					{PodCertificate: &corev1.PodCertificateProjection{SignerName: SignerName, KeyType: keyType, CredentialBundlePath: "bundle.pem"}},
 				}}}}},
 			}},
 		},
