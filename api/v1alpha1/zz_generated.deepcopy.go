@@ -35,6 +35,10 @@ func (in *BreakerStatus) DeepCopy() *BreakerStatus {
 func (in *CallerEvidence) DeepCopyInto(out *CallerEvidence) {
 	*out = *in
 	in.Since.DeepCopyInto(&out.Since)
+	if in.Until != nil {
+		in, out := &in.Until, &out.Until
+		*out = (*in).DeepCopy()
+	}
 	if in.Callers != nil {
 		in, out := &in.Callers, &out.Callers
 		*out = make([]ClassicalPeer, len(*in))

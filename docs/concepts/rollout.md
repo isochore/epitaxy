@@ -160,15 +160,19 @@ The engine flag `--evidence-period` changes the 24 hours.
 The evidence is only as good as the telemetry, so the 24 hours start again after each gap:
 
 - No engine ran for more than 2 minutes.
-- A node that runs a pod of the workload sent no telemetry for more than 2 minutes. The field `unobservedNodes` names such nodes, and the policy waits while there is one.
+- The telemetry of a node that runs a pod of the workload has gaps of more than 2 minutes in total in one period. The field `unobservedNodes` names the nodes that send nothing now, and the policy waits while there is one.
 - The probe of such a node lost an event that can hide a handshake. The metrics in [Blind spots](../operations/monitoring.md#blind-spots) show the cause.
 
 The field `lastGap` has the time of the last gap. Without a gap, `since` is the time of the first server handshake.
+The field `until` has the end of the evidence. The engine moves it every 10 minutes. The policy also waits when this time is more than 30 minutes old, because the engine then does not run.
 
-This has five limits:
+A pod on a node that cannot run `valence-probe` blocks the stage until you accept the loss with the annotation. Examples are a virtual node, and a node that `probe.nodeSelector` does not select.
+
+This has six limits:
 
 - A caller that connects less often than once in the period is not in the evidence. Compare with `valence_tls_handshakes_total{group_class="classical"}` over a longer time before you select a rejecting mode.
-- A gap of less than 2 minutes in the reports of a node does not count. Such a gap occurs when a probe or the engine restarts, and when a new node starts. A caller that connected only in this time is not in the evidence.
+- Up to 2 minutes without reports of a node in one period do not count, and up to 2 more minutes when the engine changes its leader. Such a gap occurs when a probe or the engine restarts, and when a new node starts. A caller that connected only in this time is not in the evidence.
+- The time in which the workload has no pods counts as a part of the period, although no caller can connect.
 - The list has 10 callers. When a caller does not fit, the policy waits as if the list named it, also when an exemption covers it.
 - The gate acts when the policy enters the stage. When you change `mode` in an enforced stage, the change is active at once and passes no gate.
 - After `classicalSunsetDeadline`, the operator removes the classical groups and the exemptions from all chains of the policy.

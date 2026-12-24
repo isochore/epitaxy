@@ -32,7 +32,7 @@ use tokio_stream::StreamExt;
 
 use crate::engine::{Engine, lock};
 use crate::model::{
-    CaBundle, IssuedCert, Model, PodInfo, Policy, Selector, SunsetRule, TokenAlg, WorkloadKey,
+    CaBundle, IssuedCert, Model, PodInfo, Policy, Secs, Selector, SunsetRule, TokenAlg, WorkloadKey,
 };
 
 const MAX_CHAIN_BYTES: usize = 64 << 10;
@@ -50,8 +50,25 @@ pub enum Change<K> {
 pub async fn watch<K>(
     api: Api<K>,
     what: &'static str,
-    mut shutdown: watch::Receiver<bool>,
+    shutdown: watch::Receiver<bool>,
     mut f: impl FnMut(Change<K>) + Send,
+) where
+    K: kube::Resource + Clone + DeserializeOwned + std::fmt::Debug + Send + 'static,
+{
+    events(api, what, shutdown, |ev| match ev {
+        Event::Init => f(Change::Restart),
+        Event::InitApply(o) | Event::Apply(o) => f(Change::Upsert(o)),
+        Event::Delete(o) => f(Change::Delete(o)),
+        Event::InitDone => {}
+    })
+    .await
+}
+
+async fn events<K>(
+    api: Api<K>,
+    what: &'static str,
+    mut shutdown: watch::Receiver<bool>,
+    mut f: impl FnMut(Event<K>) + Send,
 ) where
     K: kube::Resource + Clone + DeserializeOwned + std::fmt::Debug + Send + 'static,
 {
@@ -66,10 +83,12 @@ pub async fn watch<K>(
             Some(Err(e)) => {
                 tracing::warn!(resource = what, error = %e, "watch failed; retry with backoff")
             }
-            Some(Ok(Event::Init)) => f(Change::Restart),
-            Some(Ok(Event::InitApply(o) | Event::Apply(o))) => f(Change::Upsert(o)),
-            Some(Ok(Event::Delete(o))) => f(Change::Delete(o)),
-            Some(Ok(Event::InitDone)) => tracing::info!(resource = what, "watch synced"),
+            Some(Ok(ev)) => {
+                if matches!(ev, Event::InitDone) {
+                    tracing::info!(resource = what, "watch synced");
+                }
+                f(ev);
+            }
         }
     }
 }
@@ -173,6 +192,11 @@ pub fn pod_info(p: &Pod) -> Option<PodInfo> {
             .annotations
             .as_ref()
             .is_some_and(|a| a.contains_key("kubernetes.io/config.mirror")),
+        started: p
+            .status
+            .as_ref()
+            .and_then(|s| s.start_time.as_ref())
+            .map_or(Secs::MAX, |t| t.0.as_second().max(0) as Secs),
     })
 }
 
@@ -182,17 +206,32 @@ fn mark_workload(m: &mut Model, w: &WorkloadKey) {
     }
 }
 
+/// A relist keeps the pods until it is complete. Without them, the flows of its time would be lost.
 pub async fn pods(e: Arc<Engine>, client: kube::Client, shutdown: watch::Receiver<bool>) {
-    watch(Api::<Pod>::all(client), "pods", shutdown, |c| {
+    let mut listed = HashSet::new();
+    let mut node_ips = HashSet::new();
+    events(Api::<Pod>::all(client), "pods", shutdown, |ev| {
         let mut m = lock(&e.model);
-        match c {
-            Change::Restart => m.cluster.clear_pods(),
-            Change::Upsert(p) => {
+        match ev {
+            Event::Init => {
+                listed.clear();
+                node_ips.clear();
+            }
+            Event::InitDone => {
+                m.cluster.end_other_pods(&listed, crate::engine::now());
+                m.cluster.node_ips = std::mem::take(&mut node_ips);
+                listed = HashSet::new();
+                m.cluster.synced = true;
+            }
+            Event::InitApply(p) | Event::Apply(p) => {
                 if let Some(info) = pod_info(&p) {
                     let ips = p.status.iter().flat_map(|s| s.host_ips.iter().flatten());
-                    m.cluster
-                        .node_ips
-                        .extend(ips.filter_map(|i| i.ip.parse::<IpAddr>().ok()));
+                    let ips = ips.filter_map(|i| i.ip.parse::<IpAddr>().ok());
+                    for ip in ips {
+                        node_ips.insert(ip);
+                        m.cluster.node_ips.insert(ip);
+                    }
+                    listed.insert(info.uid.clone());
                     let w = info.workload.clone();
                     if finished(&p) {
                         m.cluster.finish_pod(info, crate::engine::now());
@@ -202,12 +241,11 @@ pub async fn pods(e: Arc<Engine>, client: kube::Client, shutdown: watch::Receive
                     mark_workload(&mut m, &w);
                 }
             }
-            Change::Delete(p) => {
+            Event::Delete(p) => {
                 let uid = p.metadata.uid.unwrap_or_default();
                 m.cluster.end_pod(&uid, true, crate::engine::now());
             }
         }
-        m.cluster.synced = true;
     })
     .await
 }

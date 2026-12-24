@@ -647,6 +647,9 @@ impl Engine {
     /// `previous` is the time at which the previous leader renewed the Lease the last time.
     pub async fn hydrate(&self, kube: &kube::Client, previous: Secs) -> Result<(), String> {
         let watched = now().saturating_sub(previous) <= MAX_GAP;
+        if watched {
+            lock(&self.model).cluster.watched = previous;
+        }
         let api: Api<DynamicObject> = Api::all_with(kube.clone(), &summary_resource());
         let mut lp = ListParams::default().limit(500);
         loop {
@@ -1019,6 +1022,7 @@ pub(crate) mod tests {
             secrets: vec![],
             sa_token: false,
             mirror: false,
+            started: 0,
         }
     }
 
@@ -1188,6 +1192,7 @@ pub(crate) mod tests {
         let e = engine();
         let mut rx = lock(&e.writes_rx).take().unwrap();
         let mut m = lock(&e.model);
+        m.cluster.watched = start;
         m.expire(start);
         m.ingest_flow("n1", &flow("198.51.100.0/24"), start)
             .unwrap();
@@ -1204,15 +1209,19 @@ pub(crate) mod tests {
         let n1 = || vec!["n1".to_owned()];
 
         let t = start + 60;
-        m.cluster.covered("n1", t - 1, t, false, t);
+        m.covered("n1", start, t, false, t);
         assert_eq!(at(&mut m, t + 120), (start, none(), false), "a short pause");
-        m.cluster.covered("n1", t + 119, t + 120, false, t + 120);
+        m.covered("n1", t + 119, t + 120, false, t + 120);
         assert_eq!(at(&mut m, t + 121), (start, none(), false), "it is over");
 
         let t = t + 121;
-        m.cluster.covered("n9", t - 1, t, true, t);
+        m.covered("n9", t - 1, t, true, t);
         assert_eq!(at(&mut m, t), (start, none(), false), "another node");
-        m.cluster.covered("n1", t - 1, t, true, t);
+        let restarted = m.covered("n1", t - 1, t, true, t);
+        assert!(
+            restarted.contains(&k),
+            "the caller saves it before the next round"
+        );
         assert_eq!(at(&mut m, t), (t, none(), true), "lost events");
         assert_eq!(at(&mut m, t + 10), (t, none(), false), "one time only");
 
@@ -1228,7 +1237,7 @@ pub(crate) mod tests {
         );
 
         let back = silent + 900;
-        m.cluster.covered("n1", back - 1, back, false, back);
+        m.covered("n1", back - 1, back, false, back);
         assert_eq!(at(&mut m, back), (back, none(), true), "it reports again");
         let st = status::status(&m, &Snapshot::of(&m, &k), &m.evidence(&k, 100), None, 100);
         let restored = status::evidence(&st, true, back + 5).unwrap();
@@ -1236,9 +1245,55 @@ pub(crate) mod tests {
 
         // Batches from the buffer of the probe arrive after an outage of the engine. The missing
         // windows are a gap, also when `expire` never saw the node as silent.
-        m.cluster
-            .covered("n1", back + 130, back + 131, false, back + 131);
+        m.covered("n1", back + 130, back + 131, false, back + 131);
         assert_eq!(at(&mut m, back + 131).0, back + 131, "missing windows");
+
+        let t = back + 131;
+        m.covered("n1", t + 70, t + 71, false, t + 71);
+        assert_eq!(at(&mut m, t + 71).0, t, "one short pause");
+        m.covered("n1", t + 141, t + 142, false, t + 142);
+        assert_eq!(at(&mut m, t + 142).0, t + 142, "short pauses add up");
+    }
+
+    /// A new leader counts the silence from the last sign of life of the previous one.
+    #[test]
+    fn a_new_leader_finds_a_silent_node() {
+        let k = envoy().workload;
+        let e = engine();
+        let mut m = lock(&e.model);
+        let start = now();
+        m.cluster.watched = start - 100;
+        m.ingest_flow("n1", &flow("198.51.100.0/24"), start)
+            .unwrap();
+        m.expire(start + 20);
+        assert_eq!(m.workloads[&k].evidence.unobserved, [""; 0]);
+        m.expire(start + 21);
+        assert_eq!(m.workloads[&k].evidence.unobserved, ["n1"]);
+    }
+
+    /// Autoscaling adds a node, and its first pods start shortly before its probe.
+    #[test]
+    fn a_new_node_is_a_gap_only_when_its_probe_is_late() {
+        let k = envoy().workload;
+        let start = now();
+        for (first, since) in [(120, start), (121, start + 600 + 121)] {
+            let e = engine();
+            let mut m = lock(&e.model);
+            m.ingest_flow("n1", &flow("198.51.100.0/24"), start)
+                .unwrap();
+            let t = start + 600;
+            m.cluster.upsert_pod(crate::model::PodInfo {
+                uid: "e2".into(),
+                name: "envoy-2".into(),
+                node: "n2".into(),
+                started: t,
+                ..envoy()
+            });
+            m.covered("n1", start, t + first, false, t + first);
+            m.covered("n2", t + first, t + first, false, t + first);
+            m.expire(t + first);
+            assert_eq!(m.workloads[&k].evidence.since, since, "after {first} s");
+        }
     }
 
     /// The kernel can lose track of a connection. Its caller still counts, unless it is known to

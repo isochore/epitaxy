@@ -61,6 +61,9 @@ struct Key {
     ssh_kex: String,
     ssh_host_key_alg: String,
     quic_version: u32,
+    /// Without it, the offer of one caller would hide another caller that offered none: behind the
+    /// same address, or after both lost their peer.
+    offers_pq: bool,
 }
 
 #[derive(Default)]
@@ -95,7 +98,7 @@ pub fn octets(ip: IpAddr) -> Vec<u8> {
 impl Window {
     pub fn add(&mut self, f: &Flow, admitted: Admitted) {
         let o = &f.obs;
-        let key = Key {
+        let mut key = Key {
             namespace: f.namespace.clone(),
             kind: f.kind,
             name: f.name.clone(),
@@ -116,8 +119,8 @@ impl Window {
             ssh_kex: o.ssh_kex.clone(),
             ssh_host_key_alg: o.ssh_host_key_alg.clone(),
             quic_version: o.quic_version,
+            offers_pq: o.offered_groups.iter().any(|g| registry::is_pq(*g)),
         };
-        let mut key = key;
         if !self.flows.contains_key(&key) {
             if self.flows.len() >= MAX_PEER_KEYS {
                 self.peers_folded += 1;
@@ -261,6 +264,20 @@ pub(crate) mod tests {
             policy_name: "web-pqc".into(),
             rollout_generation: 4,
         }
+    }
+
+    /// Both callers negotiated X25519, behind the same address.
+    #[test]
+    fn an_offer_does_not_hide_a_caller_without_one() {
+        let mut w = Window::default();
+        for offered in [vec![0x11ec, 0x001d], vec![0x001d]] {
+            let mut o = obs(Outcome::Ok);
+            (o.named_group, o.group_class, o.offered_groups) = (0x001d, 0, offered);
+            w.add(&flow(o), Admitted::default());
+        }
+        let mut offers: Vec<_> = w.take().into_iter().map(|s| s.offered_groups).collect();
+        offers.sort();
+        assert_eq!(offers, [vec![0x001d], vec![0x11ec, 0x001d]]);
     }
 
     #[test]

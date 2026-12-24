@@ -10,6 +10,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
@@ -40,13 +41,13 @@ func TestGapsOfTheCanaryCount(t *testing.T) {
 			canary.Status.CallerEvidence = &tt.canary
 			r := &Reconciler{Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(canary).Build()}
 			wcs := &v1alpha1.WorkloadCryptoSummary{}
-			wcs.Status.CallerEvidence = &v1alpha1.CallerEvidence{Since: at(30 * time.Hour), PeriodSeconds: 86400}
+			wcs.Status.CallerEvidence = &v1alpha1.CallerEvidence{Since: at(30 * time.Hour), Until: ptr.To(at(time.Minute)), PeriodSeconds: 86400}
 			if len(tt.unobserved) > 0 {
 				wcs.Status.CallerEvidence.UnobservedNodes = []string{"a", "b"}
 			}
 			target := &target{deployment: &appsv1.Deployment{}, summaryNamespace: "shop", summaryName: "deployment-api"}
 			c, err := r.classicalCallers(t.Context(), &v1alpha1.CryptoMigrationPolicy{}, target, wcs, now)
-			if err != nil || !c.since.Equal(tt.since.Time) || !slices.Equal(c.unobserved, tt.unobserved) {
+			if err != nil || !c.since.Equal(tt.since.Time) || !c.seen.Equal(now.Add(-time.Minute)) || !slices.Equal(c.unobserved, tt.unobserved) {
 				t.Fatalf("since %s, unobserved %v, %v", c.since, c.unobserved, err)
 			}
 		})

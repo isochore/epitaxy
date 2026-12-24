@@ -26,6 +26,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/clientcmd"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
@@ -445,7 +446,7 @@ func alphaRollout(t *testing.T, k kube, c client.Client, engine *testenv.Engine,
 	if err := c.Create(ctx, wcs); err != nil {
 		t.Fatal(err)
 	}
-	wcs.Status = v1alpha1.WorkloadCryptoSummaryStatus{PathMssP1Bytes: 1448, MinObservedPathMssBytes: 1448, CallerEvidence: &v1alpha1.CallerEvidence{Since: metav1.NewTime(time.Now().Add(-48 * time.Hour)), PeriodSeconds: 86400}}
+	wcs.Status = v1alpha1.WorkloadCryptoSummaryStatus{PathMssP1Bytes: 1448, MinObservedPathMssBytes: 1448, CallerEvidence: &v1alpha1.CallerEvidence{Since: metav1.NewTime(time.Now().Add(-48 * time.Hour)), Until: ptr.To(metav1.NewTime(time.Now().AddDate(1, 0, 0))), PeriodSeconds: 86400}}
 	if err := c.Status().Update(ctx, wcs); err != nil {
 		t.Fatal(err)
 	}

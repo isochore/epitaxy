@@ -265,9 +265,9 @@ impl Peers {
     }
 }
 
-/// The longest time without telemetry after which the caller evidence still counts as complete: a
-/// change of the leader, a restart of a probe, or the first pod of a new node. The probes keep the
-/// flows of 30 seconds.
+/// The caller evidence counts as complete although this much telemetry of a node is missing in one
+/// evidence period: a change of the leader, a restart of a probe, or the first pod of a new node.
+/// The probes keep the flows of 30 seconds.
 pub const MAX_GAP: Secs = 120;
 
 /// The callers that offered no hybrid and no pure ML-KEM group. A policy that rejects them waits
@@ -276,6 +276,8 @@ pub const MAX_GAP: Secs = 120;
 pub struct CallerEvidence {
     /// Every such caller since this time was in the list. 0 before the first server handshake.
     pub since: Secs,
+    /// The last time at which the engine examined the evidence. 0 before the first time.
+    pub until: Secs,
     /// The last time at which a node of the workload lost events or stopped its reports.
     pub gap: Secs,
     /// Nodes of the workload without a report for more than `MAX_GAP`.
@@ -304,10 +306,11 @@ impl CallerEvidence {
 
 /// What the default probe of a node reported.
 struct Coverage {
-    /// End of the last window, or the time at which the engine learned of the node.
+    /// End of the last window.
     until: Secs,
-    /// The probe lost events, or windows are missing, since the last `Model::expire`.
-    gap: bool,
+    /// The time without a window since `counted`.
+    missed: Secs,
+    counted: Secs,
 }
 
 /// Bounds of `pending_marks`, so the summary status keeps its size bound.
@@ -548,6 +551,8 @@ pub struct PodInfo {
     pub sa_token: bool,
     /// The API object of a static pod.
     pub mirror: bool,
+    /// When the pod started on its node. `Secs::MAX` before that.
+    pub started: Secs,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -652,8 +657,11 @@ pub struct Cluster {
     pub ca_bundles: HashMap<String, Vec<CaBundle>>,
     pub wireguard_nodes: HashSet<String>,
     pub guard: HashMap<String, KernelGuardSelfTest>,
-    /// By node: the nodes that run pods, and those that report.
+    /// By node, from the first window that this engine got.
     coverage: HashMap<String, Coverage>,
+    /// An engine watched the nodes until this time or later: the last sign of life of the previous
+    /// leader, or the start of this one.
+    pub watched: Secs,
     pub sunset: Vec<SunsetRule>,
     /// Labels of each namespace, for the `namespaceSelector` of sunset rules.
     pub namespaces: HashMap<String, BTreeMap<String, String>>,
@@ -792,13 +800,17 @@ impl Cluster {
         }
     }
 
-    pub fn clear_pods(&mut self) {
-        self.node_ips.clear();
-        self.pods.clear();
-        self.by_ip.clear();
-        self.by_name.clear();
-        self.by_workload.clear();
-        self.ended.clear();
+    /// Ends the pods that a complete list does not have.
+    pub fn end_other_pods(&mut self, listed: &HashSet<String>, now: Secs) {
+        let gone: Vec<String> = self
+            .pods
+            .keys()
+            .filter(|uid| !listed.contains(*uid))
+            .cloned()
+            .collect();
+        for uid in gone {
+            self.end_pod(&uid, true, now);
+        }
     }
 
     pub fn pod_by_ip(&self, ip: IpAddr) -> Option<&PodInfo> {
@@ -861,47 +873,45 @@ impl Cluster {
         self.workload_pods(w).find_map(|p| self.policy_of(p))
     }
 
-    /// Records the window of a batch from the default probe of `node`. `lost` tells that the probe
-    /// lost events in it.
-    pub fn covered(&mut self, node: &str, start: Secs, end: Secs, lost: bool, now: Secs) {
+    /// Records a window of the default probe of `node`. Returns whether too much is missing before it.
+    fn covered(&mut self, node: &str, start: Secs, end: Secs, period: Secs, now: Secs) -> bool {
         let c = self.coverage.entry(node.to_owned()).or_insert(Coverage {
-            until: now,
-            gap: false,
+            until: self.watched,
+            missed: 0,
+            counted: now,
         });
-        c.gap |= lost || start > c.until + MAX_GAP;
+        if c.counted + period < now {
+            c.missed = 0;
+            c.counted = now;
+        }
+        c.missed += start.saturating_sub(c.until);
         c.until = c.until.max(end);
+        let gap = c.missed > MAX_GAP;
+        if gap {
+            c.missed = 0;
+        }
+        gap
     }
 
-    /// Learns the nodes that run pods and forgets those that stopped both.
-    fn track_nodes(&mut self, now: Secs) {
+    /// Forgets the nodes that run no pods and do not report.
+    fn forget_nodes(&mut self, now: Secs) {
         let nodes: HashSet<&str> = self.pods.values().map(|p| p.node.as_str()).collect();
         self.coverage
             .retain(|n, c| c.until + MAX_GAP >= now || nodes.contains(n.as_str()));
-        for n in nodes {
-            if !n.is_empty() && !self.coverage.contains_key(n) {
-                let c = Coverage {
-                    until: now,
-                    gap: false,
-                };
-                self.coverage.insert(n.to_owned(), c);
-            }
-        }
     }
 
-    /// The nodes of the workload that stopped their reports, and whether one of its nodes had a gap.
-    fn unobserved(&self, w: &WorkloadKey, now: Secs) -> (Vec<String>, bool) {
-        let nodes: BTreeSet<&str> = self.workload_pods(w).map(|p| p.node.as_str()).collect();
-        let mut silent = Vec::new();
-        let mut gap = false;
-        for n in nodes {
-            if let Some(c) = self.coverage.get(n) {
-                gap |= c.gap;
-                if c.until + MAX_GAP < now {
-                    silent.push(n.to_owned());
-                }
-            }
-        }
-        (silent, gap)
+    /// The nodes on which a pod of the workload runs without reports of the probe.
+    fn unobserved(&self, w: &WorkloadKey, now: Secs) -> Vec<String> {
+        let silent = |p: &&PodInfo| {
+            let until = self.coverage.get(&p.node).map_or(self.watched, |c| c.until);
+            !p.node.is_empty() && until.max(p.started).saturating_add(MAX_GAP) < now
+        };
+        let nodes: BTreeSet<&String> = self
+            .workload_pods(w)
+            .filter(silent)
+            .map(|p| &p.node)
+            .collect();
+        nodes.into_iter().cloned().collect()
     }
 
     /// Nodes that run pods of the workload.
@@ -1024,10 +1034,7 @@ fn handshakes(f: &FlowCryptoSummary) -> u64 {
 
 /// Whether a codepoint names a hybrid or pure ML-KEM group.
 pub fn is_pq(group: u32) -> bool {
-    u16::try_from(group)
-        .ok()
-        .and_then(registry::group)
-        .is_some_and(|g| g.class as u8 >= registry::GroupClass::HybridMlkem as u8)
+    u16::try_from(group).is_ok_and(registry::is_pq)
 }
 
 /// Whether a caller of the flow offered a hybrid or pure ML-KEM group.
@@ -1105,6 +1112,7 @@ impl Model {
             cluster: Cluster {
                 trust_domain: trust_domain.into(),
                 envoy_gateway_namespace: "envoy-gateway-system".into(),
+                watched: crate::engine::now(),
                 ..Cluster::default()
             },
         }
@@ -1443,6 +1451,36 @@ impl Model {
         Ok((events, canary))
     }
 
+    /// Records a window of the default probe of `node`. `lost` tells that a handshake in it can be
+    /// absent from the flows. Returns the workloads whose caller evidence starts again.
+    pub fn covered(
+        &mut self,
+        node: &str,
+        start: Secs,
+        end: Secs,
+        lost: bool,
+        now: Secs,
+    ) -> BTreeSet<WorkloadKey> {
+        let period = self.limits.evidence_period;
+        if !self.cluster.covered(node, start, end, period, now) && !lost {
+            return BTreeSet::new();
+        }
+        // The first window of a new node comes a short time after its first pods.
+        let affected =
+            |p: &&PodInfo| p.node == node && (lost || p.started.saturating_add(MAX_GAP) < start);
+        let pods = self.cluster.pods.values().filter(affected);
+        let mut keys: BTreeSet<WorkloadKey> = pods.map(|p| p.workload.clone()).collect();
+        keys.retain(|k| {
+            let w = self.workloads.get_mut(k).filter(|w| w.evidence.since > 0);
+            w.is_some_and(|w| {
+                w.evidence.restart(now);
+                w.unsaved = true;
+                true
+            })
+        });
+        keys
+    }
+
     /// Removes edges and postures older than the edge TTL, and workloads with nothing left.
     pub fn expire(&mut self, now: Secs) {
         for w in self.cluster.expire_pods(now, self.limits.edge_ttl) {
@@ -1453,7 +1491,7 @@ impl Model {
         let cutoff = now.saturating_sub(self.limits.edge_ttl);
         let evidence_cutoff = now.saturating_sub(self.limits.evidence_period);
         let slot = self.limits.slot(now);
-        self.cluster.track_nodes(now);
+        self.cluster.forget_nodes(now);
         let cluster = &self.cluster;
         let edges = &mut self.edges;
         self.workloads.retain(|k, w| {
@@ -1471,8 +1509,9 @@ impl Model {
             if e.omitted < evidence_cutoff {
                 e.omitted = 0;
             }
-            let (silent, gap) = cluster.unobserved(k, now);
-            if e.since > 0 && (gap || silent != e.unobserved) {
+            e.until = now;
+            let silent = cluster.unobserved(k, now);
+            if e.since > 0 && silent != e.unobserved {
                 e.restart(now);
                 e.unobserved = silent;
                 w.unsaved = true;
@@ -1498,9 +1537,6 @@ impl Model {
                 && w.buckets.is_empty()
                 && cluster.workload_pods(k).next().is_none())
         });
-        for c in self.cluster.coverage.values_mut() {
-            c.gap = false;
-        }
     }
 
     /// Restores the marks that the summary status of a workload held for the next publication.
@@ -1815,6 +1851,7 @@ mod tests {
             secrets: vec![],
             sa_token: true,
             mirror: false,
+            started: 0,
         }
     }
 

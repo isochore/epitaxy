@@ -407,13 +407,12 @@ mod tests {
         let text = m.prometheus();
         let line = text
             .lines()
-            .find(|l| l.starts_with("valence_security_downgrade_anomalies_total{"))
+            .find(|l| {
+                l.starts_with("valence_security_downgrade_anomalies_total{")
+                    && l.contains(r#"caller="spiffe://c/ns/a/sa/b""#)
+            })
             .unwrap();
-        for l in [
-            r#"layer="proxy""#,
-            r#"caller="spiffe://c/ns/a/sa/b""#,
-            r#"action="AuditAndAlert""#,
-        ] {
+        for l in [r#"layer="proxy""#, r#"action="AuditAndAlert""#] {
             assert!(line.contains(l), "{line}");
         }
         assert!(

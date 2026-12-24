@@ -127,7 +127,7 @@ func TestAdvance(t *testing.T) {
 		return p
 	}
 	hold := Evidence{Generation: 5, Verdict: breaker.Hold, CanaryHandshakes: 1000, ProxyCanaryHandshakes: 1000, ProxyHybrid: 300, HybridOffered: 300, HybridNegotiated: 300, At: t0.Add(time.Minute)}
-	soaked := Observation{Now: t0.Add(time.Minute), Programmed: true, STEKDrainDone: true, Evidence: hold, Callers: classicalCallers{known: true, period: time.Hour, since: t0.Add(-time.Hour)}}
+	soaked := Observation{Now: t0.Add(time.Minute), Programmed: true, STEKDrainDone: true, Evidence: hold, Callers: classicalCallers{known: true, period: time.Hour, since: t0.Add(-time.Hour), seen: t0}}
 
 	t.Run("Observe needs the baseline sample", func(t *testing.T) {
 		p := base(Observe, 0)
@@ -245,6 +245,8 @@ func TestAdvance(t *testing.T) {
 			{"no legacy callers", "ProxyReject", "", full, true},
 			{"a caller that the summary does not name", "ProxyReject", "", with(func(c *classicalCallers) { c.more, c.latest = true, t0 }), false},
 			{"evidence of a part of the period", "ProxyReject", "", with(func(c *classicalCallers) { c.since = t0.Add(-58 * time.Minute) }), false},
+			{"a period that is not examined to its end", "ProxyReject", "", with(func(c *classicalCallers) { c.seen = t0.Add(-time.Second) }), false},
+			{"an engine that stopped", "ProxyReject", "", with(func(c *classicalCallers) { c.since, c.seen = t0.Add(-3*time.Hour), t0.Add(-time.Hour) }), false},
 			{"a node without telemetry", "SocketReset", "", with(func(c *classicalCallers) { c.unobserved = []string{"node-1"} }), false},
 			{"accepted without telemetry", "SocketReset", "4", with(func(c *classicalCallers) { c.unobserved = []string{"node-1"} }), true},
 			{"AuditAndAlert", "AuditAndAlert", "", legacy, true},

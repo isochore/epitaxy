@@ -147,7 +147,7 @@ kubectl apply -f docs/getting-started/quickstart/policy.yaml
 
 The pods keep their certificate, and the Deployment needs no change.
 
-Watch the policy. Press Ctrl+C when the stage is `HybridEnforced`, after about 2 minutes.
+Watch the policy. Press Ctrl+C when the stage is `HybridEnforced`, after about 3 minutes.
 
 ```sh
 kubectl -n shop get cryptomigrationpolicy shop -w

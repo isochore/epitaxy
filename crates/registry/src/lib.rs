@@ -178,6 +178,11 @@ pub fn group(codepoint: u16) -> Option<&'static NamedGroup> {
     groups().iter().find(|g| g.codepoint == codepoint)
 }
 
+/// Whether a codepoint names a hybrid or pure ML-KEM group.
+pub fn is_pq(codepoint: u16) -> bool {
+    group(codepoint).is_some_and(|g| g.class as u8 >= GroupClass::HybridMlkem as u8)
+}
+
 pub fn group_by_name(name: &str) -> Option<&'static NamedGroup> {
     groups().iter().find(|g| g.name == name)
 }

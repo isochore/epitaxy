@@ -46,8 +46,9 @@ func summaries(t *testing.T, ns, name string, callers ...string) {
 		HandshakesByGroupClass: &v1alpha1.GroupClassCounts{Classical: 60, HybridMLKEM: 40},
 		KernelGuard:            &v1alpha1.KernelGuardStatus{PassedNodes: 2}, TopBlockingLegacyCallers: []v1alpha1.LegacyCaller{{Identity: "203.0.113.0/24", NamedGroup: 29, TlsVersion: 0x0304, Handshakes: 3, WithoutHybridOffer: 3}},
 		HandshakesWithoutHybridOffer: ptr.To[int64](3),
+		// The tests move a fake clock, and no engine moves the end of the evidence with it.
 		CallerEvidence: &v1alpha1.CallerEvidence{
-			Since: metav1.NewTime(time.Now().Add(-48 * time.Hour)), PeriodSeconds: 86400,
+			Since: metav1.NewTime(time.Now().Add(-48 * time.Hour)), Until: ptr.To(metav1.NewTime(time.Now().AddDate(1, 0, 0))), PeriodSeconds: 86400,
 			Callers: []v1alpha1.ClassicalPeer{{Identity: "203.0.113.0/24", NamedGroup: 29, TlsVersion: 0x0304, Handshakes: 3, LastSeen: metav1.Now()}},
 		},
 	}

@@ -5,8 +5,8 @@
 //!
 //! Write policy. The engine applies the status with server-side apply, field manager
 //! `valence-cbom-engine`, at most once per `--summary-interval` (60 s) per workload, and only
-//! when a field other than `observedAt` changed. `observedAt` alone is refreshed at most every
-//! ten intervals. A new publication (`latestCbomDigest`), a raised ratchet mark
+//! when a field other than `observedAt` and `callerEvidence.until` changed. These two alone are
+//! refreshed at most every ten intervals. A new publication (`latestCbomDigest`), a raised ratchet mark
 //! (`pendingRatchetMarks`) and a new caller in `callerEvidence` are written at once: a crash must
 //! not lose them. All writes share one
 //! rate limit (`--summary-qps`), so a new leader with many workloads spreads its first writes. The
@@ -166,7 +166,12 @@ pub fn status(
         }
         if w.evidence.since > 0 {
             let period = m.limits.evidence_period;
-            st.insert("callerEvidence".into(), evidence_json(&w.evidence, period));
+            let mut e = evidence_json(&w.evidence, period);
+            // Only a policy reads it, and it changes all the time.
+            if w.evidence.until > 0 && m.cluster.workload_policy(&s.key).is_some() {
+                e["until"] = time(w.evidence.until);
+            }
+            st.insert("callerEvidence".into(), e);
         }
         if !w.pending_marks.is_empty() {
             let marks = w.pending_marks.iter();
@@ -426,8 +431,10 @@ impl Written {
         };
         let e = &st["callerEvidence"];
         // Many callers take turns in a full list. That alone does not make a write urgent.
+        // A probe that loses events all the time starts the evidence again with each window, so the
+        // start has a resolution of one minute here.
         let evidence = json!([
-            e["since"],
+            e["since"].as_str().and_then(|s| s.get(..16)),
             e["callers"].as_array().map(Vec::len),
             e["omittedLastSeen"].is_string(),
             e["unobservedNodes"].is_array(),
@@ -440,6 +447,12 @@ impl Written {
         let mut content = st.clone();
         if let Some(o) = content.as_object_mut() {
             o.remove("observedAt");
+        }
+        if let Some(e) = content
+            .get_mut("callerEvidence")
+            .and_then(Value::as_object_mut)
+        {
+            e.remove("until");
         }
         Self {
             at,
@@ -527,6 +540,7 @@ mod tests {
                 secrets: vec![],
                 sa_token: false,
                 mirror: false,
+                started: 0,
             });
             let r = match i % 3 {
                 0 => KernelGuardSelfTest::Passed,
@@ -698,6 +712,15 @@ mod tests {
         );
         assert!(w.due(&key, &c, 700, 60));
         assert!(!w.due(&key, &a, 700, 60), "no write without a change");
+        let until =
+            |t: &str| json!({"callerEvidence": {"since": "2026-12-01T00:00:00Z", "until": t}});
+        w.written(&key, &until("t1"), 100);
+        assert!(
+            !w.due(&key, &until("t2"), 699, 60),
+            "it changes all the time"
+        );
+        assert!(w.due(&key, &until("t2"), 700, 60));
+        w.written(&key, &a, 100);
         let p = json!({"minObservedKemQuantumLevel": 3, "observedAt": "t1", "latestCbomDigest": "sha256:1"});
         assert!(w.due(&key, &p, 101, 60), "a publication is written at once");
         let evidence = |ids: &[&str]| {

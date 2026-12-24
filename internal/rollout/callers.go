@@ -21,6 +21,9 @@ import (
 
 const maxNames = 5 // names in one condition message
 
+// maxEvidenceAge is three times the interval in which the engine updates the end of the evidence.
+const maxEvidenceAge = 30 * time.Minute
+
 func someNames(names []string) string {
 	if len(names) > maxNames {
 		return strings.Join(names[:maxNames], ", ") + fmt.Sprintf(" and %d more", len(names)-maxNames)
@@ -79,9 +82,15 @@ type classicalCallers struct {
 	// more is true when the summary does not name every caller.
 	more bool
 	// unobserved are the nodes whose callers the engine does not see now.
-	unobserved    []string
-	period        time.Duration
-	since, latest time.Time
+	unobserved []string
+	period     time.Duration
+	// The evidence covers the time from since to seen.
+	since, seen, latest time.Time
+}
+
+// stale reports whether the engine stopped its updates.
+func (c *classicalCallers) stale(now time.Time) bool {
+	return now.Sub(c.seen) > maxEvidenceAge
 }
 
 // until is the earliest time at which the evidence covers a full period
@@ -109,6 +118,9 @@ func (r *Reconciler) classicalCallers(ctx context.Context, p *v1alpha1.CryptoMig
 	}
 	e := wcs.Status.CallerEvidence
 	c.known, c.since, c.period = true, e.Since.Time, time.Duration(e.PeriodSeconds)*time.Second
+	if e.Until != nil {
+		c.seen = e.Until.Time
+	}
 	evidence := []*v1alpha1.CallerEvidence{e}
 	exempt := p.Spec.DowngradeProtection.Mode == "ProxyReject" && !PastSunset(p, now)
 	if t.deployment != nil {
@@ -187,11 +199,13 @@ func callersCondition(p *v1alpha1.CryptoMigrationPolicy, c classicalCallers) che
 // full period, no caller would have lost its connection, or a person accepted that.
 func enforceable(p *v1alpha1.CryptoMigrationPolicy, st *v1alpha1.CryptoMigrationPolicyStatus, c classicalCallers, now time.Time) (bool, string) {
 	none := c.known && len(c.names) == 0 && !c.more
-	if !enforces(p) || acceptsClassical(p, st) || (none && len(c.unobserved) == 0 && !now.Before(c.until())) {
+	if !enforces(p) || acceptsClassical(p, st) || (none && len(c.unobserved) == 0 && !c.stale(now) && !c.seen.Before(c.until())) {
 		return true, ""
 	}
 	msg := callersCondition(p, c).msg
 	switch {
+	case c.known && c.stale(now):
+		msg += "; valence-cbom-engine does not update the WorkloadCryptoSummary, so callers can be missing"
 	case none && len(c.unobserved) > 0:
 		msg += fmt.Sprintf("; enforcement needs %s of telemetry from every node, so make sure that valence-probe runs on them", duration.HumanDuration(c.period))
 	case c.known:

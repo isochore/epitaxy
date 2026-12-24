@@ -45,6 +45,7 @@ fn pod(i: usize, ns: &str, name: String, sa: String, workload: WorkloadKey) -> P
         secrets: vec!["workload-tls".into()],
         sa_token: true,
         mirror: false,
+        started: 0,
     }
 }
 

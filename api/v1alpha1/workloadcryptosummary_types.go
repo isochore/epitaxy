@@ -214,9 +214,13 @@ type LegacyCaller struct {
 // an enforced stage of mode ProxyReject or SocketReset after a full period without such a caller.
 type CallerEvidence struct {
 	// The engine knows every such caller since this time. It starts again at each gap: no engine ran
-	// for more than two minutes, a node of the workload sent no telemetry for more than two minutes,
-	// or the probe of such a node lost events.
+	// for more than two minutes, more than two minutes of telemetry from a node of the workload are
+	// missing in one period, or the probe of such a node lost events.
 	Since metav1.Time `json:"since"`
+	// The list is complete until this time. The engine updates it about every ten minutes, and only
+	// for the workload of a policy.
+	// +optional
+	Until *metav1.Time `json:"until,omitempty"`
 	// How long a caller counts after its last handshake.
 	// +kubebuilder:validation:Minimum=1
 	PeriodSeconds int64 `json:"periodSeconds"`

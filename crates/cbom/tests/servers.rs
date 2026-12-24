@@ -67,6 +67,7 @@ fn pod(
         secrets: vec![],
         sa_token: false,
         mirror: false,
+        started: 0,
     }
 }
 
@@ -584,14 +585,11 @@ async fn deep_discovery_batches_add_only_certificates() {
     assert_eq!(m.workloads[&key].seen_certs.len(), 1);
     drop(m);
 
-    let since = |b: &CryptoTelemetryBatch, t| {
+    let gap = |b: &CryptoTelemetryBatch| {
         ingest.batch("n1", b, &mut TelemetryAck::default()).unwrap();
-        let mut m = lock(&engine.model);
-        m.expire(t);
-        m.workloads[&key].evidence.since
+        lock(&engine.model).workloads[&key].evidence.gap
     };
-    let t = now() + 30;
-    assert!(since(&default_probe, t) < t);
+    assert_eq!(gap(&default_probe), 0);
     let lossy = CryptoTelemetryBatch {
         counters: Some(ProbeCounters {
             lost_handshakes: 1,
@@ -599,5 +597,5 @@ async fn deep_discovery_batches_add_only_certificates() {
         }),
         ..default_probe.clone()
     };
-    assert_eq!(since(&lossy, t), t, "the probe lost events");
+    assert!(gap(&lossy) > 0, "the probe lost events");
 }

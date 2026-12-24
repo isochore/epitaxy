@@ -119,7 +119,9 @@ impl Ingest {
                 r => {
                     m.guard_result(node, r);
                     let lost = b.counters.as_ref().is_some_and(|c| c.lost_handshakes > 0);
-                    m.cluster.covered(node, start, end, lost, t);
+                    for k in m.covered(node, start, end, lost, t) {
+                        e.save(&mut m, &k);
+                    }
                 }
             }
             for c in &b.certificates {
