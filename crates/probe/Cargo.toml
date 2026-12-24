@@ -50,7 +50,9 @@ libbpf-cargo.workspace = true
 cbom = { path = "../cbom" }
 rcgen.workspace = true
 tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 tokio-stream = { workspace = true, features = ["net"] }
+tower = { workspace = true, features = ["util"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 nix = { workspace = true, features = ["net", "socket"] }

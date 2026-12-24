@@ -36,8 +36,9 @@ struct Args {
     /// Path component of the OCI repositories: `<oci-repository>/<cluster>/<namespace>/<kind>-<name>`.
     #[arg(long, default_value = "default")]
     cluster_name: String,
-    /// `host[:port]/path` of the CBOM repositories.
-    #[arg(long)]
+    /// `host[:port]/path` of the CBOM repositories. Empty: the engine publishes no documents, and
+    /// a new leader knows only the WorkloadCryptoSummary status.
+    #[arg(long, default_value = "")]
     oci_repository: String,
     /// PEM CA certificates of the registry, in addition to the system roots.
     #[arg(long)]
@@ -71,7 +72,8 @@ struct Args {
     /// Maximum WorkloadCryptoSummary writes per second.
     #[arg(long, default_value_t = 10)]
     summary_qps: u32,
-    /// How often the engine looks for optional APIs (cert-manager, Cilium) that are not served yet.
+    /// How often the engine looks for optional APIs (policies, cert-manager, Cilium) that are not
+    /// served yet.
     #[arg(long, default_value = "30s", value_parser = parse_duration)]
     api_discovery_interval: Duration,
     /// Maximum number of workloads in the model.
@@ -204,8 +206,6 @@ async fn run(a: Args) -> Result<(), BoxError> {
     let mut tasks = tokio::task::JoinSet::new();
     let e = &engine;
     tasks.spawn(k8s::pods(e.clone(), kube.clone(), shutdown.clone()));
-    tasks.spawn(k8s::policies(e.clone(), kube.clone(), shutdown.clone()));
-    tasks.spawn(k8s::sunset_rules(e.clone(), kube.clone(), shutdown.clone()));
     tasks.spawn(k8s::namespaces(e.clone(), kube.clone(), shutdown.clone()));
     tasks.spawn(k8s::service_cidrs(
         e.clone(),

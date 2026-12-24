@@ -5,7 +5,7 @@
 //! for other objects, so the workload of a pod comes from its owner reference.
 
 use std::sync::{Arc, RwLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use k8s_openapi::api::core::v1::Pod as KPod;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{Condition, LabelSelector};
@@ -13,6 +13,7 @@ use kube::api::{Api, ApiResource, GroupVersionKind};
 use kube::core::object::Object;
 use kube::runtime::WatchStreamExt;
 use kube::runtime::watcher::{self, Event};
+use proto::discovery::serves;
 use serde::Deserialize;
 use tokio_stream::StreamExt;
 
@@ -281,13 +282,37 @@ pub async fn watch_pods(
     }
 }
 
-/// Watches all `CryptoMigrationPolicy` objects, as [`watch_pods`] does.
+/// How often the probe looks for the policy API while the cluster does not serve it.
+const DISCOVERY_INTERVAL: Duration = Duration::from_secs(30);
+const DISCOVERY_RETRY: Duration = Duration::from_secs(2);
+
+/// Watches all `CryptoMigrationPolicy` objects, as [`watch_pods`] does. An inventory-only
+/// installation does not have the type, and then the probe has the complete list: no policy.
+/// An error of the discovery says nothing about the policies, so `synced` stays false.
 pub async fn watch_policies(
     client: kube::Client,
     cluster: Arc<RwLock<Cluster>>,
     synced: tokio::sync::watch::Sender<bool>,
 ) {
-    let api: Api<CryptoMigrationPolicy> = Api::all_with(client, &policy_resource());
+    let resource = policy_resource();
+    loop {
+        match serves(&client, &resource.api_version, &resource.plural).await {
+            Ok(true) => break,
+            Ok(false) => {
+                if !*synced.borrow() {
+                    tracing::info!("the cluster has no CryptoMigrationPolicy type; no policies");
+                    write(&cluster).set_policies(Vec::new());
+                    synced.send_replace(true);
+                }
+                tokio::time::sleep(DISCOVERY_INTERVAL).await;
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "policy discovery");
+                tokio::time::sleep(DISCOVERY_RETRY).await;
+            }
+        }
+    }
+    let api: Api<CryptoMigrationPolicy> = Api::all_with(client, &resource);
     let mut init = Vec::new();
     let mut s = std::pin::pin!(watcher::watcher(api, watcher::Config::default()).default_backoff());
     while let Some(ev) = s.next().await {
@@ -491,6 +516,66 @@ mod tests {
                 ("c1".to_owned(), paths(&["/tls", "/tmp", "/csi", "/pcr"])),
                 ("c2".to_owned(), paths(&["/s"])),
             ]
+        );
+    }
+
+    /// The kernel guard starts after the first complete list, so "no policies" must come only from
+    /// a cluster without the type, and never from an API server that fails or starts.
+    #[tokio::test(start_paused = true)]
+    async fn only_a_missing_type_counts_as_no_policies() {
+        let types = |plural: &str| {
+            json!({"kind": "APIResourceList", "apiVersion": "v1", "groupVersion": "valence.yukiku.me/v1alpha1",
+                "resources": [{"name": plural, "singularName": "", "namespaced": true, "kind": "X", "verbs": ["list", "watch"]}]})
+        };
+        let failure = |code: u16| json!({"kind": "Status", "apiVersion": "v1", "status": "Failure", "code": code});
+        let discovery = Arc::new(std::sync::Mutex::new(vec![
+            (200, types("cryptomigrationpolicies")),
+            (200, types("workloadcryptosummaries")),
+            (200, types("workloadcryptosummaries")),
+            (404, failure(404)),
+            (503, failure(503)),
+        ]));
+        let left = discovery.clone();
+        let api = tower::service_fn(move |r: hyper::Request<kube::client::Body>| {
+            let answer = if r.uri().path().ends_with("/v1alpha1") {
+                left.lock().unwrap().pop()
+            } else if r.uri().query().unwrap_or_default().contains("watch=true") {
+                None
+            } else {
+                Some((
+                    200,
+                    json!({"kind": "CryptoMigrationPolicyList", "apiVersion": "valence.yukiku.me/v1alpha1",
+                    "metadata": {"resourceVersion": "1"},
+                    "items": [{"metadata": {"name": "web", "namespace": "shop"}, "spec": {}}]}),
+                ))
+            };
+            async move {
+                let Some((code, body)) = answer else {
+                    return std::future::pending().await;
+                };
+                let body = kube::client::Body::from(body.to_string().into_bytes());
+                let answer = hyper::Response::builder().status(code).body(body);
+                Ok::<_, std::convert::Infallible>(answer.unwrap())
+            }
+        });
+        let cluster = Arc::new(RwLock::new(Cluster::new("n".into(), &[], "eg")));
+        write(&cluster).set_pods(Vec::new(), Instant::now());
+        let (tx, mut synced) = tokio::sync::watch::channel(false);
+        let client = kube::Client::new(api, "default");
+        tokio::spawn(watch_policies(client, cluster.clone(), tx));
+
+        tokio::time::sleep(DISCOVERY_RETRY / 2).await;
+        assert!(!*synced.borrow() && !write(&cluster).synced(), "503");
+        tokio::time::sleep(DISCOVERY_RETRY).await;
+        assert!(!*synced.borrow() && !write(&cluster).synced(), "404");
+        synced.wait_for(|s| *s).await.unwrap();
+        assert!(write(&cluster).synced() && write(&cluster).policy("shop", "web").is_none());
+
+        tokio::time::sleep(DISCOVERY_INTERVAL * 3).await;
+        assert!(discovery.lock().unwrap().is_empty());
+        assert!(
+            write(&cluster).policy("shop", "web").is_some(),
+            "the type appeared later"
         );
     }
 }

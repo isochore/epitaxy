@@ -34,9 +34,9 @@ struct Args {
     /// Projected ServiceAccount token with audience valence-cbom-engine.
     #[arg(long, default_value = "/var/run/secrets/valence/engine/token")]
     engine_token_file: PathBuf,
-    /// The NodeLocal socket of the credential agent.
+    /// The NodeLocal socket of the credential agent. Empty for a node without an agent.
     #[arg(long, default_value = "/var/run/valence/agent.sock")]
-    agent_socket: PathBuf,
+    agent_socket: String,
     /// Name that the certificate of the credential agent must have.
     #[arg(long, default_value = "valence-credential-agent.valence-system.svc")]
     agent_server_name: String,
@@ -191,16 +191,18 @@ mod linux {
             batch_rx,
             engine,
         ));
-        links.spawn(uplink::outcomes(
-            Endpoint {
-                address: format!("unix:{}", a.agent_socket.display()),
-                server_name: a.agent_server_name,
-                tls,
-                token: TokenFile(a.agent_token_file),
-            },
-            outcome_rx,
-            agent,
-        ));
+        if !a.agent_socket.is_empty() {
+            links.spawn(uplink::outcomes(
+                Endpoint {
+                    address: format!("unix:{}", a.agent_socket),
+                    server_name: a.agent_server_name,
+                    tls,
+                    token: TokenFile(a.agent_token_file),
+                },
+                outcome_rx,
+                agent,
+            ));
+        }
 
         let (shutdown_tx, shutdown) = watch::channel(false);
         let (ready_tx, ready) = watch::channel(false);

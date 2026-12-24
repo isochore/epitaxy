@@ -49,6 +49,7 @@ pub struct Config {
     pub probe_sa: (String, String),
     pub operator_sa: (String, String),
     pub cluster: String,
+    /// Empty: no documents.
     pub oci_repository: String,
     pub registry_ca: Option<Vec<u8>>,
     pub signing_secret: String,
@@ -272,6 +273,9 @@ impl Engine {
     /// Publishes the due documents, then queues their status writes, so a summary never points
     /// at an artifact that is not complete.
     pub async fn publish_due(&self, kube: &kube::Client, flush: bool) {
+        if self.cfg.oci_repository.is_empty() {
+            return;
+        }
         let t = now();
         let due = self.due(t, flush);
         if due.is_empty() {
@@ -348,6 +352,9 @@ impl Engine {
         kube: kube::Client,
         mut shutdown: watch::Receiver<bool>,
     ) {
+        if self.cfg.oci_repository.is_empty() {
+            return;
+        }
         let mut t = tokio::time::interval(PUBLISH_INTERVAL);
         let mut keys = KeyRotation::default();
         loop {
@@ -693,6 +700,9 @@ impl Engine {
         {
             tracing::error!(workload = ?key, reason = e, "restore the caller evidence of the status");
         }
+        if self.cfg.oci_repository.is_empty() {
+            return; // Without a registry nobody can read a document of an earlier configuration.
+        }
         let digest = st["latestCbomDigest"].as_str();
         if let (Some(d), Some(u)) = (digest, st["latestCbomOciUri"].as_str()) {
             let published = (d.to_owned(), u.to_owned());
@@ -951,7 +961,7 @@ impl Writer {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -989,8 +999,8 @@ mod tests {
             cluster: "c".into(),
             oci_repository: "r.invalid/v".into(),
             registry_ca: None,
-            signing_secret: String::new(),
-            registry_secret: String::new(),
+            signing_secret: "signing".into(),
+            registry_secret: "registry".into(),
             debounce: 60,
             max_delay: 600,
             summary_interval: 60,
@@ -1015,7 +1025,11 @@ mod tests {
         }
     }
 
-    fn engine() -> Arc<Engine> {
+    pub fn engine() -> Arc<Engine> {
+        engine_with(config())
+    }
+
+    fn engine_with(cfg: Config) -> Arc<Engine> {
         let mut m = Model::new(crate::model::Limits::default(), "cluster.local");
         m.cluster.upsert_pod(envoy());
         m.cluster.policies.insert(
@@ -1031,7 +1045,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        Engine::new(config(), m)
+        Engine::new(cfg, m)
     }
 
     /// Ingests one record and returns the number of downgrades.
@@ -1300,6 +1314,42 @@ mod tests {
         drop(closed);
         let kube = kube::Client::try_from(kube::Config::new(url.parse().unwrap())).unwrap();
         assert!(engine().hydrate(&kube, 0).await.is_err());
+    }
+
+    /// Without a registry the status is all that a new leader has, and it reads no Secret.
+    #[tokio::test(start_paused = true)]
+    async fn an_engine_without_a_registry_publishes_nothing() {
+        let new = || {
+            engine_with(Config {
+                oci_repository: String::new(),
+                ..config()
+            })
+        };
+        let e = new();
+        log(&e, "spiffe://c/ns/a/sa/b", "X25519MLKEM768");
+        let mut o = summary(&e);
+        o.data["status"]["latestCbomDigest"] = "sha256:aa".into();
+        o.data["status"]["latestCbomOciUri"] = "r.invalid/v@sha256:bb".into();
+        let next = new();
+        next.restore_status(&o, true);
+        assert_eq!(log(&next, "spiffe://c/ns/a/sa/b", "X25519"), 1);
+        assert!(lock(&next.unrestored).is_empty());
+        assert!(summary(&next).data["status"]["latestCbomDigest"].is_null());
+
+        let asked = Arc::new(AtomicBool::new(false));
+        let a = asked.clone();
+        let api = tower::service_fn(move |_: hyper::Request<kube::client::Body>| {
+            a.store(true, Ordering::Relaxed);
+            let refused = std::io::Error::other("no API server");
+            std::future::ready(Err::<hyper::Response<kube::client::Body>, _>(refused))
+        });
+        let kube = kube::Client::new(api, "default");
+        next.publish_due(&kube, true).await;
+        assert!(!asked.load(Ordering::Relaxed));
+        let (_stop, shutdown) = watch::channel(false);
+        let publisher = next.run_publisher(kube, shutdown);
+        let stopped = tokio::time::timeout(PUBLISH_INTERVAL, publisher).await;
+        assert!(stopped.is_ok() && !asked.load(Ordering::Relaxed));
     }
 
     #[test]

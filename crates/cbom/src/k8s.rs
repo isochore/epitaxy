@@ -24,6 +24,7 @@ use k8s_openapi::kube_aggregator::pkg::apis::apiregistration::v1::APIService;
 use kube::api::{Api, ApiResource, DynamicObject};
 use kube::runtime::WatchStreamExt;
 use kube::runtime::watcher::{self, Event};
+use proto::discovery::serves;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tokio::sync::watch;
@@ -948,23 +949,18 @@ pub async fn tokens(
     }
 }
 
-/// True when the API server serves `group/version` with `plural`.
-pub async fn served(client: &kube::Client, group_version: &str, plural: &str) -> bool {
-    client
-        .list_api_group_resources(group_version)
-        .await
-        .is_ok_and(|l| l.resources.iter().any(|r| r.name == plural))
-}
-
 type Watch = fn(
     Arc<Engine>,
     kube::Client,
     watch::Receiver<bool>,
 ) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>>;
 
-/// Starts the watches of the optional APIs (cert-manager, `PodCertificateRequest`, Cilium) when
-/// the API server serves them, and looks again every `every`, so an API installed later is
-/// watched without a restart.
+const VALENCE: &str = "valence.yukiku.me/v1alpha1";
+const DISCOVERY_RETRY: Duration = Duration::from_secs(2);
+
+/// Starts the watches of the optional APIs when the API server serves them, and looks again every
+/// `every`, so an API installed later is watched without a restart. An inventory-only
+/// installation has neither policies nor sunset rules.
 pub async fn optional_watches(
     e: Arc<Engine>,
     client: kube::Client,
@@ -972,6 +968,12 @@ pub async fn optional_watches(
     mut shutdown: watch::Receiver<bool>,
 ) {
     let mut pending: Vec<(&str, &str, Watch)> = vec![
+        (VALENCE, "cryptomigrationpolicies", |e, c, s| {
+            Box::pin(policies(e, c, s))
+        }),
+        (VALENCE, "cryptosunsetrules", |e, c, s| {
+            Box::pin(sunset_rules(e, c, s))
+        }),
         ("cert-manager.io/v1", "certificaterequests", |e, c, s| {
             Box::pin(certificate_requests(e, c, s))
         }),
@@ -990,17 +992,28 @@ pub async fn optional_watches(
     let mut tasks = tokio::task::JoinSet::new();
     loop {
         let mut still = Vec::new();
+        let mut wait = every;
         for (gv, plural, start) in pending {
-            if served(&client, gv, plural).await {
-                tracing::info!(api = %format!("{gv}/{plural}"), "the API is served; start its watch");
-                tasks.spawn(start(e.clone(), client.clone(), shutdown.clone()));
-            } else {
-                still.push((gv, plural, start));
+            let api = format!("{gv}/{plural}");
+            match serves(&client, gv, plural).await {
+                Ok(true) => {
+                    tracing::info!(api, "the API is served; start its watch");
+                    tasks.spawn(start(e.clone(), client.clone(), shutdown.clone()));
+                    continue;
+                }
+                Ok(false) => {}
+                // The summaries are in this group, so it is always there.
+                Err(kube::Error::Api(s)) if s.code == 404 && gv != VALENCE => {}
+                Err(e) => {
+                    tracing::warn!(api, error = %e, "API discovery");
+                    wait = every.min(DISCOVERY_RETRY);
+                }
             }
+            still.push((gv, plural, start));
         }
         pending = still;
         tokio::select! {
-            _ = tokio::time::sleep(every) => {}
+            _ = tokio::time::sleep(wait) => {}
             _ = shutdown.wait_for(|s| *s) => break,
         }
     }
@@ -1116,5 +1129,58 @@ mod tests {
         let mut o = o;
         o.data["spec"]["confirmed"] = false.into();
         assert!(sunset_rule(&o).is_none(), "an unconfirmed rule is ignored");
+    }
+
+    /// Policies and sunset rules appear at the switch from an inventory-only installation. An
+    /// error is not an absence: the engine looks again soon.
+    #[tokio::test(start_paused = true)]
+    async fn optional_types_are_watched_when_they_appear() {
+        let started = tokio::time::Instant::now();
+        let listed = Arc::new(std::sync::Mutex::new(BTreeMap::new()));
+        let seen = listed.clone();
+        let api = tower::service_fn(move |r: hyper::Request<kube::client::Body>| {
+            let (path, age) = (r.uri().path().to_owned(), started.elapsed().as_secs());
+            let types = |names: &[&str]| {
+                let resources: Vec<_> = names
+                    .iter()
+                    .map(|n| serde_json::json!({"name": n, "singularName": "", "namespaced": true, "kind": "X", "verbs": []}))
+                    .collect();
+                serde_json::json!({"kind": "APIResourceList", "groupVersion": "g/v1", "resources": resources})
+            };
+            let (code, body) = match path.as_str() {
+                "/apis/valence.yukiku.me/v1alpha1" if age < 1 => (503, Value::Null),
+                "/apis/valence.yukiku.me/v1alpha1" if age < 40 => (
+                    200,
+                    types(&["workloadcryptosummaries", "cryptosunsetrules"]),
+                ),
+                "/apis/valence.yukiku.me/v1alpha1" => (200, types(&["cryptomigrationpolicies"])),
+                _ => {
+                    if let Some((_, plural)) = path.rsplit_once("/v1alpha1/") {
+                        lock(&seen).entry(plural.to_owned()).or_insert(age);
+                    }
+                    (404, Value::Null)
+                }
+            };
+            let mut body = body;
+            if body.is_null() {
+                body = serde_json::json!({"kind": "Status", "status": "Failure", "code": code});
+            }
+            let body = kube::client::Body::from(body.to_string().into_bytes());
+            let answer = hyper::Response::builder().status(code).body(body).unwrap();
+            std::future::ready(Ok::<_, std::convert::Infallible>(answer))
+        });
+        let engine = crate::engine::tests::engine();
+        let (_stop, shutdown) = watch::channel(false);
+        let every = Duration::from_secs(30);
+        tokio::spawn(optional_watches(
+            engine,
+            kube::Client::new(api, "default"),
+            every,
+            shutdown,
+        ));
+        tokio::time::sleep(every * 3).await;
+        let listed = lock(&listed).clone();
+        assert_eq!(listed["cryptosunsetrules"], 2, "after the error");
+        assert_eq!(listed["cryptomigrationpolicies"], 62, "after two intervals");
     }
 }
