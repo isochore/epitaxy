@@ -10,7 +10,7 @@
 struct vl_test_in {
 	__u64 cookie;
 	__u32 egress;
-	__u32 _pad;
+	__u32 snd_nxt; /* what tcp_sock has; not 0: a new server socket */
 };
 
 struct {
@@ -30,6 +30,7 @@ struct {
 SEC("cgroup_skb/ingress")
 int valence_test_skb(struct __sk_buff *skb)
 {
+	struct valence_strict *min;
 	struct valence_conn *conn;
 	struct vl_test_in *in;
 	struct vl_pkt p = {};
@@ -49,11 +50,18 @@ int valence_test_skb(struct __sk_buff *skb)
 		vl_quic(skb, &p, 1);
 		return 1;
 	}
+	if (!conn->transport && in->snd_nxt) {
+		__u64 cg = 1;
+
+		min = bpf_map_lookup_elem(&strict_cgroups, &cg);
+		if (min)
+			vl_guard_open(conn, min, cg, in->snd_nxt);
+	}
 	if (!conn->transport) {
 		kind = vl_match(skb, &p);
 		if (kind == VL_MATCH_NONE)
 			return 1;
-		vl_init(conn, &p, kind, 1);
+		vl_init(conn, &p, kind, 1, 0x10000000);
 	}
 	verdict = vl_tcp_conn(skb, conn, &p);
 	if (conn->event_pending)

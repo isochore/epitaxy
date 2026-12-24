@@ -123,15 +123,91 @@ static __always_inline void vl_capture_stop(struct vl_pkt *p, __u32 seq)
 	}
 }
 
-/* Stops one direction. Any stop before an outcome makes the outcome unknown. */
+static __always_inline void vl_block(struct valence_conn *conn)
+{
+	if (vl_decide(conn, VALENCE_OUT_BLOCKED, 0, 0))
+		vl_cnt(VALENCE_CNT_GUARD_BLOCKED);
+}
+
+/* These bytes of the server are not TLS: a plaintext protocol, or the text before STARTTLS.
+ * The search starts again at the next segment. */
+static __always_inline void vl_not_tls(struct valence_conn *conn, struct valence_dir_cursor *c)
+{
+	c->flags &= ~(VALENCE_CUR_SYNCED | VALENCE_CUR_HS_FEED);
+	c->hdr_have = 0;
+	c->rec_rem = 0;
+	c->nrec = 0;
+	c->cap_off = 0;
+	conn->sh.phase = VALENCE_SH_MSG_HDR;
+	conn->sh.need = 4;
+	conn->sh.have = 0;
+	if ((conn->dir[VALENCE_DIR_C2S].flags & VALENCE_CUR_SYNCED) && !(conn->flags & VALENCE_F_DESYNC)) {
+		vl_set(conn, VALENCE_F_DESYNC);
+		vl_cnt(VALENCE_CNT_DESYNC);
+	}
+}
+
+/* Stops one direction. Any stop before an outcome makes the outcome unknown, but not before the
+ * guard has judged the ServerHello: a segment from the network must not end the guard. */
 static __always_inline void vl_stop_dir(struct valence_conn *conn, struct valence_dir_cursor *c,
 					struct vl_pkt *p, __u32 seq, __u32 flag, __u32 counter)
 {
+	int server = (p->dir & 1) == VALENCE_DIR_S2C;
+
+	if (server && conn->guard == VALENCE_GUARD_SEARCH) {
+		vl_not_tls(conn, c);
+		return;
+	}
 	c->flags |= VALENCE_CUR_DESYNC;
 	vl_capture_stop(p, seq);
-	vl_set(conn, flag);
+	vl_set(conn, flag); /* full barrier, pairs with vl_judge() */
 	vl_cnt(counter);
-	vl_decide(conn, VALENCE_OUT_UNKNOWN, 0, 0);
+	if (!conn->guard)
+		vl_decide(conn, VALENCE_OUT_UNKNOWN, 0, 0);
+	else if (server)
+		vl_block(conn);
+}
+
+/* A fatal alert in plaintext, or one with a wrong length. Returns 1 when the cursor stops. */
+static __always_inline int vl_alert(struct valence_conn *conn, struct valence_dir_cursor *c, __u32 d, __u8 desc)
+{
+	if (d == VALENCE_DIR_C2S && conn->guard) {
+		/* TCP may drop this segment, so it does not end the guard. The close rules report it. */
+		conn->alert_from = 1;
+		conn->alert_desc = desc;
+		c->flags |= VALENCE_CUR_DESYNC;
+		vl_set(conn, 0); /* full barrier, pairs with vl_judge() */
+		if (conn->guard)
+			return 1;
+	}
+	return vl_decide(conn, d ? VALENCE_OUT_ABORT_SERVER_ALERT : VALENCE_OUT_ABORT_CLIENT_ALERT, d + 1, desc);
+}
+
+/* Starts the guard of a server socket. snd_nxt is the position of the next byte that the server sends. */
+static __always_inline void vl_guard_start(struct valence_conn *conn, const struct valence_strict *min, __u32 snd_nxt)
+{
+	conn->min_tls_version = min->min_tls_version;
+	conn->min_class = min->min_class;
+	conn->dir[VALENCE_DIR_S2C].isn = snd_nxt;
+	conn->dir[VALENCE_DIR_S2C].next_seq = snd_nxt;
+	conn->guard = VALENCE_GUARD_SEARCH;
+	vl_set(conn, VALENCE_F_STRICT);
+}
+
+/* The guard compares the complete ServerHello with the minimum of the cgroup. */
+static __always_inline void vl_judge(struct valence_conn *conn, __u8 cls)
+{
+	__u8 client;
+
+	if (conn->tls_version < conn->min_tls_version || cls < conn->min_class) {
+		vl_block(conn);
+		return;
+	}
+	conn->guard = VALENCE_GUARD_OFF;
+	vl_set(conn, 0); /* full barrier, pairs with vl_stop_dir() and vl_alert() */
+	client = conn->dir[VALENCE_DIR_C2S].flags;
+	if (!(client & VALENCE_CUR_SYNCED) || (client & VALENCE_CUR_DESYNC) || (conn->flags & VALENCE_F_DESYNC))
+		vl_decide(conn, VALENCE_OUT_UNKNOWN, 0, 0);
 }
 
 static __always_inline __u16 vl_be16(const __u8 *b)
@@ -156,13 +232,17 @@ static __always_inline int vl_random_is(const __u8 *r, __u32 w0, __u32 w1, __u32
 }
 
 /* VALENCE_SH_DONE: HelloRetryRequest check, version, group class, sentinel, guard. */
-static __always_inline void vl_sh_done(struct valence_conn *conn)
+VL_GLOBAL int vl_sh_done(struct valence_conn *conn)
 {
-	struct valence_sh_parser *s = &conn->sh;
-	const __u32 *w = (const __u32 *)s->random;
+	struct valence_sh_parser *s;
+	const __u32 *w;
 	__u32 f = VALENCE_F_SH_SEEN;
 	__u8 cls = 0;
 
+	if (!conn)
+		return 0;
+	s = &conn->sh;
+	w = (const __u32 *)s->random;
 	if (vl_random_is(s->random, 0xCF21AD74, 0xE59A6111, 0xBE1D8C02, 0x1E65B891, 0xC2A21116,
 			 0x7ABB8C5E, 0x079E09E2, 0xC8A8339C)) {
 		if (conn->hrr_count < 255)
@@ -171,7 +251,7 @@ static __always_inline void vl_sh_done(struct valence_conn *conn)
 		s->need = 4;
 		s->have = 0;
 		conn->selected_group = 0;
-		return;
+		return 0;
 	}
 	s->phase = VALENCE_SH_DONE;
 	conn->dir[VALENCE_DIR_S2C].flags &= ~VALENCE_CUR_HS_FEED;
@@ -184,10 +264,9 @@ static __always_inline void vl_sh_done(struct valence_conn *conn)
 	    (w[7] == VL_BE32(0x47524401) || w[7] == VL_BE32(0x47524400)))
 		f |= VALENCE_F_DOWNGRADE_SENTINEL;
 	vl_set(conn, f);
-	if ((conn->flags & VALENCE_F_STRICT) && conn->role == VALENCE_ROLE_SERVER &&
-	    (conn->tls_version < conn->min_tls_version || cls < conn->min_class) &&
-	    vl_decide(conn, VALENCE_OUT_BLOCKED, 0, 0))
-		vl_cnt(VALENCE_CNT_GUARD_BLOCKED);
+	if (conn->guard)
+		vl_judge(conn, cls);
+	return 0;
 }
 
 static __always_inline void vl_sh_enter(struct valence_sh_parser *s, __u8 phase, __u8 need)
@@ -213,6 +292,24 @@ static __always_inline int vl_sh_next_ext(struct valence_conn *conn)
 	return 1;
 }
 
+/* The legacy version. With it, the bytes of a guarded server are a ServerHello. Returns 0 for a
+ * binary protocol that looks similar. */
+static __always_inline int vl_sh_version(struct valence_conn *conn, __u16 v)
+{
+	conn->tls_version = v;
+	if (!conn->guard)
+		return 1;
+	if (v >> 8 != 3)
+		return 0;
+	conn->guard = VALENCE_GUARD_TLS;
+	/* The client sent an SSH banner to a TLS server. */
+	if (conn->transport != VALENCE_TR_TCP_TLS) {
+		conn->transport = VALENCE_TR_TCP_TLS;
+		vl_set(conn, VALENCE_F_DESYNC);
+	}
+	return 1;
+}
+
 /* One completed field. Returns 0 for malformed input. */
 static __always_inline int vl_sh_field(struct valence_conn *conn, __u32 v)
 {
@@ -229,7 +326,8 @@ static __always_inline int vl_sh_field(struct valence_conn *conn, __u32 v)
 		return 1;
 	case VALENCE_SH_FIXED:
 		if (s->skip == VL_SH_FIXED_LEN) {
-			conn->tls_version = (__u16)v;
+			if (!vl_sh_version(conn, (__u16)v))
+				return 0;
 			s->skip = 32;
 			s->need = 4;
 			return 1;
@@ -340,9 +438,14 @@ static __always_inline int vl_sh_step(vl_ctx_t ctx, struct valence_conn *conn, _
 		return n;
 	if (phase == VALENCE_SH_FIXED && !s->have && s->skip == VL_SH_FIXED_LEN &&
 	    n >= VL_SH_FIXED_LEN && s->msg_rem >= VL_SH_FIXED_LEN) {
-		if (vl_load(ctx, off, s->buf, 2) || vl_load(ctx, off + 2, s->random, 32))
+		if (vl_load(ctx, off, s->buf, 2))
 			return -1;
-		conn->tls_version = vl_be16(s->buf);
+		if (!vl_sh_version(conn, vl_be16(s->buf))) {
+			s->msg_rem -= 2;
+			return -2;
+		}
+		if (vl_load(ctx, off + 2, s->random, 32))
+			return -1;
 		s->msg_rem -= VL_SH_FIXED_LEN;
 		s->skip = 0;
 		vl_sh_enter(s, VALENCE_SH_SID_LEN, 1);
@@ -397,9 +500,7 @@ static __always_inline int vl_rec_end(struct valence_conn *conn, struct valence_
 	if (type == 21) {
 		c->hdr_have = 0;
 		vl_set(conn, VALENCE_F_ALERT_PLAINTEXT);
-		return c->hdr[0] == 2 &&
-		       vl_decide(conn, d ? VALENCE_OUT_ABORT_SERVER_ALERT : VALENCE_OUT_ABORT_CLIENT_ALERT,
-				 d + 1, c->hdr[1]);
+		return c->hdr[0] == 2 && vl_alert(conn, c, d, c->hdr[1]);
 	}
 	if (type == 22 && (f & (VALENCE_F_SH_SEEN | VALENCE_F_TLS13)) == VALENCE_F_SH_SEEN &&
 	    (f & (d ? VALENCE_F_CCS_S2C : VALENCE_F_CCS_C2S))) {
@@ -435,8 +536,7 @@ static __always_inline int vl_rec_start(struct valence_conn *conn, struct valenc
 			c->flags |= VALENCE_CUR_HS_FEED;
 	} else if (type == 21) {
 		if (len != 2) {
-			vl_decide(conn, d ? VALENCE_OUT_ABORT_SERVER_ALERT : VALENCE_OUT_ABORT_CLIENT_ALERT,
-				  d + 1, 255);
+			vl_alert(conn, c, d, 255);
 			return 1;
 		}
 	} else if ((f & (VALENCE_F_SH_SEEN | VALENCE_F_TLS13)) == (VALENCE_F_SH_SEEN | VALENCE_F_TLS13)) {
@@ -532,6 +632,7 @@ VL_GLOBAL int vl_step(vl_ctx_t ctx, struct valence_conn *conn, struct vl_pkt *p)
 	rlen = vl_be16(&c->hdr[3]);
 	h = vl_be16(&c->hdr[1]);
 	if (type < 20 || type > 23 || h < 0x0300 || h > 0x0304 ||
+	    (d == VALENCE_DIR_S2C && conn->guard == VALENCE_GUARD_SEARCH && type != 22 && (type != 21 || rlen != 2)) ||
 	    rlen > (conn->flags & VALENCE_F_TLS13 ? VL_TLS13_REC_MAX : VL_TLS12_REC_MAX)) {
 		vl_stop_dir(conn, c, p, p->seq + (off - p->poff) - 5, VALENCE_F_MALFORMED,
 			    VALENCE_CNT_MALFORMED);
@@ -543,11 +644,11 @@ VL_GLOBAL int vl_step(vl_ctx_t ctx, struct valence_conn *conn, struct vl_pkt *p)
 /* The first payload of a direction must start a handshake or alert record. The
  * record header check and the ServerHello parser check the rest, so the
  * result does not depend on where the first segment ends. */
-static __always_inline int vl_sync_ok(vl_ctx_t ctx, const struct vl_pkt *p)
+static __always_inline int vl_sync_ok(vl_ctx_t ctx, __u32 off)
 {
 	__u8 b = 0;
 
-	return !vl_load(ctx, p->poff, &b, 1) && (b == 21 || b == 22);
+	return !vl_load(ctx, off, &b, 1) && (b == 21 || b == 22);
 }
 
 /* Runs the cursor of direction p->dir over one TCP skb. SSH tracks only
@@ -555,18 +656,34 @@ static __always_inline int vl_sync_ok(vl_ctx_t ctx, const struct vl_pkt *p)
 VL_GLOBAL int vl_cursor(vl_ctx_t ctx, struct valence_conn *conn, struct vl_pkt *p)
 {
 	struct valence_dir_cursor *c;
-	__u32 seq, end, i;
+	__u32 seq, end, pos, i;
+	int guard, tls;
 
 	if (!conn || !p || (conn->flags & VALENCE_F_DECIDED))
 		return 0;
 	c = vl_dir(conn, p->dir & 1);
+	guard = conn->guard && (p->dir & 1) == VALENCE_DIR_S2C;
+	tls = guard || conn->transport == VALENCE_TR_TCP_TLS;
 	seq = p->seq;
 	end = p->end;
 	if (!(c->flags & VALENCE_CUR_SYNCED)) {
-		c->isn = seq;
-		c->next_seq = seq;
+		pos = seq;
+		if (guard) {
+			/* The guard knows the position in the stream, so a retransmission is not a start. */
+			if ((__s32)(end - c->next_seq) <= 0)
+				return 0;
+			if ((__s32)(c->next_seq - seq) > 0)
+				pos = c->next_seq;
+			if (!vl_sync_ok(ctx, p->poff + (pos - seq))) {
+				vl_not_tls(conn, c);
+				c->next_seq = end;
+				return 0;
+			}
+		}
+		c->isn = pos;
+		c->next_seq = pos;
 		c->flags |= VALENCE_CUR_SYNCED;
-		if (conn->transport == VALENCE_TR_TCP_TLS && !vl_sync_ok(ctx, p)) {
+		if (tls && !guard && !vl_sync_ok(ctx, p->poff)) {
 			vl_stop_dir(conn, c, p, seq, VALENCE_F_DESYNC, VALENCE_CNT_DESYNC);
 			return 0;
 		}
@@ -580,7 +697,7 @@ VL_GLOBAL int vl_cursor(vl_ctx_t ctx, struct valence_conn *conn, struct vl_pkt *
 		return 0;
 	}
 	p->off = p->poff + (c->next_seq - seq);
-	if (conn->transport == VALENCE_TR_TCP_TLS) {
+	if (tls) {
 		/* Unrolled: without CAP_PERFMON the verifier also follows the loop past its exit,
 		 * where the counter is unknown, and gives up. */
 #ifdef __bpf__
@@ -607,7 +724,13 @@ static __always_inline void vl_close(struct valence_conn *conn)
 	const struct valence_dir_cursor *c2s = &conn->dir[VALENCE_DIR_C2S];
 	__u32 f = conn->flags;
 
-	if (conn->transport != VALENCE_TR_TCP_TLS)
+	/* Every connection of a strict server has storage. Without TLS there is nothing to report. */
+	if (conn->guard == VALENCE_GUARD_SEARCH && !(c2s->flags & VALENCE_CUR_SYNCED))
+		return;
+	if (conn->guard && conn->alert_from == 1)
+		vl_decide(conn, VALENCE_OUT_ABORT_CLIENT_ALERT, 1, conn->alert_desc);
+	else if (conn->transport != VALENCE_TR_TCP_TLS ||
+		 (conn->guard && ((c2s->flags & VALENCE_CUR_DESYNC) || (f & VALENCE_F_DESYNC))))
 		vl_decide(conn, VALENCE_OUT_UNKNOWN, 0, 0);
 	else if (!(f & VALENCE_F_SH_SEEN) || !(f & VALENCE_F_TLS13))
 		vl_decide(conn, VALENCE_OUT_ABORT_CLOSE, 0, 0);

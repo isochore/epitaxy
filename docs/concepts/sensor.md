@@ -93,9 +93,19 @@ A policy with `downgradeProtection.mode: SocketReset` lets the sensor act.
 For a protected pod, the programs read each ServerHello. When the selected group is not hybrid, or the version is below TLS 1.3, they drop the packets from the client after that point. The client waits, and then receives a reset.
 This takes about 0.8 seconds in a local network, and up to about 3 seconds on slow paths.
 
+The guard reads only what the server sends. A client cannot avoid it with split, reordered or invalid segments.
+When a server starts a ServerHello and the programs cannot read it to its end, the guard drops the connection too.
+A connection without TLS passes, for example an HTTP health check on a different port of the pod.
+
 The guard covers TCP servers only. It covers pods with the injected groups in an enforced or canary cohort, and pods with the label `valence.yukiku.me/ratchet-strict: "true"`.
 It never covers a pod in a protected namespace.
 At its start, each probe tests the guard on its own sockets. A node that fails this test blocks the policy in the stage `PreFlight`.
+
+The guard has these limits:
+
+- It covers connections that start after the pod gets its minimum. For an older connection, it needs a ClientHello that starts a TCP segment.
+- With STARTTLS, the ServerHello must start a TCP segment. A client that does not read the text before STARTTLS can make the server join the text and the ServerHello in one segment. The guard then sees only text. For a port with STARTTLS, also set the groups in the configuration of the server.
+- A plaintext response with a recorded ServerHello at the start of a TCP segment looks like TLS, so the guard judges it.
 
 ## Bounds
 

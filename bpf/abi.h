@@ -8,6 +8,10 @@ enum valence_outcome { VALENCE_OUT_PENDING = 0, VALENCE_OUT_OK = 1, VALENCE_OUT_
 enum valence_conn_state { VALENCE_ST_HANDSHAKE = 1, VALENCE_ST_DECIDED = 2, VALENCE_ST_BLOCKED = 3 };
 enum valence_transport { VALENCE_TR_TCP_TLS = 1, VALENCE_TR_QUIC = 2, VALENCE_TR_SSH = 3 };
 enum valence_role { VALENCE_ROLE_UNKNOWN = 0, VALENCE_ROLE_CLIENT = 1, VALENCE_ROLE_SERVER = 2 };
+/* The guard of a strict server socket, until it has judged the ServerHello. */
+enum valence_guard { VALENCE_GUARD_OFF = 0,
+	VALENCE_GUARD_SEARCH = 1,         /* the server has not sent the start of a ServerHello */
+	VALENCE_GUARD_TLS = 2 };          /* a ServerHello has started: the connection must not pass without a judgment */
 enum valence_dir { VALENCE_DIR_C2S = 0, VALENCE_DIR_S2C = 1 };
 enum valence_close { VALENCE_CLOSE_NONE = 0, VALENCE_CLOSE_PEER_FIN = 1, VALENCE_CLOSE_LOCAL = 2, VALENCE_CLOSE_RESET = 3 };
 enum valence_quic_pkt { VALENCE_QUIC_INITIAL = 0, VALENCE_QUIC_0RTT = 1, VALENCE_QUIC_HANDSHAKE = 2,
@@ -63,7 +67,9 @@ struct valence_conn {                 /* 176 bytes, BPF_MAP_TYPE_SK_STORAGE valu
 	__u8  alert_desc;                 /* 255 when the alert is encrypted */
 	__u8  alert_from;                 /* 0 none, 1 client, 2 server; while pending, the first alert-sized
 	                                     record after the client flight */
-	__u8  hrr_count, close_kind, event_pending, _pad[3];
+	__u8  hrr_count, close_kind, event_pending;
+	__u8  guard;                      /* enum valence_guard */
+	__u8  head_lost, _pad[1];         /* head_lost: the pending summary reports a lost first segment */
 };
 
 struct valence_conn_summary {         /* 112 bytes, ring buffer events */
@@ -103,6 +109,7 @@ struct valence_quic_dgram {           /* 1,616 bytes, ring buffer quic */
 };
 
 struct valence_strict { __u16 min_tls_version; __u8 min_class, _pad[5]; };  /* 8 bytes, strict_cgroups value */
+struct valence_strict_sock { __u64 cgroup_id; struct valence_strict min; };  /* 16 bytes, strict_socks value */
 
 _Static_assert(sizeof(struct valence_hdr) == 8 && sizeof(struct valence_dir_cursor) == 36, "abi");
 _Static_assert(sizeof(struct valence_sh_parser) == 52 && sizeof(struct valence_conn) == 176, "abi");

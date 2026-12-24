@@ -92,6 +92,16 @@ struct {
 	__type(value, struct valence_strict);
 } strict_cgroups SEC(".maps");
 
+/* On each listener of a strict cgroup. The kernel copies the value to the sockets that the
+ * listener accepts, which tells sock_ops that a new server socket is strict: a sock_ops program
+ * cannot read the cgroup of its socket. */
+struct {
+	__uint(type, BPF_MAP_TYPE_SK_STORAGE);
+	__uint(map_flags, BPF_F_NO_PREALLOC | BPF_F_CLONE);
+	__type(key, int);
+	__type(value, struct valence_strict_sock);
+} strict_socks SEC(".maps");
+
 struct {
 	__uint(type, BPF_MAP_TYPE_LRU_HASH);
 	__uint(max_entries, 65536);
@@ -192,6 +202,13 @@ static __always_inline void vl_hdr(struct valence_hdr *h, __u16 kind, __u32 len)
 	h->len = len;
 }
 
+/* Direction 0 of an SSH connection is what the local socket sends. A strict server socket has its
+ * role before the protocol is known, so its directions are the other way round. */
+static __always_inline int vl_swapped(const struct valence_conn *conn)
+{
+	return conn->transport == VALENCE_TR_SSH && conn->role == VALENCE_ROLE_SERVER;
+}
+
 static __always_inline __u32 vl_dir_bytes(const struct valence_dir_cursor *c)
 {
 	return c->flags & VALENCE_CUR_SYNCED ? c->next_seq - c->isn : 0;
@@ -201,6 +218,7 @@ static __always_inline __u32 vl_dir_bytes(const struct valence_dir_cursor *c)
 VL_GLOBAL int vl_emit(struct valence_conn *conn, struct vl_pkt *p)
 {
 	struct valence_conn_summary *s;
+	__u32 c2s, s2c;
 
 	if (!conn || !p || !conn->event_pending)
 		return 1;
@@ -216,20 +234,22 @@ VL_GLOBAL int vl_emit(struct valence_conn *conn, struct vl_pkt *p)
 	s->outcome_ns = conn->outcome_ns;
 	__builtin_memcpy(s->local_addr, p->local_addr, 16);
 	__builtin_memcpy(s->remote_addr, p->remote_addr, 16);
-	s->bytes_c2s = vl_dir_bytes(&conn->dir[VALENCE_DIR_C2S]);
-	s->bytes_s2c = vl_dir_bytes(&conn->dir[VALENCE_DIR_S2C]);
-	s->flags = conn->flags;
+	c2s = vl_dir_bytes(&conn->dir[VALENCE_DIR_C2S]);
+	s2c = vl_dir_bytes(&conn->dir[VALENCE_DIR_S2C]);
+	s->bytes_c2s = vl_swapped(conn) ? s2c : c2s;
+	s->bytes_s2c = vl_swapped(conn) ? c2s : s2c;
+	s->flags = conn->head_lost ? VALENCE_F_HEAD_LOST : conn->flags;
 	s->mss_cache = p->mss;
 	s->local_port = p->local_port;
 	s->remote_port = p->remote_port;
 	s->tls_version = conn->tls_version;
 	s->cipher_suite = conn->cipher_suite;
 	s->selected_group = conn->selected_group;
-	s->retrans_segs = conn->retrans_segs;
+	s->retrans_segs = conn->head_lost ? 1 : conn->retrans_segs;
 	s->family = p->family;
 	s->transport = conn->transport;
 	s->role = conn->transport == VALENCE_TR_SSH ? VALENCE_ROLE_UNKNOWN : conn->role;
-	s->outcome = conn->outcome;
+	s->outcome = conn->head_lost ? VALENCE_OUT_UNKNOWN : conn->outcome;
 	s->group_class = conn->group_class;
 	s->alert_desc = conn->alert_desc;
 	s->alert_from = conn->alert_from;
@@ -263,7 +283,7 @@ VL_GLOBAL int vl_chunk(vl_ctx_t ctx, struct valence_conn *conn, struct vl_pkt *p
 	ch->sock_cookie = p->cookie;
 	ch->stream_off = cur - vl_dir(conn, p->dir & 1)->isn;
 	ch->data_len = (__u16)n;
-	ch->dir = p->dir & 1;
+	ch->dir = vl_swapped(conn) ? !(p->dir & 1) : p->dir & 1;
 	ch->flags = cur + (__u32)n == (__u32)lim ? (__u8)(lim >> 32) : 0;
 	ch->cgroup_id = conn->cgroup_id;
 	bpf_ringbuf_submit(ch, vl_wake(&capture));
@@ -340,7 +360,7 @@ VL_GLOBAL int vl_conn_skb(vl_ctx_t ctx, struct valence_conn *conn, struct vl_pkt
 		/* The hooks of both directions can run at once. The atomic is a full barrier: at
 		 * least one of them sees that the other direction is done too. */
 		vl_set(conn, 0);
-		if (conn->dir[0].flags & conn->dir[1].flags & VALENCE_CUR_CAP_DONE)
+		if (!conn->guard && (conn->dir[0].flags & conn->dir[1].flags & VALENCE_CUR_CAP_DONE))
 			vl_decide(conn, VALENCE_OUT_UNKNOWN, 0, 0);
 	}
 	return 0;
@@ -580,7 +600,8 @@ static __always_inline int vl_match(struct __sk_buff *skb, const struct vl_pkt *
 
 /* Sets the fields of new storage and then publishes it with a state. Both ends of SSH speak
  * first, so the hooks of both directions can do this at the same time, with the same values. */
-static __always_inline void vl_init(struct valence_conn *conn, const struct vl_pkt *p, int kind, __u64 cg)
+static __always_inline void vl_init(struct valence_conn *conn, const struct vl_pkt *p, int kind, __u64 cg,
+				    __u32 snd_nxt)
 {
 	struct valence_strict *st;
 
@@ -595,11 +616,8 @@ static __always_inline void vl_init(struct valence_conn *conn, const struct vl_p
 		conn->transport = VALENCE_TR_TCP_TLS;
 		conn->role = p->egress ? VALENCE_ROLE_CLIENT : VALENCE_ROLE_SERVER;
 		st = bpf_map_lookup_elem(&strict_cgroups, &cg);
-		if (st) {
-			conn->min_tls_version = st->min_tls_version;
-			conn->min_class = st->min_class;
-			vl_set(conn, VALENCE_F_STRICT);
-		}
+		if (st && !p->egress)
+			vl_guard_start(conn, st, snd_nxt);
 	}
 	vl_set(conn, 0); /* full barrier, pairs with vl_ready() */
 	conn->state = VALENCE_ST_HANDSHAKE;
@@ -614,10 +632,57 @@ static __always_inline int vl_ready(struct valence_conn *conn)
 	return ready;
 }
 
+/* Storage of a new strict server socket. It exists before the first payload in both directions,
+ * so the start of the ServerHello does not depend on what arrives from the client. */
+static __always_inline void vl_guard_open(struct valence_conn *conn, const struct valence_strict *min, __u64 cg,
+					  __u32 snd_nxt)
+{
+	conn->cgroup_id = cg;
+	conn->start_ns = bpf_ktime_get_ns();
+	conn->sh.need = 4;
+	conn->transport = VALENCE_TR_TCP_TLS;
+	conn->role = VALENCE_ROLE_SERVER;
+	vl_guard_start(conn, min, snd_nxt);
+	vl_set(conn, 0); /* full barrier, pairs with vl_ready() */
+	conn->state = VALENCE_ST_HANDSHAKE;
+}
+
+/* Selects the segments of a guarded socket for the cursors. Returns 0 for client bytes before a
+ * ClientHello or an SSH banner. */
+VL_GLOBAL int vl_guard_skb(vl_ctx_t skb, struct valence_conn *conn, struct vl_pkt *p)
+{
+	struct valence_dir_cursor *s2c;
+	int kind;
+
+	if (!conn || !p)
+		return 0;
+	s2c = &conn->dir[VALENCE_DIR_S2C];
+	if (p->egress) {
+		/* Only as the first bytes: later, a server can repeat text of the client. */
+		if (!(s2c->flags & VALENCE_CUR_SYNCED) && p->seq == s2c->isn && s2c->next_seq == s2c->isn &&
+		    vl_match(skb, p) == VL_MATCH_SSH) {
+			conn->transport = VALENCE_TR_SSH;
+			conn->guard = VALENCE_GUARD_OFF;
+		}
+		return 1;
+	}
+	if (conn->dir[VALENCE_DIR_C2S].flags & VALENCE_CUR_SYNCED)
+		return 1;
+	kind = vl_match(skb, p);
+	if (kind == VL_MATCH_NONE)
+		return 0;
+	if (kind == VL_MATCH_SSH && conn->guard == VALENCE_GUARD_SEARCH)
+		conn->transport = VALENCE_TR_SSH;
+	conn->start_ns = bpf_ktime_get_ns();
+	return 1;
+}
+
 /* Shared by the production programs and the test wrapper. Returns the cgroup_skb verdict. */
 static __always_inline int vl_tcp_conn(struct __sk_buff *skb, struct valence_conn *conn, struct vl_pkt *p)
 {
 	p->dir = p->egress == (conn->role == VALENCE_ROLE_CLIENT) ? VALENCE_DIR_C2S : VALENCE_DIR_S2C;
+	if (conn->guard && conn->state != VALENCE_ST_BLOCKED && p->poff < p->len && !vl_guard_skb(skb, conn, p))
+		return 1;
 	vl_conn_skb(skb, conn, p);
 	return p->egress || conn->state != VALENCE_ST_BLOCKED;
 }
@@ -632,31 +697,40 @@ static __always_inline int vl_past_preamble(struct bpf_tcp_sock *tp)
 /* The first data segment that arrives on a server socket is not the first of the stream. On a path
  * that drops large packets without an ICMP error, this is all that a server sees of a client whose
  * ClientHello needs two segments. */
-static __always_inline int vl_head_lost(struct bpf_sock *sk, struct bpf_tcp_sock *tp, struct vl_pkt *p, __u64 cg)
+static __always_inline int vl_head_lost(const struct bpf_tcp_sock *tp, const struct vl_pkt *p)
 {
-	struct valence_conn *conn;
+	return !p->egress && p->poff < p->len && !tp->data_segs_in && (__s32)(p->seq - tp->rcv_nxt) > 0;
+}
 
-	if (p->egress || !tp || tp->data_segs_in || (__s32)(p->seq - tp->rcv_nxt) <= 0)
-		return 0;
-	conn = bpf_sk_storage_get(&conn_store, sk, 0, BPF_SK_STORAGE_GET_F_CREATE);
-	if (!conn) {
-		vl_cnt(VALENCE_CNT_STORAGE_CREATE_FAILED);
-		return 1;
-	}
-	conn->cgroup_id = cg;
-	conn->start_ns = bpf_ktime_get_ns();
-	conn->outcome_ns = conn->start_ns;
-	conn->transport = VALENCE_TR_TCP_TLS;
-	conn->role = VALENCE_ROLE_SERVER;
-	conn->outcome = VALENCE_OUT_UNKNOWN;
-	conn->flags = VALENCE_F_HEAD_LOST;
-	conn->retrans_segs = 1;
+/* The retransmission of the first segment starts the normal tracking. */
+static __always_inline void vl_emit_head_lost(struct valence_conn *conn, struct vl_pkt *p)
+{
+	conn->head_lost = 1;
 	conn->event_pending = 1;
-	p->mss = tp->mss_cache;
 	vl_emit(conn, p);
-	/* The retransmission of the first segment starts the normal tracking. */
-	bpf_sk_storage_delete(&conn_store, sk);
-	return 1;
+	conn->event_pending = 0;
+	conn->head_lost = 0;
+}
+
+/* A packet on a listener. The last packet of the TCP handshake arrives here before the kernel
+ * creates the new socket, so the new socket gets the present value. */
+static __always_inline void vl_listener(struct __sk_buff *skb, struct bpf_sock *sk)
+{
+	__u64 cg = bpf_skb_cgroup_id(skb);
+	struct valence_strict *min = bpf_map_lookup_elem(&strict_cgroups, &cg);
+	struct valence_strict_sock *ss;
+
+	if (!min || bpf_map_lookup_elem(&cgroup_skip, &cg)) {
+		bpf_sk_storage_delete(&strict_socks, sk);
+		return;
+	}
+	ss = bpf_sk_storage_get(&strict_socks, sk, 0, BPF_SK_STORAGE_GET_F_CREATE);
+	if (!ss) {
+		vl_cnt(VALENCE_CNT_STORAGE_CREATE_FAILED);
+		return;
+	}
+	ss->min = *min;
+	ss->cgroup_id = cg;
 }
 
 static __always_inline int vl_skb(struct __sk_buff *skb, __u8 egress)
@@ -667,7 +741,7 @@ static __always_inline int vl_skb(struct __sk_buff *skb, __u8 egress)
 	struct vl_pkt p;
 	__u8 proto = 0;
 	__u64 cg;
-	int verdict;
+	int verdict, lost;
 
 	sk = skb->sk;
 	if (!sk)
@@ -692,25 +766,34 @@ static __always_inline int vl_skb(struct __sk_buff *skb, __u8 egress)
 			vl_quic(skb, &p, cg);
 		return 1;
 	}
+	tp = bpf_tcp_sock(sk);
+	if (!tp)
+		return 1;
 	/* Looked up again: a pointer from the branch above would be a plain 0 on the paths of
 	 * other protocols, and the verifier also follows them past the test below. */
 	conn = bpf_sk_storage_get(&conn_store, sk, 0, 0);
 	if (!conn || !vl_ready(conn)) {
 		int kind;
 
-		if (p.poff >= p.len)
-			return 1;
 		if (sk->state == BPF_TCP_LISTEN) {
-			vl_cnt(VALENCE_CNT_MISSED_ON_LISTENER);
+			if (!egress)
+				vl_listener(skb, sk);
+			if (p.poff < p.len)
+				vl_cnt(VALENCE_CNT_MISSED_ON_LISTENER);
 			return 1;
 		}
+		if (p.poff >= p.len)
+			return 1;
+		/* The storage of a strict socket comes from sock_ops only: the first payload can arrive
+		 * on another CPU before that, and it must not select the protocol. */
+		if (sk->state == BPF_TCP_SYN_RECV && bpf_sk_storage_get(&strict_socks, sk, 0, 0))
+			return 1;
 		cg = bpf_skb_cgroup_id(skb);
 		if (bpf_map_lookup_elem(&cgroup_skip, &cg))
 			return 1;
-		if (vl_head_lost(sk, bpf_tcp_sock(sk), &p, cg))
-			return 1;
+		lost = vl_head_lost(tp, &p);
 		kind = vl_match(skb, &p);
-		if (kind == VL_MATCH_NONE)
+		if (!lost && kind == VL_MATCH_NONE)
 			return 1;
 		conn = bpf_sk_storage_get(&conn_store, sk, 0, BPF_SK_STORAGE_GET_F_CREATE);
 		/* The create fails when the hook of the other direction was faster. */
@@ -720,11 +803,22 @@ static __always_inline int vl_skb(struct __sk_buff *skb, __u8 egress)
 			vl_cnt(VALENCE_CNT_STORAGE_CREATE_FAILED);
 			return 1;
 		}
-		vl_init(conn, &p, kind, cg);
+		if (lost) {
+			conn->cgroup_id = cg;
+			conn->transport = VALENCE_TR_TCP_TLS;
+			conn->role = VALENCE_ROLE_SERVER;
+			p.mss = tp->mss_cache;
+			vl_emit_head_lost(conn, &p);
+			bpf_sk_storage_delete(&conn_store, sk);
+			return 1;
+		}
+		vl_init(conn, &p, kind, cg, tp->snd_nxt);
 	}
-	tp = bpf_tcp_sock(sk);
-	if (tp)
-		p.mss = tp->mss_cache;
+	p.mss = tp->mss_cache;
+	if (conn->guard && vl_head_lost(tp, &p)) {
+		vl_emit_head_lost(conn, &p);
+		return 1;
+	}
 	verdict = vl_tcp_conn(skb, conn, &p);
 	if (conn->event_pending && !vl_emit(conn, &p) && conn->state != VALENCE_ST_BLOCKED)
 		bpf_sk_storage_delete(&conn_store, sk);
@@ -773,6 +867,25 @@ static __always_inline void vl_sockops_pkt(struct bpf_sock_ops *skops, struct vl
 	}
 }
 
+static __always_inline void vl_established(struct bpf_sock_ops *skops)
+{
+	struct valence_strict_sock *ss;
+	struct valence_conn *conn;
+	struct bpf_sock *sk = skops->sk;
+
+	if (!sk)
+		return;
+	ss = bpf_sk_storage_get(&strict_socks, sk, 0, 0);
+	if (!ss)
+		return;
+	conn = bpf_sk_storage_get(&conn_store, sk, 0, BPF_SK_STORAGE_GET_F_CREATE);
+	if (!conn) {
+		vl_cnt(VALENCE_CNT_STORAGE_CREATE_FAILED);
+		return;
+	}
+	vl_guard_open(conn, &ss->min, ss->cgroup_id, skops->snd_nxt);
+}
+
 SEC("sockops")
 int valence_sockops(struct bpf_sock_ops *skops)
 {
@@ -783,8 +896,10 @@ int valence_sockops(struct bpf_sock_ops *skops)
 	__u32 segs;
 
 	switch (skops->op) {
-	case BPF_SOCK_OPS_ACTIVE_ESTABLISHED_CB:
 	case BPF_SOCK_OPS_PASSIVE_ESTABLISHED_CB:
+		vl_established(skops);
+		/* fallthrough */
+	case BPF_SOCK_OPS_ACTIVE_ESTABLISHED_CB:
 		if (bpf_sock_ops_cb_flags_set(skops, skops->bpf_sock_ops_cb_flags |
 							     BPF_SOCK_OPS_STATE_CB_FLAG |
 							     BPF_SOCK_OPS_RETRANS_CB_FLAG))
@@ -821,8 +936,13 @@ int valence_sockops(struct bpf_sock_ops *skops)
 		default:
 			conn->close_kind = VALENCE_CLOSE_RESET;
 		}
-		vl_close(conn);
+		if (!conn->guard)
+			vl_close(conn);
 	}
+	/* A server can still send its ServerHello and data after a FIN, so the guard stays to the end. */
+	if (skops->op == BPF_SOCK_OPS_STATE_CB && skops->args[1] == BPF_TCP_CLOSE && conn->guard &&
+	    conn->state != VALENCE_ST_BLOCKED)
+		vl_close(conn);
 	vl_sockops_pkt(skops, &p);
 	if (conn->event_pending && !vl_emit(conn, &p) && conn->state != VALENCE_ST_BLOCKED)
 		bpf_sk_storage_delete(&conn_store, sk);

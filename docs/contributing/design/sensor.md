@@ -35,11 +35,12 @@ Consequences and rules:
 
 - STARTTLS works, because the match does not need the first byte of the connection. A handshake after more than 16,384 bytes is not seen.
 - A ClientHello in the third segment of the TCP handshake arrives on the listener socket, which has no storage. The program counts it as missed.
+- A strict server socket is different: it has storage from the start. [Guard](#guard) tells you why.
 - Some paths drop large packets and send no ICMP error. Of a ClientHello in two segments, the server then sees only the second one. When the first data on a server socket has a sequence number after a gap, the program reports one lost segment. This report is evidence for the check `PathMss` and not a connection. The retransmission of the first segment starts the usual tracking.
 - The payload length comes from `skb->len`. The IP header has the length 0 in a BIG TCP packet.
 - Both SSH directions can create the storage at the same time on two CPUs. The creator writes the fields, then a full barrier, and `state` last. A reader checks `state` first.
 - The program deletes the storage after it emits the summary. A blocked connection keeps it, because the guard needs it for each later packet.
-- When a socket leaves the established state, the callback decides an outcome that no packet decided. At `BPF_TCP_CLOSE` it always deletes the storage.
+- When a socket leaves the established state, the callback decides an outcome that no packet decided. A guarded socket waits until `BPF_TCP_CLOSE`, because its server can still send a ServerHello after a FIN. At `BPF_TCP_CLOSE` it always deletes the storage.
 
 ## Record cursor
 
@@ -82,7 +83,7 @@ A Finished record has at least 45 bytes, and an empty client Certificate has 25 
 - Two hooks can decide at the same time. An atomic OR of the decided flag selects one owner, and only the owner writes the outcome.
 - When the ring buffer is full, the owner keeps a pending flag. The next hook of the socket tries again.
 
-At a close without a decision, `vl_close` uses this order:
+At a close without a decision, `vl_close` uses this order. Before a ServerHello, a guarded connection first uses a client alert, and then a stop of a cursor.
 
 1. The protocol is not TLS: unknown.
 2. No ServerHello, or not TLS 1.3: closed.
@@ -124,11 +125,41 @@ The outcome is `OK` when both directions sent a short header. A CONNECTION_CLOSE
 
 The guard enforces a minimum group for a pod, in mode `SocketReset`. A `cgroup_skb` program can only pass or drop a packet, and it cannot end a socket. The guard therefore combines two hooks.
 
-1. At the creation of the storage, the program copies the minimum of the cgroup from the strict map. A change applies to later connections.
+1. At the start of the connection, the program copies the minimum of the cgroup from the strict map. A change applies to later connections.
 2. The ServerHello decides. The packet with the ServerHello passes, because it has only public values.
 3. From then on, ingress drops each packet of the socket. The client Finished never arrives, so the application never sees the connection.
 4. The server retransmits. The retransmission callback sets `TCP_USER_TIMEOUT` to 1 ms, and the kernel closes the socket with `ETIMEDOUT`.
 5. The next packet of the client finds no socket and gets a reset.
+
+### Input of the decision
+
+The decision uses only bytes that the local server sends. The client direction is not usable, also not with reassembly: ingress runs before TCP, so it also sees segments that TCP then drops, for example with a wrong checksum.
+Such a segment can look like an alert, a gap or a different protocol. Before the ServerHello, all events of the client direction therefore only stop the client cursor and the report of the offered groups.
+
+The guard needs the position of the first server byte, so the storage must exist before the first payload.
+
+1. `sock_ops` runs when a server socket is established and knows the next sequence number. It has no helper that reads the cgroup of the socket, so it cannot find the minimum there.
+2. Ingress sees each SYN and the last packet of each TCP handshake on the listener. It can read the cgroup, and it writes the minimum to `strict_socks`, a `SK_STORAGE` map with `BPF_F_CLONE`, on the listener.
+3. The kernel copies this entry to the new socket. `sock_ops` finds it and creates the storage.
+
+Other listeners pay one lookup in the strict map for each packet, and other connections pay nothing for each packet.
+A socket from before the minimum has no entry. It gets its storage from a ClientHello, with the present send position of the socket.
+
+`guard` in `struct valence_conn` has the state:
+
+| State | Server bytes | A stop of the parser |
+| :--- | :--- | :--- |
+| `SEARCH` | No ServerHello yet. The fields can arrive one byte at a time. | Not TLS: the connection passes, and the search starts again at the next segment |
+| `TLS` | The headers of a ServerHello and its legacy version were correct | Blocks the connection |
+| `OFF` | The guard accepted the ServerHello, or the first bytes were an SSH banner | The usual rules apply |
+
+- A HelloRetryRequest keeps the state `TLS`. A fatal alert from the server ends the guard.
+- The search has no byte limit. A client can request as much text as it wants before STARTTLS.
+- The search tests the start of a segment and not each byte. A test of each byte costs too much for plaintext servers. This is the reason for the limit of STARTTLS.
+- A strict connection without a ClientHello and without a ServerHello gives no event at its end. Otherwise each health check would be a failed handshake.
+- When the client direction was not readable and the guard accepted the ServerHello, the outcome is unknown.
+
+### Self-test and strict map
 
 The probe tests this path at start with a loopback connection. Without a passed test, the check `KernelGuard` fails, and no policy with `SocketReset` starts.
 

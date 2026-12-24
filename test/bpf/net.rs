@@ -19,7 +19,7 @@ use rustls::{ClientConfig, ClientConnection, RootCertStore, ServerConfig, Server
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, UdpSocket};
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, FromRawFd};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
@@ -1316,19 +1316,9 @@ fn netem(env: &mut Env) -> T {
 }
 
 fn kernel_guard(env: &mut Env) -> T {
-    let cg = fs::metadata(CGROUP).map_err(|e| e.to_string())?;
-    let cg = std::os::unix::fs::MetadataExt::ino(&cg);
-    let strict = abi::Strict {
-        min_tls_version: 0x0304,
-        min_class: 2,
-        ..Default::default()
-    };
-    env.probe()
-        .set_strict(cg, Some(strict))
-        .map_err(|e| e.to_string())?;
     let before = env.counters();
     let p = port();
-    let res = (|| -> T {
+    strict(env, |env| {
         let (c, s) = rustls_pair(
             env,
             server_cfg(env, &[], false),
@@ -1385,11 +1375,306 @@ fn kernel_guard(env: &mut Env) -> T {
                 ..OK13
             },
         )
-    })();
+    })
+}
+
+/// Runs f with the test cgroup as a strict cgroup.
+fn strict<R>(env: &mut Env, f: impl FnOnce(&mut Env) -> Result<R, String>) -> Result<R, String> {
+    let cg = fs::metadata(CGROUP).map_err(|e| e.to_string())?;
+    let cg = std::os::unix::fs::MetadataExt::ino(&cg);
+    let min = abi::Strict {
+        min_tls_version: 0x0304,
+        min_class: 2,
+        ..Default::default()
+    };
+    env.probe()
+        .set_strict(cg, Some(min))
+        .map_err(|e| e.to_string())?;
+    let res = f(env);
     env.probe()
         .set_strict(cg, None)
         .map_err(|e| e.to_string())?;
     res
+}
+
+fn setopt(s: &impl AsRawFd, level: libc::c_int, name: libc::c_int, v: libc::c_int) {
+    // SAFETY: setsockopt reads one int.
+    let r = unsafe { libc::setsockopt(s.as_raw_fd(), level, name, (&raw const v).cast(), 4) };
+    assert_eq!(
+        r,
+        0,
+        "setsockopt {level} {name}: {}",
+        io::Error::last_os_error()
+    );
+}
+
+/// A client socket with options that must be set before connect.
+fn connect_with(port: u16, opts: &[(libc::c_int, libc::c_int, libc::c_int)]) -> TcpStream {
+    // SAFETY: a new socket, and connect with a valid address.
+    unsafe {
+        let s = TcpStream::from_raw_fd(libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0));
+        for &(level, name, v) in opts {
+            setopt(&s, level, name, v);
+        }
+        let mut a: libc::sockaddr_in = std::mem::zeroed();
+        a.sin_family = libc::AF_INET as u16;
+        a.sin_port = port.to_be();
+        a.sin_addr.s_addr = u32::from_ne_bytes([10, 231, 0, 1]);
+        let r = libc::connect(
+            s.as_raw_fd(),
+            (&raw const a).cast(),
+            size_of::<libc::sockaddr_in>() as u32,
+        );
+        assert_eq!(r, 0, "connect: {}", io::Error::last_os_error());
+        s
+    }
+}
+
+/// How a client of a strict server shapes its connection.
+#[derive(Default, Clone)]
+struct Shape {
+    name: &'static str,
+    cuts: Vec<usize>,
+    opts: Vec<(libc::c_int, libc::c_int, libc::c_int)>,
+    /// The lines of text that the server sends before the handshake.
+    text: usize,
+    alpn_bytes: usize,
+}
+
+fn shapes() -> Vec<Shape> {
+    let tcp = libc::IPPROTO_TCP;
+    let base = Shape::default();
+    vec![
+        Shape {
+            name: "record header split after 3 bytes",
+            cuts: vec![3],
+            ..base.clone()
+        },
+        Shape {
+            name: "one byte, then the rest",
+            cuts: vec![1],
+            ..base.clone()
+        },
+        Shape {
+            name: "five segments",
+            cuts: vec![1, 2, 5, 100],
+            ..base.clone()
+        },
+        Shape {
+            name: "STARTTLS, split",
+            cuts: vec![5],
+            text: 1,
+            ..base.clone()
+        },
+        Shape {
+            name: "STARTTLS after 55 KB of text",
+            text: 5000,
+            ..base.clone()
+        },
+        Shape {
+            name: "TCP Fast Open",
+            opts: vec![(tcp, libc::TCP_FASTOPEN_CONNECT, 1)],
+            ..base.clone()
+        },
+        Shape {
+            name: "small segments from the server",
+            cuts: vec![4],
+            opts: vec![(tcp, libc::TCP_MAXSEG, 88)],
+            ..base.clone()
+        },
+        Shape {
+            name: "small window",
+            cuts: vec![4],
+            opts: vec![
+                (tcp, libc::TCP_WINDOW_CLAMP, 1),
+                (libc::SOL_SOCKET, libc::SO_RCVBUF, 1),
+            ],
+            ..base.clone()
+        },
+        Shape {
+            name: "ClientHello of 20 KB",
+            cuts: vec![2],
+            alpn_bytes: 20_000,
+            ..base.clone()
+        },
+    ]
+}
+
+fn shaped_pair(
+    env: &mut Env,
+    groups: &[&'static dyn SupportedKxGroup],
+    shape: &Shape,
+) -> (PeerResult, PeerResult, Option<ConnSummary>) {
+    let p = port();
+    let l = listen(NS_S, ADDR_S, p);
+    setopt(&l, libc::IPPROTO_TCP, libc::TCP_FASTOPEN, 8);
+    let scfg = server_cfg(env, &[], false);
+    let mut ccfg = client_cfg(env, groups, "ca.pem", None);
+    Arc::get_mut(&mut ccfg).expect("one owner").alpn_protocols =
+        vec![vec![b'a'; 250]; shape.alpn_bytes / 251];
+    let (text, shape) = (shape.text, shape.clone());
+    let srv = in_ns(NS_S, move || {
+        let (mut s, _) = l.accept().expect("accept");
+        s.write_all(&b"220 ready\r\n".repeat(text))
+            .expect("write text");
+        serve_tls(s, scfg)
+    });
+    let cli = in_ns(NS_C, move || {
+        let mut s = connect_with(p, &shape.opts);
+        s.read_exact(&mut vec![0; 11 * text]).expect("read text");
+        client_tls(s, ccfg, &shape.cuts)
+    });
+    let (c, s) = (cli.join().expect("client"), srv.join().expect("server"));
+    let deadline = Instant::now() + Duration::from_secs(1);
+    loop {
+        env.poll();
+        let mut ss = env.summaries(p).1;
+        // With loss, a report of a lost first segment can come before the summary.
+        ss.retain(|s| !s.has(Flag::VALENCE_F_HEAD_LOST));
+        assert!(ss.len() <= 1, "{ss:?}");
+        if !ss.is_empty() || Instant::now() > deadline {
+            return (c, s, ss.pop());
+        }
+    }
+}
+
+/// The guard of a strict server does not depend on what the client controls.
+fn guard_client_shapes(env: &mut Env) -> T {
+    let blocked = out(Outcome::VALENCE_OUT_BLOCKED);
+    strict(env, |env| {
+        let mut failed = Vec::new();
+        for shape in shapes() {
+            let before = env.counters().get(Counter::VALENCE_CNT_GUARD_BLOCKED);
+            let (c, s, sum) = shaped_pair(env, &[aws::kx_group::X25519], &shape);
+            let n = env.counters().get(Counter::VALENCE_CNT_GUARD_BLOCKED) - before;
+            println!(
+                "     classical, {}: client {:?}, server {:?}, server read {} bytes",
+                shape.name, c.err, s.err, s.app_bytes
+            );
+            if c.err.is_none()
+                || s.app_bytes != 0
+                || n != 1
+                || sum.map(|s| s.outcome) != Some(blocked)
+            {
+                failed.push(format!("classical, {}: {n} blocked, {sum:?}", shape.name));
+            }
+            let (c, s, sum) = shaped_pair(env, &[], &shape);
+            if c.err.is_some() || s.err.is_some() || sum.is_none_or(|s| s.outcome == blocked) {
+                let e = (c.err, s.err);
+                failed.push(format!("hybrid, {}: {e:?} {sum:?}", shape.name));
+            }
+        }
+        if failed.is_empty() {
+            Ok(())
+        } else {
+            Err(failed.join("; "))
+        }
+    })
+}
+
+/// Loss and reordering on the path do not block a hybrid client, whose ClientHello needs two segments.
+fn guard_reordered(env: &mut Env) -> T {
+    sh(&format!(
+        "ip netns exec {NS_C} tc qdisc replace dev {IF_C} root netem delay 2ms reorder 40% 50% loss 5%"
+    ))?;
+    let res = strict(env, |env| {
+        for cuts in [vec![], vec![3], vec![700]].iter().cycle().take(12) {
+            let shape = Shape {
+                cuts: cuts.clone(),
+                ..Shape::default()
+            };
+            let (c, s, sum) = shaped_pair(env, &[], &shape);
+            check!(c.err.is_none() && s.err.is_none());
+            check!(sum.is_some_and(|s| s.outcome != out(Outcome::VALENCE_OUT_BLOCKED)));
+        }
+        Ok(())
+    });
+    let _ = sh(&format!(
+        "ip netns exec {NS_C} tc qdisc del dev {IF_C} root"
+    ));
+    res
+}
+
+/// A client that closes its direction early can still read data that the server sends with its
+/// first flight, so the guard stays until the ServerHello.
+fn guard_half_closed(env: &mut Env) -> T {
+    let (c, _) = rustls_pair(
+        env,
+        server_cfg(env, &[], false),
+        client_cfg(env, &[aws::kx_group::X25519], "ca.pem", None),
+        ADDR_S,
+        port(),
+        vec![],
+    );
+    let part = |d: u8| -> Vec<u8> {
+        let log = c.log.iter().skip_while(|(x, _)| *x != d);
+        log.take_while(|(x, _)| *x == d)
+            .flat_map(|(_, b)| b.clone())
+            .collect()
+    };
+    let (hello, flight) = (part(0), part(1));
+    strict(env, |env| {
+        let p = port();
+        let l = listen(NS_S, ADDR_S, p);
+        let srv = in_ns(NS_S, move || {
+            let (mut s, _) = l.accept().expect("accept");
+            s.read_to_end(&mut Vec::new()).expect("read to FIN");
+            s.write_all(&flight).expect("write");
+            s.shutdown(std::net::Shutdown::Write).expect("shutdown");
+            thread::sleep(Duration::from_millis(500));
+        });
+        in_ns(NS_C, move || {
+            let mut s = TcpStream::connect(sa(ADDR_S, p)).expect("connect");
+            s.write_all(&hello).expect("write");
+            s.shutdown(std::net::Shutdown::Write).expect("shutdown");
+            let _ = s.read_to_end(&mut Vec::new());
+        })
+        .join()
+        .expect("client");
+        srv.join().expect("server");
+        env.poll();
+        let (_, ss) = env.summaries(p);
+        eq!(
+            ss.iter().map(|s| s.outcome).collect::<Vec<_>>(),
+            vec![out(Outcome::VALENCE_OUT_BLOCKED)]
+        );
+        Ok(())
+    })
+}
+
+/// A strict server that does not speak TLS is not affected and causes no event.
+fn guard_plaintext(env: &mut Env) -> T {
+    strict(env, |env| {
+        for n in [2, 1000, 100_000] {
+            let p = port();
+            let l = listen(NS_S, ADDR_S, p);
+            let srv = in_ns(NS_S, move || {
+                let (mut s, _) = l.accept().expect("accept");
+                let mut v = vec![0; n];
+                s.read_exact(&mut v).expect("read");
+                s.write_all(&v).expect("write");
+            });
+            let same = in_ns(NS_C, move || {
+                let mut s = TcpStream::connect(sa(ADDR_S, p)).expect("connect");
+                let sent: Vec<u8> = b"HTTP/1.1 200 OK\r\n\r\n"
+                    .iter()
+                    .copied()
+                    .cycle()
+                    .take(n)
+                    .collect();
+                s.write_all(&sent).expect("write");
+                let mut v = Vec::new();
+                s.read_to_end(&mut v).expect("read");
+                v == sent
+            });
+            check!(same.join().expect("client"));
+            srv.join().expect("server");
+            env.poll();
+            env.poll();
+            eq!(env.summaries(p).1.len(), 0);
+        }
+        Ok(())
+    })
 }
 
 fn guard_self_test(env: &mut Env) -> T {
@@ -1813,6 +2098,10 @@ fn main() {
         ("segments/offloads", offloads),
         ("segments/netem", netem),
         ("guard/strict_server", kernel_guard),
+        ("guard/client_shapes", guard_client_shapes),
+        ("guard/reordered", guard_reordered),
+        ("guard/half_closed", guard_half_closed),
+        ("guard/plaintext", guard_plaintext),
         ("counters/missed_on_listener", missed_on_listener),
         ("tls13/starttls_preamble", starttls_preamble),
         ("ssh/capture", ssh_capture),

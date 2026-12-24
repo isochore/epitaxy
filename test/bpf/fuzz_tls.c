@@ -9,6 +9,8 @@
  * that the final state equals one pass over the recorded segments.
  * Fuzz mode (-DVL_FUZZ, libFuzzer): compare the segments of the input with the
  * same bytes where adjacent segments of one direction are merged.
+ * Both modes also run the guard of a strict server: the client segments must not change
+ * its decision.
  */
 #include <linux/types.h>
 #include <stdio.h>
@@ -80,8 +82,12 @@ struct run {
 	__u32 isn[2], off[2];
 };
 
+static int guarded; /* the runs are a strict server socket that must select a hybrid group */
+
 static void start(struct run *r)
 {
+	static const struct valence_strict min = { .min_tls_version = 0x0304, .min_class = 2 };
+
 	memset(r, 0, sizeof(*r));
 	r->conn.transport = VALENCE_TR_TCP_TLS;
 	r->conn.role = VALENCE_ROLE_CLIENT;
@@ -89,6 +95,10 @@ static void start(struct run *r)
 	r->conn.sh.need = 4;
 	r->isn[0] = 0xfffffff0; /* wraps */
 	r->isn[1] = 77;
+	if (guarded) {
+		r->conn.role = VALENCE_ROLE_SERVER;
+		vl_guard_start(&r->conn, &min, r->isn[1]);
+	}
 }
 
 /* Feeds bytes [from, to) of a direction stream as one skb. */
@@ -170,6 +180,36 @@ static __u8 *streams(const struct seg *s, int n, const __u8 *out[2])
 	return buf;
 }
 
+/* 1 when the guard decides the same without the client segments, and without the segmentation of
+ * a server stream that starts with a ServerHello. */
+static int guard_holds(const struct seg *s, int n, const __u8 *stream[2])
+{
+	struct seg srv[MAX_SEGS], all = { .dir = 1 };
+	struct run a, b, c;
+	int k = 0, ok;
+
+	for (int i = 0; i < n; i++) {
+		if (s[i].dir) {
+			srv[k++] = s[i];
+			all.len += s[i].len;
+		}
+	}
+	guarded = 1;
+	pass(&a, s, n, -1, 0, 0, stream);
+	pass(&b, srv, k, -1, 0, 0, stream);
+	pass(&c, &all, k ? 1 : 0, -1, 0, 0, stream);
+	guarded = 0;
+	ok = a.conn.guard == b.conn.guard && (a.conn.state == VALENCE_ST_BLOCKED) == (b.conn.state == VALENCE_ST_BLOCKED);
+	if (c.conn.guard != VALENCE_GUARD_SEARCH && c.conn.dir[1].isn == c.isn[1] &&
+	    !((b.conn.flags | c.conn.flags) & VALENCE_F_STEP_LIMIT))
+		ok = ok && b.conn.guard == c.conn.guard &&
+		     (b.conn.state == VALENCE_ST_BLOCKED) == (c.conn.state == VALENCE_ST_BLOCKED);
+	if (!ok)
+		fprintf(stderr, "guard differs: %d/%d, server only %d/%d, one segment %d/%d\n", a.conn.guard,
+			a.conn.state, b.conn.guard, b.conn.state, c.conn.guard, c.conn.state);
+	return ok;
+}
+
 #ifdef VL_FUZZ
 int LLVMFuzzerTestOneInput(const __u8 *data, size_t size)
 {
@@ -190,7 +230,7 @@ int LLVMFuzzerTestOneInput(const __u8 *data, size_t size)
 	buf = streams(s, n, st);
 	pass(&a, s, n, -1, 0, 0, st);
 	pass(&b, m, k, -1, 0, 0, st);
-	if (!same(&a, &b))
+	if (!same(&a, &b) || !guard_holds(s, n, st))
 		abort();
 	free(buf);
 	return 0;
@@ -232,22 +272,33 @@ int main(int argc, char **argv)
 				argv[f], ref.conn.flags);
 			return 1;
 		}
-		for (int i = 0; i < n; i++) {
-			for (__u32 at = 1; at < s[i].len; at++) {
-				for (int mode = 0; mode < 3; mode++) {
-					pass(&r, s, n, i, at, mode, st);
-					cases++;
-					if (!same(&ref, &r)) {
-						fprintf(stderr, "%s: segment %d cut at %u mode %d\n", argv[f], i,
-							at, mode);
-						free(buf);
-						return 1;
+		if (!guard_holds(s, n, st))
+			return 1;
+		for (guarded = 0; guarded < 2; guarded++) {
+			pass(&ref, s, n, -1, 0, 0, st);
+			for (int i = 0; i < n; i++) {
+				for (__u32 at = 1; at < s[i].len; at++) {
+					for (int mode = 0; mode < 3; mode++) {
+						pass(&r, s, n, i, at, mode, st);
+						cases++;
+						if (!same(&ref, &r)) {
+							fprintf(stderr, "%s: segment %d cut at %u mode %d\n",
+								argv[f], i, at, mode);
+							free(buf);
+							return 1;
+						}
 					}
 				}
 			}
 		}
+		guarded = 0;
+		if ((ref.conn.state == VALENCE_ST_BLOCKED) !=
+		    (ref.conn.tls_version < 0x0304 || ref.conn.group_class < 2)) {
+			fprintf(stderr, "%s: wrong decision of the guard\n", argv[f]);
+			return 1;
+		}
 		free(buf);
-		printf("%s: %d segments, outcome %u, flags %#x\n", argv[f], n, ref.conn.outcome,
+		printf("%s: %d segments, guarded outcome %u, flags %#x\n", argv[f], n, ref.conn.outcome,
 		       ref.conn.flags);
 	}
 	printf("fuzz-replay: %ld split cases equal the unsplit pass\n", cases);

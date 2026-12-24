@@ -217,6 +217,8 @@ struct Rig {
     rb: libbpf_rs::RingBuffer<'static>,
     /// The local socket is the client: C2S is egress.
     client: bool,
+    /// The socket exists before the cgroup becomes strict.
+    existing: bool,
     cookie: u64,
 }
 
@@ -254,6 +256,7 @@ impl Rig {
             events,
             rb,
             client: true,
+            existing: false,
             cookie: 1,
         }
     }
@@ -319,6 +322,9 @@ impl Rig {
         let mut tin = [0u8; 16];
         tin[..8].copy_from_slice(&self.cookie.to_ne_bytes());
         tin[8..12].copy_from_slice(&u32::from(egress).to_ne_bytes());
+        if !self.client && !self.existing {
+            tin[12..16].copy_from_slice(&ISN_S.to_ne_bytes());
+        }
         self.skel
             .maps
             .test_in
@@ -998,6 +1004,278 @@ fn kernel_guard(r: &mut Rig) -> T {
     Ok(())
 }
 
+/// What arrives from the client must not decide the guard: TCP can split it, reorder it, or
+/// drop a segment that the program already saw.
+fn guard_client_segments(r: &mut Rig) -> T {
+    let hello = ch(300);
+    let end = hello.len() as u32;
+    let mut cases: Vec<(String, Vec<(u32, Vec<u8>)>)> = (1..=5)
+        .map(|n| {
+            let parts = vec![(0, hello[..n].to_vec()), (n as u32, hello[n..].to_vec())];
+            (format!("split after {n}"), parts)
+        })
+        .collect();
+    let mut add = |name: &str, parts: Vec<(u32, Vec<u8>)>| cases.push((name.to_owned(), parts));
+    add("nothing", vec![]);
+    add(
+        "one byte per segment",
+        hello
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (i as u32, vec![*b]))
+            .collect(),
+    );
+    add(
+        "out of order",
+        vec![(100, hello[100..].to_vec()), (0, hello[..100].to_vec())],
+    );
+    add(
+        "hole",
+        vec![(0, hello[..100].to_vec()), (200, hello[200..].to_vec())],
+    );
+    add("step limit", vec![(0, cat(&[&hello, &ccs().repeat(100)]))]);
+    add(
+        "stream limit",
+        vec![
+            (0, cat(&[&hello, &rec(22, &[]).repeat(400)])),
+            (end + 2000, rec(22, &[]).repeat(400)),
+        ],
+    );
+    add(
+        "malformed record",
+        vec![(0, hello.clone()), (end, b"GET / HTTP/1.1".to_vec())],
+    );
+    add("alert", vec![(0, hello.clone()), (end, alert(2, 40))]);
+    add(
+        "alert of a wrong length",
+        vec![(0, hello.clone()), (end, rec(21, &[2, 40, 0]))],
+    );
+    add("alert only", vec![(0, alert(2, 40)), (0, hello.clone())]);
+    add(
+        "segment that TCP drops",
+        vec![(1 << 20, ch(40)), (0, hello.clone())],
+    );
+    add(
+        "SSH banner that TCP drops",
+        vec![(0, b"SSH-2.0-x\r\n".to_vec()), (0, hello.clone())],
+    );
+    r.set_strict(0x0304, 2);
+    for (name, parts) in &cases {
+        for (group, state) in [(0x001d, 3), (0x11ec, 1)] {
+            for existing in [false, true] {
+                // The guard of an existing socket starts at its ClientHello.
+                let starts = parts
+                    .iter()
+                    .any(|(_, b)| b.len() > 5 && b.starts_with(&[22, 3]))
+                    && !name.contains("SSH");
+                if existing && !starts {
+                    continue;
+                }
+                let before = r.counter(Counter::VALENCE_CNT_GUARD_BLOCKED);
+                r.existing = existing;
+                r.reset(false);
+                for (off, b) in parts {
+                    r.c2s(*off, b);
+                }
+                r.s2c(0, &server_flight13(group));
+                r.existing = false;
+                let verdict = r.c2s(1 << 21, &enc(53));
+                let s = r.summaries();
+                let blocked = r.counter(Counter::VALENCE_CNT_GUARD_BLOCKED) - before;
+                let got = (verdict, blocked, r.conn().state == 3);
+                let want = if state == 3 {
+                    (0, 1, true)
+                } else {
+                    (1, 0, false)
+                };
+                if got != want {
+                    return Err(format!(
+                        "{name}, group {group:#x}, existing {existing}: {got:?}, want {want:?}"
+                    ));
+                }
+                if state == 3 {
+                    eq!(s.len(), 1);
+                    eq!(
+                        (s[0].outcome, s[0].selected_group, s[0].cgroup_id),
+                        (out(Outcome::VALENCE_OUT_BLOCKED), group, 1)
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The client controls the size of the segments that the server sends.
+fn guard_server_segments(r: &mut Rig) -> T {
+    let blocked = out(Outcome::VALENCE_OUT_BLOCKED);
+    let bytes = |r: &Rig, from: usize, b: &[u8]| {
+        for (i, x) in b.iter().enumerate() {
+            r.s2c((from + i) as u32, &[*x]);
+        }
+    };
+    r.set_strict(0x0304, 2);
+    for (group, state) in [(0x001d, 3), (0x11ec, 1)] {
+        let sh = Sh::tls13(group).rec();
+        for hello in [ch(300), Vec::new()] {
+            r.reset(false);
+            r.c2s(0, &hello);
+            bytes(r, 0, &sh);
+            eq!(
+                r.conn().state,
+                if hello.is_empty() && state == 1 {
+                    2
+                } else {
+                    state
+                }
+            );
+            // After a retry request, and with a warning alert first.
+            for first in [cat(&[&hrr(group), &ccs()]), alert(1, 112)] {
+                r.reset(false);
+                r.c2s(0, &hello);
+                bytes(r, 0, &cat(&[&first, &sh]));
+                eq!(
+                    r.conn().state,
+                    if hello.is_empty() && state == 1 {
+                        2
+                    } else {
+                        state
+                    }
+                );
+            }
+        }
+        // Text before STARTTLS, also when the retransmission joins it with the ServerHello.
+        for text in [
+            &[&b"S"[..]][..],
+            &[b"220 ready\r\n"],
+            &[b"* OK\r\n", b"SSH-2.0-x OK\r\n"],
+        ] {
+            for joined in [false, true] {
+                r.reset(false);
+                let mut at = 0;
+                for part in text {
+                    r.s2c(at, part);
+                    at += part.len() as u32;
+                }
+                r.c2s(0, &ch(300)[..3]);
+                r.c2s(3, &ch(300)[3..]);
+                if joined {
+                    r.s2c(0, &cat(&[&text.concat(), &sh]));
+                } else {
+                    r.s2c(at, &sh);
+                }
+                let c = r.conn();
+                if (c.state == 3) != (state == 3) || !has(&c, Flag::VALENCE_F_SH_SEEN) {
+                    return Err(format!("{text:?}, joined {joined}: {c:?}"));
+                }
+            }
+        }
+    }
+    // A ServerHello that the parser cannot follow to its end does not pass.
+    let sh = Sh::tls13(0x11ec).rec();
+    let mut bad = sh.clone();
+    bad[5 + 4 + 34] = 33; // the length of the session id
+    let mut long = sv(0x0304);
+    long.extend(ext(0xff01, &[]).repeat(80));
+    let long = Sh {
+        exts: Some(long),
+        ..Sh::tls13(0)
+    }
+    .rec();
+    for flight in [
+        vec![(0, bad)],
+        vec![(0, long)],
+        vec![(0, sh[..60].to_vec()), (80, sh[80..].to_vec())],
+    ] {
+        r.reset(false);
+        for (off, b) in &flight {
+            r.s2c(*off, b);
+        }
+        eq!(one_summary(r)?.outcome, blocked);
+        eq!(r.c2s(0, &enc(53)), 0);
+    }
+    Ok(())
+}
+
+/// A strict server that does not speak TLS works and causes no event.
+fn guard_plaintext(r: &mut Rig) -> T {
+    r.set_strict(0x0304, 2);
+    let http = b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok".to_vec();
+    let not_hello = rec(22, &[9; 60]);
+    let not_version = rec(22, &hs(2, &[9; 60]));
+    let binary = cat(&[
+        &rec(21, &[7; 40]),
+        &rec(23, &[2; 40]),
+        &[22, 3, 9, 0, 40, 2, 0, 0, 36],
+    ]);
+    for reply in [&http, &not_hello, &not_version, &binary, &b"22".to_vec()] {
+        for step in [1, 7, reply.len()] {
+            r.reset(false);
+            eq!(r.c2s(0, b"GET / HTTP/1.1\r\n\r\n"), 1);
+            for (i, b) in reply.chunks(step).enumerate() {
+                eq!(r.s2c((i * step) as u32, b), 1);
+            }
+            eq!(r.c2s(18, b"GET / HTTP/1.1\r\n\r\n"), 1);
+            r.close();
+            eq!(r.summaries().len(), 0);
+        }
+    }
+    // A TLS client of a plaintext server, and a client that rejects the handshake.
+    for (server, client, want) in [
+        (&http[..], &[][..], Outcome::VALENCE_OUT_UNKNOWN),
+        (&[], &[], Outcome::VALENCE_OUT_ABORT_CLOSE),
+        (&[], &alert(2, 40), Outcome::VALENCE_OUT_ABORT_CLIENT_ALERT),
+        (
+            &hrr(0x11ec),
+            &alert(2, 40),
+            Outcome::VALENCE_OUT_ABORT_CLIENT_ALERT,
+        ),
+        (&alert(2, 40), &[], Outcome::VALENCE_OUT_ABORT_SERVER_ALERT),
+    ] {
+        r.reset(false);
+        r.c2s(0, &ch(300));
+        r.s2c(0, server);
+        r.c2s(ch(300).len() as u32, client);
+        r.close();
+        eq!(one_summary(r)?.outcome, out(want));
+    }
+    // SSH keeps its directions: 0 is what the local socket sends.
+    let (mut a, mut b) = (
+        b"SSH-2.0-server\r\n".to_vec(),
+        b"SSH-2.0-client\r\n".to_vec(),
+    );
+    a.extend([0x11; 9000]);
+    b.extend([0x22; 9000]);
+    for client_first in [false, true] {
+        r.reset(false);
+        for server in [client_first, !client_first] {
+            if server {
+                r.s2c(0, &a);
+            } else {
+                r.c2s(0, &b);
+            }
+        }
+        let ev = r.drain();
+        let chunks: Vec<_> = ev
+            .iter()
+            .filter_map(|e| {
+                if let Event::Chunk(c) = e {
+                    Some(**c)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        eq!(collect(&chunks, 0), a[..8192].to_vec());
+        eq!(collect(&chunks, 1), b[..8192].to_vec());
+        check!(
+            ev.iter()
+                .any(|e| matches!(e, Event::Summary(s) if s.transport == 3 && s.role == 0))
+        );
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------- outcome rules
 
 /// Client hello, server flight, then the given (client, server) record sequences, then close.
@@ -1583,6 +1861,47 @@ fn drop_to_caps(caps: u64) -> T {
     Ok(())
 }
 
+/// A client splits its ClientHello inside the record header, and a strict server answers over real
+/// sockets.
+fn split_hello_is_blocked(probe: &probe::Probe, cgroup: &str) -> T {
+    use std::io::{Read, Write};
+    use std::os::unix::fs::MetadataExt;
+    let e = |e: std::io::Error| e.to_string();
+    let cg = std::fs::metadata(cgroup).map_err(e)?.ino();
+    let min = abi::Strict {
+        min_tls_version: 0x0304,
+        min_class: 2,
+        ..Default::default()
+    };
+    // The load exempts the cgroup of the probe, which is this one.
+    probe
+        .set_cgroup_skip(cg, false)
+        .map_err(|e| e.to_string())?;
+    probe.set_strict(cg, Some(min)).map_err(|e| e.to_string())?;
+    for (group, want) in [(0x001d, Some(libc::ETIMEDOUT)), (0x11ec, None)] {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").map_err(e)?;
+        let mut c = std::net::TcpStream::connect(l.local_addr().map_err(e)?).map_err(e)?;
+        let (mut s, _) = l.accept().map_err(e)?;
+        c.set_nodelay(true).map_err(e)?;
+        let hello = ch(300);
+        let mut b = vec![0; hello.len()];
+        c.write_all(&hello[..3]).map_err(e)?;
+        s.read_exact(&mut b[..3]).map_err(e)?;
+        c.write_all(&hello[3..]).map_err(e)?;
+        s.read_exact(&mut b[3..]).map_err(e)?;
+        s.write_all(&server_flight13(group)).map_err(e)?;
+        c.read_exact(&mut [0; 60]).map_err(e)?;
+        c.write_all(&enc(53)).map_err(e)?;
+        let got = s
+            .read_exact(&mut [0; 58])
+            .err()
+            .and_then(|e| e.raw_os_error());
+        println!("     split ClientHello, group {group:#06x}: the server reads {got:?}");
+        eq!(got, want);
+    }
+    Ok(())
+}
+
 /// Loads the production object, attaches it to a test cgroup, prints the
 /// verifier cost, and runs the kernel guard self-test. The
 /// kernel matrix runs this on every kernel. The
@@ -1612,7 +1931,9 @@ fn production_load(_: &mut Rig) -> T {
         }
         let d = probe.guard_self_test().map_err(|e| e.to_string())?;
         println!("     kernel guard self-test: abort after {d:?}");
-        probe.unpin().map_err(|e| e.to_string())
+        let res = split_hello_is_blocked(&probe, CG);
+        probe.unpin().map_err(|e| e.to_string())?;
+        res
     })
     .join()
     .map_err(|_| "the load thread panicked".to_owned())
@@ -2053,6 +2374,9 @@ fn main() {
         ("sh/psk_modes", psk_modes),
         ("sh/across_records", sh_across_records),
         ("sh/kernel_guard", kernel_guard),
+        ("guard/client_segments", guard_client_segments),
+        ("guard/server_segments", guard_server_segments),
+        ("guard/plaintext", guard_plaintext),
         ("outcome/tls13", outcomes13),
         ("outcome/alert_and_finished_sizes", alert_and_finished_sizes),
         ("outcome/tls12", outcomes12),
