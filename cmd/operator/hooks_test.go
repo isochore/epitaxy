@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -72,6 +73,67 @@ func TestCreateSigningKey(t *testing.T) {
 	}
 	if priv, pub := read(c); priv != string(ownPEM) || !strings.Contains(pub, "PUBLIC KEY") {
 		t.Fatal("the key of the user was not kept or not published")
+	}
+}
+
+func TestCreateEngineCertificate(t *testing.T) {
+	ctx := context.Background()
+	run := func(c client.Client) (corev1.Secret, corev1.ConfigMap) {
+		t.Helper()
+		if err := createEngineCertificate(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+		var s corev1.Secret
+		var cm corev1.ConfigMap
+		if err := c.Get(ctx, client.ObjectKey{Namespace: "valence-system", Name: "valence-cbom-engine-tls"}, &s); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Get(ctx, client.ObjectKey{Namespace: "valence-system", Name: "valence-cbom-engine-ca"}, &cm); err != nil {
+			t.Fatal(err)
+		}
+		if !engineCertificateValid(s.Data, time.Now().Add(engineLifetime-time.Hour)) || engineCertificateValid(s.Data, time.Now().Add(engineLifetime+time.Hour)) {
+			t.Fatal("the certificate is not valid for its lifetime")
+		}
+		if len(cm.Data) != 1 || cm.Data["ca.crt"] != string(s.Data["ca.crt"]) || len(s.Data) != 3 {
+			t.Fatal("the ConfigMap must have the CA of the Secret and nothing else")
+		}
+		return s, cm
+	}
+	c := fakeClient(t)
+	first, _ := run(c)
+	if again, _ := run(c); again.ResourceVersion != first.ResourceVersion {
+		t.Fatal("the second run replaced a valid certificate")
+	}
+
+	data := func(now time.Time) map[string][]byte {
+		d, err := newEngineCertificate(now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	other := data(time.Now())
+	mixed := data(time.Now())
+	mixed["ca.crt"] = other["ca.crt"]
+	for name, old := range map[string]map[string][]byte{
+		"half of the lifetime is over":     data(time.Now().Add(-engineLifetime/2 - time.Minute)),
+		"the CA is of another certificate": mixed,
+		"empty":                            nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, _ := run(fakeClient(t,
+				&corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+					Namespace: "valence-system", Name: "valence-cbom-engine-tls",
+					Annotations: map[string]string{"cert-manager.io/issuer-name": "valence-internal-ca"},
+				}, Type: corev1.SecretTypeTLS, Data: old},
+				&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: "valence-system", Name: "valence-cbom-engine-ca"}, Data: map[string]string{"ca.crt": "old"}}))
+			if string(s.Data["tls.crt"]) == string(old["tls.crt"]) {
+				t.Fatal("the certificate was kept")
+			}
+			if a := s.Annotations; len(a) != 1 || a["cert-manager.io/issuer-name"] != "valence-cbom-engine-ca" {
+				t.Fatalf("annotations %v, want only the issuer, so that cert-manager replaces the certificate", a)
+			}
+		})
 	}
 }
 

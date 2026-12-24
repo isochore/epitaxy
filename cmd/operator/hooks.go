@@ -8,12 +8,16 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"math/big"
 	"os"
 	"strings"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -21,6 +25,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
 	"github.com/isoyuki/valence/internal/admission"
@@ -30,12 +35,19 @@ import (
 const (
 	signingSecret    = "valence-cbom-signing"     // key key.pem, read by valence-cbom-engine
 	signingConfigMap = "valence-cbom-signing-pub" // key cosign.pub, mounted by valence-apiserver
+	engineSecret     = "valence-cbom-engine-tls"  // tls.crt, tls.key and ca.crt, mounted by valence-cbom-engine
+	engineConfigMap  = "valence-cbom-engine-ca"   // key ca.crt, mounted by valence-probe
+
+	// Only helm upgrade renews this certificate, so it lives as long as the internal CA of a full
+	// installation.
+	engineLifetime = 87600 * time.Hour
 )
 
 // hooks are the subcommands that the Helm chart runs as hook Jobs.
 var hooks = map[string]func(context.Context, client.Client) error{
-	"create-signing-key": createSigningKey,
-	"check-uninstall":    checkUninstall,
+	"create-signing-key":        createSigningKey,
+	"create-engine-certificate": createEngineCertificate,
+	"check-uninstall":           checkUninstall,
 }
 
 func runHook(f func(context.Context, client.Client) error) error {
@@ -114,6 +126,91 @@ func publicKeyPEM(keyPEM []byte) ([]byte, error) {
 		return nil, err
 	}
 	return pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}), nil
+}
+
+// createEngineCertificate creates the serving certificate of valence-cbom-engine for an
+// inventory-only installation, which has no cert-manager. Nothing else needs its CA, so the
+// key of the CA is not stored. It keeps a certificate that is valid for half of the lifetime.
+func createEngineCertificate(ctx context.Context, c client.Client) error {
+	now := time.Now()
+	meta := func(name string) metav1.ObjectMeta {
+		return metav1.ObjectMeta{Namespace: admission.Namespace, Name: name}
+	}
+	sec := &corev1.Secret{ObjectMeta: meta(engineSecret)}
+	if _, err := controllerutil.CreateOrUpdate(ctx, c, sec, func() error {
+		if engineCertificateValid(sec.Data, now.Add(engineLifetime/2)) {
+			return nil
+		}
+		data, err := newEngineCertificate(now)
+		// cert-manager keeps a certificate that names no issuer. The full installation must get
+		// one from its own CA, because the probes trust only that.
+		sec.Annotations = map[string]string{"cert-manager.io/issuer-name": engineConfigMap}
+		sec.Labels, sec.Type, sec.Data = nil, corev1.SecretTypeTLS, data
+		return err
+	}); err != nil {
+		return fmt.Errorf("create the certificate in Secret %s: %w", engineSecret, err)
+	}
+	cm := &corev1.ConfigMap{ObjectMeta: meta(engineConfigMap)}
+	if _, err := controllerutil.CreateOrUpdate(ctx, c, cm, func() error {
+		cm.Data = map[string]string{"ca.crt": string(sec.Data["ca.crt"])}
+		return nil
+	}); err != nil {
+		return fmt.Errorf("publish the CA in ConfigMap %s: %w", engineConfigMap, err)
+	}
+	return nil
+}
+
+// engineCertificateValid reports whether valence-probe accepts the certificate at t.
+func engineCertificateValid(data map[string][]byte, t time.Time) bool {
+	pair, err := tls.X509KeyPair(data["tls.crt"], data["tls.key"])
+	if err != nil {
+		return false
+	}
+	roots := x509.NewCertPool()
+	roots.AppendCertsFromPEM(data["ca.crt"])
+	_, err = pair.Leaf.Verify(x509.VerifyOptions{Roots: roots, DNSName: operator.TelemetryHost, CurrentTime: t})
+	return err == nil
+}
+
+func newEngineCertificate(now time.Time) (map[string][]byte, error) {
+	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	// The clock of a node can be behind.
+	notBefore, notAfter := now.Add(-time.Hour), now.Add(engineLifetime)
+	ca := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: engineConfigMap}, NotBefore: notBefore, NotAfter: notAfter,
+		KeyUsage: x509.KeyUsageCertSign, BasicConstraintsValid: true, IsCA: true, MaxPathLenZero: true,
+	}
+	leaf := &x509.Certificate{
+		SerialNumber: big.NewInt(2), DNSNames: []string{operator.TelemetryHost}, NotBefore: notBefore, NotAfter: notAfter,
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, BasicConstraintsValid: true,
+	}
+	caDER, err := x509.CreateCertificate(rand.Reader, ca, ca, caKey.Public(), caKey)
+	if err != nil {
+		return nil, err
+	}
+	// The parsed CA has the key identifier that the leaf refers to.
+	if ca, err = x509.ParseCertificate(caDER); err != nil {
+		return nil, err
+	}
+	der, err := x509.CreateCertificate(rand.Reader, leaf, ca, key.Public(), caKey)
+	if err != nil {
+		return nil, err
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return nil, err
+	}
+	block := func(kind string, der []byte) []byte { return pem.EncodeToMemory(&pem.Block{Type: kind, Bytes: der}) }
+	return map[string][]byte{
+		"tls.crt": block("CERTIFICATE", der), "tls.key": block("PRIVATE KEY", keyDER), "ca.crt": block("CERTIFICATE", caDER),
+	}, nil
 }
 
 // checkUninstall refuses an uninstall that would break workloads: only the

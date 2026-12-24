@@ -5,8 +5,8 @@
 Each section is the `--help` text of one binary. The Helm chart sets the flags that depend on the installation;
 add others with the `extraArgs` value of the component. See [Helm values](helm-values.md).
 
-`valence-operator create-signing-key` and `valence-operator check-uninstall` are subcommands without flags,
-which the Helm chart runs as hook Jobs.
+`valence-operator create-signing-key`, `valence-operator create-engine-certificate` and
+`valence-operator check-uninstall` are subcommands without flags, which the Helm chart runs as hook Jobs.
 
 The Rust binaries read the log filter from the `RUST_LOG` environment variable (default `info`).
 All binaries export metrics as OTLP over gRPC when `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
@@ -126,7 +126,7 @@ Usage of valence-apiserver:
 ```text
 CycloneDX 1.7 live CBOM engine of Valence: telemetry ingest, posture model, signed OCI publication, WorkloadCryptoSummary status and the cohort feed
 
-Usage: valence-cbom-engine [OPTIONS] --pod-name <POD_NAME> --oci-repository <OCI_REPOSITORY>
+Usage: valence-cbom-engine [OPTIONS] --pod-name <POD_NAME>
 
 Options:
       --namespace <NAMESPACE>
@@ -138,7 +138,7 @@ Options:
       --cluster-name <CLUSTER_NAME>
           Path component of the OCI repositories: `<oci-repository>/<cluster>/<namespace>/<kind>-<name>` [default: default]
       --oci-repository <OCI_REPOSITORY>
-          `host[:port]/path` of the CBOM repositories
+          `host[:port]/path` of the CBOM repositories. Empty: the engine publishes no documents, and a new leader knows only the WorkloadCryptoSummary status [default: ""]
       --registry-ca-file <REGISTRY_CA_FILE>
           PEM CA certificates of the registry, in addition to the system roots
       --signing-secret <SIGNING_SECRET>
@@ -160,7 +160,7 @@ Options:
       --summary-qps <SUMMARY_QPS>
           Maximum WorkloadCryptoSummary writes per second [default: 10]
       --api-discovery-interval <API_DISCOVERY_INTERVAL>
-          How often the engine looks for optional APIs (cert-manager, Cilium) that are not served yet [default: 30s]
+          How often the engine looks for optional APIs (policies, cert-manager, Cilium) that are not served yet [default: 30s]
       --max-workloads <MAX_WORKLOADS>
           Maximum number of workloads in the model [default: 10000]
       --max-edges <MAX_EDGES>
@@ -258,7 +258,7 @@ Options:
       --engine-token-file <ENGINE_TOKEN_FILE>
           Projected ServiceAccount token with audience valence-cbom-engine [default: /var/run/secrets/valence/engine/token]
       --agent-socket <AGENT_SOCKET>
-          The NodeLocal socket of the credential agent [default: /var/run/valence/agent.sock]
+          The NodeLocal socket of the credential agent. Empty for a node without an agent [default: /var/run/valence/agent.sock]
       --agent-server-name <AGENT_SERVER_NAME>
           Name that the certificate of the credential agent must have [default: valence-credential-agent.valence-system.svc]
       --agent-token-file <AGENT_TOKEN_FILE>

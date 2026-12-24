@@ -41,8 +41,8 @@ func commandLine() error {
 	b.WriteString("# Command line\n\n" +
 		"Each section is the `--help` text of one binary. The Helm chart sets the flags that depend on the installation;\n" +
 		"add others with the `extraArgs` value of the component. See [Helm values](helm-values.md).\n\n" +
-		"`valence-operator create-signing-key` and `valence-operator check-uninstall` are subcommands without flags,\n" +
-		"which the Helm chart runs as hook Jobs.\n\n" +
+		"`valence-operator create-signing-key`, `valence-operator create-engine-certificate` and\n" +
+		"`valence-operator check-uninstall` are subcommands without flags, which the Helm chart runs as hook Jobs.\n\n" +
 		"The Rust binaries read the log filter from the `RUST_LOG` environment variable (default `info`).\n" +
 		"All binaries export metrics as OTLP over gRPC when `OTEL_EXPORTER_OTLP_ENDPOINT` is set.\n")
 	for _, c := range []struct {
