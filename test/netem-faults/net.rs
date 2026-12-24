@@ -235,6 +235,7 @@ impl Node {
                 secrets: vec![],
                 sa_token: false,
                 mirror: false,
+                started: 0,
             });
         }
         for f in self.server_flows(s) {
@@ -362,9 +363,8 @@ fn netem_tls(n: &Node, s: &Server) -> T {
         brief(&f)
     );
     println!(
-        "     {ok} handshakes completed; the server probe reports {good} ok, {} unknown and {} missed",
-        seen(&f) - good,
-        missed()
+        "     {ok} handshakes completed; the server probe reports {good} ok and {} unknown",
+        seen(&f) - good
     );
     Ok(())
 }

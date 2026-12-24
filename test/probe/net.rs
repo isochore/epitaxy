@@ -944,6 +944,7 @@ fn engine_accepts_every_flow(env: &mut Env) -> T {
             secrets: vec![],
             sa_token: false,
             mirror: false,
+            started: 0,
         });
     }
     m.cluster.policies.insert(
