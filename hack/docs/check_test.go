@@ -189,7 +189,7 @@ func TestMetrics(t *testing.T) {
 	source := func(paths ...string) string {
 		var b strings.Builder
 		for _, p := range paths {
-			code, _, _ := strings.Cut(read(t, p), "#[cfg(test)]")
+			code, _, _ := strings.Cut(read(t, p), "\n#[cfg(test)]\nmod tests")
 			b.WriteString(code)
 		}
 		return b.String()
