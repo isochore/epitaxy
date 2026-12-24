@@ -16,6 +16,28 @@ metadata:
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ $name }}}
 subjects:
 - {kind: ServiceAccount, name: {{ $name }}, namespace: {{ .Release.Namespace }}}
+{{- range .Values.operator.namespaces }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}-workloads
+  namespace: {{ . }}
+  labels: {{- include "valence.labels" $ | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ $name }}-workloads}
+subjects:
+- {kind: ServiceAccount, name: {{ $name }}, namespace: {{ $.Release.Namespace }}}
+{{- else }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}-workloads
+  labels: {{- include "valence.labels" . | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ $name }}-workloads}
+subjects:
+- {kind: ServiceAccount, name: {{ $name }}, namespace: {{ .Release.Namespace }}}
+{{- end }}
 {{- with .Values.operator.externalIssuers }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -104,6 +126,9 @@ spec:
         - --envoy-gateway-namespace={{ .Values.envoyGatewayNamespace }}
         {{- with .Values.protectedNamespaces }}
         - --protected-namespaces={{ join "," . }}
+        {{- end }}
+        {{- with .Values.operator.namespaces }}
+        - --namespaces={{ join "," . }}
         {{- end }}
         {{- $gates := list }}
         {{- range $gate, $on := .Values.featureGates }}

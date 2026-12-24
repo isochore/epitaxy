@@ -90,6 +90,7 @@ Do not write a second test for a behaviour in these tables. Extend the test that
 | The namespaces that keep the cluster running work with a stopped operator and with expired rules | `lockout` | `make e2e E2E_RUN=lockout` |
 | A new proxy waits for its certificate while the operator is away | `operator-outage` | `make e2e E2E_RUN=operator-outage` |
 | The leaders and the node pods stop during a canary | `failover` | `make e2e E2E_RUN=failover` |
+| With `operator.namespaces`, a rollout ends in a listed namespace, and the operator changes nothing in another one | `namespaces` | `make e2e E2E_RUN=namespaces` |
 | `helm upgrade` during a canary | `upgrade` | `make e2e E2E_RUN=upgrade` |
 | `helm uninstall` leaves nothing that answers for a deleted Service and no eBPF program on a node, and a new install adopts the CRDs | `uninstall` | `make e2e E2E_RUN=uninstall` |
 | Istio Ambient carries the traffic of a workload | `ambient` | `make e2e E2E_RUN=ambient` |

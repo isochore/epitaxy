@@ -242,6 +242,7 @@ The [Helm values reference](../reference/helm-values.md) describes each value. T
 | `internalPKI.algorithm` | `ML-DSA-65` protects the connections between the components also against forged certificates. It needs the cert-manager gate, and a Kubernetes API server that accepts ML-DSA. Valence tests this before it changes a certificate. |
 | `webhooks.sunset.failurePolicy` | With `Fail`, a stopped operator blocks changes of the watched objects outside the protected namespaces. This also applies to the first minutes of the installation, until the operator has its certificate. |
 | `protectedNamespaces` | Add the namespaces that your cluster needs to start, for example the one of your network plugin. |
+| `operator.namespaces` | A list limits the operator to the workloads of these namespaces. Without it, a compromised operator controls the cluster. The namespaces must exist first. Delete the policies of a namespace before you remove it from the list, because the operator can no longer clean up there. See [A compromised operator](../concepts/security-model.md#a-compromised-operator). |
 | `envoyGatewayNamespace` | It must be the namespace of the Envoy Gateway controller. A policy selects no proxy in another namespace, except in its own. |
 | `deepDiscovery.enabled` | Keep it off, and read [Deep discovery](../guides/deep-discovery.md) first. |
 

@@ -1,0 +1,18 @@
+# What the operator can change with operator.namespaces={shop,billing}, in addition to privileges.txt.
+valence-operator rbac shop patch pods
+valence-operator rbac shop create,patch services
+valence-operator rbac shop create,patch deployments.apps
+valence-operator rbac shop patch httproutes.gateway.networking.k8s.io
+valence-operator rbac shop create,patch envoypatchpolicies.gateway.envoyproxy.io
+valence-operator rbac shop create,delete certificaterequests.cert-manager.io
+valence-operator rbac shop update cryptomigrationpolicies.valence.isochore.github.io
+valence-operator rbac shop update cryptomigrationpolicies/finalizers.valence.isochore.github.io
+
+valence-operator rbac billing patch pods
+valence-operator rbac billing create,patch services
+valence-operator rbac billing create,patch deployments.apps
+valence-operator rbac billing patch httproutes.gateway.networking.k8s.io
+valence-operator rbac billing create,patch envoypatchpolicies.gateway.envoyproxy.io
+valence-operator rbac billing create,delete certificaterequests.cert-manager.io
+valence-operator rbac billing update cryptomigrationpolicies.valence.isochore.github.io
+valence-operator rbac billing update cryptomigrationpolicies/finalizers.valence.isochore.github.io

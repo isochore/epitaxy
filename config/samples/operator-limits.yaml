@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Limits of the operator that RBAC cannot express, because RBAC knows no name on create and no type
 # of a Secret. Without them, the operator could register an API server for any API group, read the token
-# of each ServiceAccount in valence-system, and change the Helm release that a rollback applies.
+# of each ServiceAccount in valence-system, change the Helm release that a rollback applies, and take the
+# traffic of the whole cluster to an address with the externalIPs of a Service.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -16,7 +17,7 @@ spec:
       operations: ["CREATE"]
     - apiGroups: [""]
       apiVersions: ["v1"]
-      resources: ["secrets"]
+      resources: ["secrets", "services"]
       operations: ["CREATE", "UPDATE"]
     - apiGroups: ["certificates.k8s.io"]
       apiVersions: ["*"]
@@ -37,6 +38,12 @@ spec:
       request.resource.resource != 'secrets'
       || !(object.type in ['kubernetes.io/service-account-token', 'helm.sh/release.v1'])
     message: the operator cannot write ServiceAccount tokens and Helm releases
+    reason: Forbidden
+  - expression: >-
+      request.resource.resource != 'services'
+      || !has(object.spec.externalIPs)
+      || (oldObject != null && has(oldObject.spec.externalIPs) && object.spec.externalIPs == oldObject.spec.externalIPs)
+    message: the operator cannot set the externalIPs of a Service
     reason: Forbidden
   - expression: >-
       request.resource.resource != 'clustertrustbundles'

@@ -121,9 +121,17 @@ func (r *Reconciler) targetDeployment(ctx context.Context, p *v1alpha1.CryptoMig
 	return nil, notResolved("MultipleWorkloads", "%d Deployments match workloadSelector", len(found))
 }
 
+// permitted reports whether the operator has write permissions in namespace ns.
+func (r *Reconciler) permitted(ns string) bool {
+	return len(r.Namespaces) == 0 || slices.Contains(r.Namespaces, ns)
+}
+
 func (r *Reconciler) resolve(ctx context.Context, p *v1alpha1.CryptoMigrationPolicy) (*target, error) {
 	if slices.Contains(r.Protected, p.Namespace) {
 		return nil, notResolved("ProtectedNamespace", "namespace %s is protected", p.Namespace)
+	}
+	if !r.permitted(p.Namespace) {
+		return nil, notResolved("NamespaceNotListed", "the operator may not change namespace %s: Helm value operator.namespaces does not list it", p.Namespace)
 	}
 	switch p.Spec.RolloutStrategy.ExecutionMode {
 	case Downstream:

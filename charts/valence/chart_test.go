@@ -18,11 +18,13 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/yaml"
@@ -99,9 +101,10 @@ func TestPrivileges(t *testing.T) {
 		files []string
 		args  []string
 	}{
-		"default":        {[]string{"privileges.txt"}, configs["minimal"]},
+		"default":        {[]string{"privileges.txt", "privileges-operator-cluster.txt"}, configs["minimal"]},
+		"namespaces":     {[]string{"privileges.txt", "privileges-operator-namespaces.txt"}, append(slices.Clone(configs["minimal"]), "--set=operator.namespaces={shop,billing}")},
 		"inventory only": {[]string{"privileges-inventory-only.txt"}, configs["inventory only"]},
-		"deep discovery": {[]string{"privileges.txt", "privileges-deep-discovery.txt"}, append(slices.Clone(configs["minimal"]), "--set=deepDiscovery.enabled=true")},
+		"deep discovery": {[]string{"privileges.txt", "privileges-operator-cluster.txt", "privileges-deep-discovery.txt"}, append(slices.Clone(configs["minimal"]), "--set=deepDiscovery.enabled=true")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var want []string
@@ -129,6 +132,37 @@ func TestPrivileges(t *testing.T) {
 				t.Errorf("the chart does not have the documented privileges (-documented +chart):\n%s", diff)
 			}
 		})
+	}
+}
+
+// With operator.namespaces, the operator gets the same list, and sees only the pods of these namespaces.
+// The sunset rules still apply in the whole cluster.
+func TestOperatorNamespaces(t *testing.T) {
+	objs := render(t, append(slices.Clone(configs["minimal"]), "--set=operator.namespaces={shop,billing}")...)
+	if args := podTemplates(t, objs)["valence-operator"].Containers[0].Args; !slices.Contains(args, "--namespaces=shop,billing") {
+		t.Errorf("the operator does not get the list: %v", args)
+	}
+	for _, u := range objs {
+		var selector *metav1.LabelSelector
+		var condition string
+		op, want := metav1.LabelSelectorOpNotIn, "!(request.namespace in ['kube-system', "
+		switch u.GetKind() {
+		case "MutatingWebhookConfiguration":
+			w := as[admissionregistrationv1.MutatingWebhookConfiguration](t, u).Webhooks[0]
+			selector, condition = w.NamespaceSelector, w.MatchConditions[0].Expression
+			op, want = metav1.LabelSelectorOpIn, "request.namespace in ['shop', 'billing']"
+			if !slices.Equal(selector.MatchExpressions[0].Values, []string{"shop", "billing"}) {
+				t.Errorf("the pod webhook selects %v", selector)
+			}
+		case "ValidatingWebhookConfiguration":
+			w := as[admissionregistrationv1.ValidatingWebhookConfiguration](t, u).Webhooks[0]
+			selector, condition = w.NamespaceSelector, w.MatchConditions[0].Expression
+		default:
+			continue
+		}
+		if selector.MatchExpressions[0].Operator != op || !strings.HasPrefix(condition, want) {
+			t.Errorf("%s: selector %v and condition %s, want %s and %s", u.GetName(), selector, condition, op, want)
+		}
 	}
 }
 
@@ -376,16 +410,17 @@ func TestRejectedValues(t *testing.T) {
 		args []string
 		want string
 	}{
-		"no repository":     {nil, "set cbom.ociRepository"},
-		"bad repository":    {[]string{"--set=cbom.ociRepository=https://registry.example.com"}, "/cbom/ociRepository"},
-		"old Kubernetes":    {[]string{repo, "--kube-version=1.35.8"}, "needs Kubernetes 1.36"},
-		"deep inventory":    {[]string{"--set=inventoryOnly=true", "--set=deepDiscovery.enabled=true"}, "deepDiscovery"},
-		"latest":            {[]string{repo, "--set=image.tag=latest"}, "/image/tag"},
-		"unknown value":     {[]string{repo, "--set=operator.replica=3"}, "replica"},
-		"unknown gate":      {[]string{repo, "--set=featureGates.Nope=true"}, "Nope"},
-		"namespace list":    {[]string{repo, `--set=envoyGatewayNamespace=a\,b`}, "/envoyGatewayNamespace"},
-		"bad digest":        {[]string{repo, "--set=probe.digest=sha256:12"}, "/probe/digest"},
-		"another namespace": {[]string{repo, "--namespace=default"}, "valence-system"},
+		"no repository":       {nil, "set cbom.ociRepository"},
+		"bad repository":      {[]string{"--set=cbom.ociRepository=https://registry.example.com"}, "/cbom/ociRepository"},
+		"old Kubernetes":      {[]string{repo, "--kube-version=1.35.8"}, "needs Kubernetes 1.36"},
+		"deep inventory":      {[]string{"--set=inventoryOnly=true", "--set=deepDiscovery.enabled=true"}, "deepDiscovery"},
+		"latest":              {[]string{repo, "--set=image.tag=latest"}, "/image/tag"},
+		"unknown value":       {[]string{repo, "--set=operator.replica=3"}, "replica"},
+		"unknown gate":        {[]string{repo, "--set=featureGates.Nope=true"}, "Nope"},
+		"namespace list":      {[]string{repo, `--set=envoyGatewayNamespace=a\,b`}, "/envoyGatewayNamespace"},
+		"protected namespace": {[]string{repo, "--set=envoyGatewayNamespace=gateways", "--set=operator.namespaces={shop,gateways}"}, "operator.namespaces contains gateways"},
+		"bad digest":          {[]string{repo, "--set=probe.digest=sha256:12"}, "/probe/digest"},
+		"another namespace":   {[]string{repo, "--namespace=default"}, "valence-system"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := helm(append([]string{"--namespace=valence-system"}, tc.args...)...)

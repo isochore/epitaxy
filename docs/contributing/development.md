@@ -159,7 +159,7 @@ All traffic starts inside the cluster, so the suite needs only a kubeconfig and 
 | `api/registry/registry.json` | `go run ./hack/docs` | `docs/reference/algorithms.md` |
 | `api/v1alpha1`, `api/agility/v1alpha1` | controller-gen `object` | `zz_generated.deepcopy.go` in each package |
 | Markers in `api/v1alpha1` | controller-gen `crd` | `config/crd/valence.isochore.github.io_*.yaml` |
-| RBAC markers in `cmd/operator` and `internal` | controller-gen `rbac` | `config/rbac/role.yaml` |
+| RBAC markers in `cmd/operator` and `internal` | controller-gen `rbac` | `config/rbac/role.yaml`. A write in the namespace of a workload needs `roleName=valence-operator-workloads` |
 | `config/crd`, `config/rbac`, the CSIDriver and the two admission policies in `config/samples` | `cp` in `make generate` | `charts/valence/files`, which the chart renders |
 | `proto/valence/agility/v1/agility.proto` | buf with protoc-gen-go and protoc-gen-go-grpc | `agility.pb.go` and `agility_grpc.pb.go` next to the proto file |
 | The same proto file | `crates/proto/build.rs` with protox and tonic-prost-build | The Rust module `proto::agility::v1`, at build time and not in git |

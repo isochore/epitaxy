@@ -9,28 +9,11 @@ rules:
   - ""
   resources:
   - namespaces
-  verbs:
-  - get
-  - list
-  - watch
-- apiGroups:
-  - ""
-  resources:
   - pods
-  verbs:
-  - get
-  - list
-  - patch
-  - watch
-- apiGroups:
-  - ""
-  resources:
   - services
   verbs:
-  - create
   - get
   - list
-  - patch
   - watch
 - apiGroups:
   - admissionregistration.k8s.io
@@ -90,10 +73,8 @@ rules:
   resources:
   - deployments
   verbs:
-  - create
   - get
   - list
-  - patch
   - watch
 - apiGroups:
   - authentication.k8s.io
@@ -114,8 +95,6 @@ rules:
   resources:
   - certificaterequests
   verbs:
-  - create
-  - delete
   - get
   - list
   - watch
@@ -163,36 +142,19 @@ rules:
   - gateway.envoyproxy.io
   resources:
   - clienttrafficpolicies
-  verbs:
-  - get
-  - list
-  - watch
-- apiGroups:
-  - gateway.envoyproxy.io
-  resources:
   - envoypatchpolicies
   verbs:
-  - create
   - get
   - list
-  - patch
   - watch
 - apiGroups:
   - gateway.networking.k8s.io
   resources:
   - gateways
-  verbs:
-  - get
-  - list
-  - watch
-- apiGroups:
-  - gateway.networking.k8s.io
-  resources:
   - httproutes
   verbs:
   - get
   - list
-  - patch
   - watch
 - apiGroups:
   - rbac.authorization.k8s.io
@@ -206,28 +168,72 @@ rules:
   - valence.isochore.github.io
   resources:
   - cryptomigrationpolicies
-  verbs:
-  - get
-  - list
-  - update
-  - watch
-- apiGroups:
-  - valence.isochore.github.io
-  resources:
-  - cryptomigrationpolicies/finalizers
-  - cryptomigrationpolicies/status
-  - cryptosunsetrules/status
-  verbs:
-  - update
-- apiGroups:
-  - valence.isochore.github.io
-  resources:
   - cryptosunsetrules
   - workloadcryptosummaries
   verbs:
   - get
   - list
   - watch
+- apiGroups:
+  - valence.isochore.github.io
+  resources:
+  - cryptomigrationpolicies/status
+  - cryptosunsetrules/status
+  verbs:
+  - update
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: valence-operator-workloads
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - pods
+  verbs:
+  - patch
+- apiGroups:
+  - ""
+  resources:
+  - services
+  verbs:
+  - create
+  - patch
+- apiGroups:
+  - apps
+  resources:
+  - deployments
+  verbs:
+  - create
+  - patch
+- apiGroups:
+  - cert-manager.io
+  resources:
+  - certificaterequests
+  verbs:
+  - create
+  - delete
+- apiGroups:
+  - gateway.envoyproxy.io
+  resources:
+  - envoypatchpolicies
+  verbs:
+  - create
+  - patch
+- apiGroups:
+  - gateway.networking.k8s.io
+  resources:
+  - httproutes
+  verbs:
+  - patch
+- apiGroups:
+  - valence.isochore.github.io
+  resources:
+  - cryptomigrationpolicies
+  - cryptomigrationpolicies/finalizers
+  verbs:
+  - update
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -235,6 +241,12 @@ metadata:
   name: valence-operator
   namespace: valence-system
 rules:
+- apiGroups:
+  - ""
+  resources:
+  - podtemplates
+  verbs:
+  - create
 - apiGroups:
   - ""
   resources:
@@ -254,6 +266,13 @@ rules:
   verbs:
   - create
   - patch
+- apiGroups:
+  - cert-manager.io
+  resources:
+  - certificaterequests
+  verbs:
+  - create
+  - delete
 - apiGroups:
   - cert-manager.io
   resources:

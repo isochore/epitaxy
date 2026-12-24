@@ -19,6 +19,7 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	certificatesv1 "k8s.io/api/certificates/v1"
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -181,8 +182,32 @@ func (c *interruptedMoves) Apply(ctx context.Context, obj runtime.ApplyConfigura
 	return c.Client.Apply(ctx, obj, opts...)
 }
 
-func startOperator(t *testing.T, gates featuregate.Gates) *op {
+// limitWrites binds the write permissions for workloads only in the given namespaces, as the chart does
+// with Helm value operator.namespaces.
+func limitWrites(t *testing.T, namespaces []string) {
 	t.Helper()
+	ctx := context.Background()
+	var cluster rbacv1.ClusterRoleBinding
+	if err := admin.Get(ctx, client.ObjectKey{Name: "valence-operator-workloads"}, &cluster); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.Delete(ctx, cluster.DeepCopy()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		create(t, &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: cluster.Name}, RoleRef: cluster.RoleRef, Subjects: cluster.Subjects})
+	})
+	for _, ns := range namespaces {
+		create(t, &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: cluster.Name}, RoleRef: cluster.RoleRef, Subjects: cluster.Subjects})
+	}
+}
+
+// startOperator limits the operator to namespaces, if any.
+func startOperator(t *testing.T, gates featuregate.Gates, namespaces ...string) *op {
+	t.Helper()
+	if len(namespaces) > 0 {
+		limitWrites(t, namespaces)
+	}
 	addr, err := testenv.FreeAddr()
 	if err != nil {
 		t.Fatal(err)
@@ -210,7 +235,7 @@ func startOperator(t *testing.T, gates featuregate.Gates) *op {
 		t.Fatal(err)
 	}
 	o, err := operator.New(mgr, operator.Options{
-		Gates: gates, Protected: []string{"kube-system", "valence-system", "envoy-gateway-system"}, EnvoyGatewayNamespace: "envoy-gateway-system", MinMSS: 1360, MaxRetransRatio: 0.02, STEKRotation: 24 * time.Hour,
+		Gates: gates, Protected: []string{"kube-system", "valence-system", "envoy-gateway-system"}, Namespaces: namespaces, EnvoyGatewayNamespace: "envoy-gateway-system", MinMSS: 1360, MaxRetransRatio: 0.02, STEKRotation: 24 * time.Hour,
 		TrustDomain: "cluster.local", ClusterDomain: "cluster.local", GRPCAddr: addr, TLSDir: tlsDir,
 		EngineAddr: engine.Addr, EngineTokenFile: tokenFile, Clock: fakeClock,
 	})

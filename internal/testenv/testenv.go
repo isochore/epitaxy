@@ -167,6 +167,10 @@ func (e *Env) bindOperatorRBAC(ctx context.Context) error {
 			ObjectMeta: metav1.ObjectMeta{Name: "valence-operator"},
 			RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "valence-operator"}, Subjects: subject,
 		},
+		&rbacv1.ClusterRoleBinding{
+			ObjectMeta: metav1.ObjectMeta{Name: "valence-operator-workloads"},
+			RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "valence-operator-workloads"}, Subjects: subject,
+		},
 		&rbacv1.RoleBinding{
 			ObjectMeta: metav1.ObjectMeta{Name: "valence-operator", Namespace: "valence-system"},
 			RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: "valence-operator"}, Subjects: subject,

@@ -21,6 +21,12 @@ protected namespace list depend on them. */}}
 {{- if not .Values.cbom.ociRepository -}}
 {{- fail "set cbom.ociRepository to host[:port]/path of an OCI registry, or inventoryOnly=true for the inventory without a registry" -}}
 {{- end -}}
+{{- $protected := include "valence.protectedNamespaces" . | fromJsonArray -}}
+{{- range .Values.operator.namespaces -}}
+{{- if has . $protected -}}
+{{- fail (printf "operator.namespaces contains %s, which is a protected namespace: remove it from the list" .) -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 

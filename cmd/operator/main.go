@@ -61,7 +61,7 @@ func main() {
 func run() error {
 	var (
 		o                      operator.Options
-		protected              string
+		protected, namespaces  string
 		minMSS                 int
 		metricsAddr, probeAddr string
 		webhookPort            int
@@ -73,6 +73,7 @@ func run() error {
 	)
 	flag.Var(&o.Gates, "feature-gates", "comma-separated Name=true|false pairs of alpha gates")
 	flag.StringVar(&protected, "protected-namespaces", "", "comma-separated namespaces to protect in addition to the default list")
+	flag.StringVar(&namespaces, "namespaces", "", "comma-separated namespaces that the operator may change; empty permits all namespaces that are not protected")
 	flag.StringVar(&o.EnvoyGatewayNamespace, "envoy-gateway-namespace", "envoy-gateway-system", "namespace of the Envoy Gateway controller and its proxies; it is protected too")
 	flag.IntVar(&minMSS, "preflight-min-mss", 1360, "minimum 1st percentile of the caller MSS for PreFlight check PathMss")
 	flag.Float64Var(&o.MaxRetransRatio, "preflight-max-retrans-ratio", 0.02, "maximum retransmitted segments per handshake for PreFlight check PathMss")
@@ -99,7 +100,10 @@ func run() error {
 
 	o.MinMSS = int32(minMSS)
 	var err error
-	if o.Protected, err = protectedNamespaces(append(strings.Split(protected, ","), o.EnvoyGatewayNamespace)); err != nil {
+	if o.Protected, err = addNamespaces(defaultProtected, append(strings.Split(protected, ","), o.EnvoyGatewayNamespace)...); err != nil {
+		return err
+	}
+	if o.Namespaces, err = addNamespaces(nil, strings.Split(namespaces, ",")...); err != nil {
 		return err
 	}
 	shutdown, err := setupMetrics()
@@ -155,15 +159,15 @@ func run() error {
 	return mgr.Start(ctrl.SetupSignalHandler())
 }
 
-// protectedNamespaces adds the namespaces in more to the default list.
-func protectedNamespaces(more []string) ([]string, error) {
-	out := slices.Clone(defaultProtected)
+// addNamespaces returns list with the valid names in more that it does not have yet.
+func addNamespaces(list []string, more ...string) ([]string, error) {
+	out := slices.Clone(list)
 	for _, ns := range more {
 		if ns = strings.TrimSpace(ns); ns == "" || slices.Contains(out, ns) {
 			continue
 		}
 		if errs := validation.IsDNS1123Label(ns); len(errs) > 0 {
-			return nil, fmt.Errorf("protected namespace %q: %s", ns, strings.Join(errs, "; "))
+			return nil, fmt.Errorf("namespace %q: %s", ns, strings.Join(errs, "; "))
 		}
 		out = append(out, ns)
 	}

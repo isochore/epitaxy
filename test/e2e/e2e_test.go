@@ -38,6 +38,7 @@ var (
 		{"lockout", lockout},
 		{"operator-outage", operatorOutage},
 		{"failover", failover},
+		{"namespaces", namespaces},
 		{"upgrade", upgrade},
 		// After the upgrade, every component has made new connections.
 		{"self-cbom", selfCBOM},

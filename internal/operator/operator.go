@@ -49,6 +49,8 @@ const (
 type Options struct {
 	Gates     featuregate.Gates
 	Protected []string
+	// Namespaces are the namespaces that the operator may change. An empty list permits all of them.
+	Namespaces []string
 	// EnvoyGatewayNamespace must also be in Protected.
 	EnvoyGatewayNamespace string
 	MinMSS                int32
@@ -136,7 +138,7 @@ func New(mgr ctrl.Manager, o Options) (*Operator, error) {
 	op.Rollout = &rollout.Reconciler{
 		Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(), Clock: o.Clock, Log: ctrl.Log.WithName("rollout"),
 		Agents: op.Agents, Broker: op.Broker, Events: events,
-		Gates: o.Gates, Protected: o.Protected, MinMSS: o.MinMSS, MaxRetransPerMille: int32(math.Round(o.MaxRetransRatio * 1000)), STEKRotation: o.STEKRotation,
+		Gates: o.Gates, Protected: o.Protected, Namespaces: o.Namespaces, MinMSS: o.MinMSS, MaxRetransPerMille: int32(math.Round(o.MaxRetransRatio * 1000)), STEKRotation: o.STEKRotation,
 		SDSURL: SDSURL, TelemetryHost: TelemetryHost, TelemetryPort: TelemetryPort,
 		PodKeyType: func(ctx context.Context, keyType string) (bool, error) {
 			return rollout.AcceptsKeyType(ctx, mgr.GetClient(), keyType)

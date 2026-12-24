@@ -7,9 +7,12 @@ import (
 	"context"
 	"slices"
 	"testing"
+	"time"
 
 	certificatesv1 "k8s.io/api/certificates/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
@@ -86,6 +89,54 @@ func TestTrustBundleOfAnotherTenant(t *testing.T) {
 	unsynced(late, projected, spire)
 	create(t, spireBundle(ns))
 	unsynced(late, projected)
+}
+
+// An operator that is limited to some namespaces says so in every other policy, and sends no write
+// that the API server forbids. The walk tests complete a rollout with the same limited permissions.
+func TestNamespaceNotListed(t *testing.T) {
+	ctx := context.Background()
+	fresh := deploymentFixture(t, "unlisted-fresh", 1, nil)
+	// An operator with a longer list acted on this policy, and its owner then deleted it.
+	deleted := deploymentFixture(t, "unlisted-deleted", 1, func(p *v1alpha1.CryptoMigrationPolicy) {
+		p.Finalizers = []string{"valence.isochore.github.io/rollout"}
+	})
+	pol := get(t, deleted)
+	pol.Status.TargetPodSelector = &metav1.LabelSelector{MatchLabels: map[string]string{"app": "shop"}}
+	if err := admin.Status().Update(ctx, pol); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.Delete(ctx, pol); err != nil {
+		t.Fatal(err)
+	}
+	namespace(t, "listed")
+
+	t.Run("with a list", func(t *testing.T) {
+		startOperator(t, nil, "listed")
+		for _, key := range []types.NamespacedName{fresh, deleted} {
+			if !waitUntil(t, 30*time.Second, func() bool {
+				c := meta.FindStatusCondition(get(t, key).Status.Conditions, rollout.CondTargetResolved)
+				return c != nil && c.Status == metav1.ConditionFalse && c.Reason == "NamespaceNotListed"
+			}) {
+				t.Errorf("policy %s has no reason NamespaceNotListed: %s", key, conditions(get(t, key)))
+			}
+			if s := get(t, key).Status.TargetPodSelector; s != nil {
+				t.Errorf("policy %s still selects pods: %v", key, s)
+			}
+		}
+		if f := get(t, fresh).Finalizers; len(f) != 0 {
+			t.Errorf("policy %s has the finalizers %v, but the operator cannot remove them", fresh, f)
+		}
+	})
+
+	startOperator(t, nil)
+	if !waitUntil(t, 30*time.Second, func() bool {
+		if err := kube.Settle(ctx, deleted.Namespace); err != nil && !isConflict(err) {
+			t.Fatal(err)
+		}
+		return apierrors.IsNotFound(admin.Get(ctx, deleted, &v1alpha1.CryptoMigrationPolicy{}))
+	}) {
+		t.Errorf("policy %s stays without a list", deleted)
+	}
 }
 
 func TestTicketKeysOfTwoTenants(t *testing.T) {

@@ -41,6 +41,8 @@ Usage of valence-operator:
     	elect a leader with Lease valence-operator in valence-system (default true)
   -metrics-bind-address string
     	Prometheus metrics address (default ":9090")
+  -namespaces string
+    	comma-separated namespaces that the operator may change; empty permits all namespaces that are not protected
   -preflight-max-retrans-ratio float
     	maximum retransmitted segments per handshake for PreFlight check PathMss (default 0.02)
   -preflight-min-mss int

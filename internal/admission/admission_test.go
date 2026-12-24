@@ -24,6 +24,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	k8sruntime "k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/clock"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
@@ -960,6 +961,12 @@ func testOperatorLimits(t *testing.T, op client.Client) {
 			Namespace: admission.Namespace, Name: "limits", Annotations: map[string]string{corev1.ServiceAccountNameKey: "valence-cbom-engine"},
 		}}
 	}
+	service := func(ips ...string) *corev1.Service {
+		return &corev1.Service{
+			ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "limits"},
+			Spec:       corev1.ServiceSpec{ExternalIPs: ips, Ports: []corev1.ServicePort{{Port: 443}}},
+		}
+	}
 	trust := func(name string) client.Object {
 		pem := issuers.snapshot()[issuerCA].PEM
 		b := &certificatesv1.ClusterTrustBundle{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: certificatesv1.ClusterTrustBundleSpec{TrustBundle: string(pem)}}
@@ -978,6 +985,8 @@ func testOperatorLimits(t *testing.T, op client.Client) {
 		"Secret":                                  {secret(corev1.SecretTypeOpaque, nil), true},
 		"token of another ServiceAccount":         {secret(corev1.SecretTypeServiceAccountToken, nil), false},
 		"Helm release":                            {secret("helm.sh/release.v1", nil), false},
+		"Service":                                 {service(), true},
+		"Service with an external address":        {service("203.0.113.1"), false},
 		"ClusterTrustBundle of the signer":        {trust("valence.isochore.github.io:workload:limits"), true},
 		"ClusterTrustBundle of another component": {trust("limits"), false},
 	} {
@@ -996,6 +1005,17 @@ func testOperatorLimits(t *testing.T, op client.Client) {
 	release.SetLabels(map[string]string{"status": "superseded"})
 	if err := op.Patch(ctx, release, client.Merge); err == nil || !strings.Contains(err.Error(), "valence-operator") {
 		t.Errorf("a change of a Helm release: got %v, want a denial by the policy", err)
+	}
+	// A Service of a user can have an address, and a rollout changes its selector.
+	svc := service("203.0.113.1")
+	if err := create(t, svc); err != nil {
+		t.Fatal(err)
+	}
+	if err := op.Patch(ctx, svc, client.RawPatch(types.MergePatchType, []byte(`{"spec":{"selector":{"app":"canary"}}}`))); err != nil {
+		t.Errorf("a new selector: %v", err)
+	}
+	if err := op.Patch(ctx, svc, client.RawPatch(types.MergePatchType, []byte(`{"spec":{"externalIPs":["203.0.113.2"]}}`))); err == nil || !strings.Contains(err.Error(), "valence-operator") {
+		t.Errorf("a new address of a Service: got %v, want a denial by the policy", err)
 	}
 }
 

@@ -71,22 +71,31 @@ func recordHeld(ctx context.Context, p *v1alpha1.CryptoMigrationPolicy) {
 	rollbackHeld.Record(ctx, held, metric.WithAttributes(attribute.String("namespace", p.Namespace), attribute.String("policy", p.Name)))
 }
 
-// +kubebuilder:rbac:groups=valence.isochore.github.io,resources=cryptomigrationpolicies,verbs=get;list;watch;update
-// +kubebuilder:rbac:groups=valence.isochore.github.io,resources=cryptomigrationpolicies/status;cryptomigrationpolicies/finalizers,verbs=update
+// ClusterRole valence-operator is always bound in the whole cluster. ClusterRole valence-operator-workloads
+// has the writes of namespaced objects, and Helm value operator.namespaces limits where it is bound.
+//
+// +kubebuilder:rbac:groups=valence.isochore.github.io,resources=cryptomigrationpolicies,verbs=get;list;watch
+// +kubebuilder:rbac:groups=valence.isochore.github.io,resources=cryptomigrationpolicies/status,verbs=update
+// +kubebuilder:rbac:groups=valence.isochore.github.io,roleName=valence-operator-workloads,resources=cryptomigrationpolicies;cryptomigrationpolicies/finalizers,verbs=update
 // +kubebuilder:rbac:groups=valence.isochore.github.io,resources=workloadcryptosummaries,verbs=get;list;watch
 // +kubebuilder:rbac:groups=agility.valence.isochore.github.io,resources=livecboms,verbs=get
-// +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch;patch
-// +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;patch
+// +kubebuilder:rbac:groups="",resources=pods;services,verbs=get;list;watch
+// +kubebuilder:rbac:groups="",roleName=valence-operator-workloads,resources=pods,verbs=patch
+// +kubebuilder:rbac:groups="",roleName=valence-operator-workloads,resources=services,verbs=create;patch
 // +kubebuilder:rbac:groups=discovery.k8s.io,resources=endpointslices,verbs=list;watch
-// +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;patch
+// +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch
+// +kubebuilder:rbac:groups=apps,roleName=valence-operator-workloads,resources=deployments,verbs=create;patch
 // +kubebuilder:rbac:groups=autoscaling,resources=horizontalpodautoscalers,verbs=get;list;watch
-// +kubebuilder:rbac:groups=gateway.networking.k8s.io,resources=gateways,verbs=get;list;watch
-// +kubebuilder:rbac:groups=gateway.networking.k8s.io,resources=httproutes,verbs=get;list;watch;patch
-// +kubebuilder:rbac:groups=gateway.envoyproxy.io,resources=envoypatchpolicies,verbs=get;list;watch;create;patch
-// +kubebuilder:rbac:groups=gateway.envoyproxy.io,resources=clienttrafficpolicies,verbs=get;list;watch
-// +kubebuilder:rbac:groups=cert-manager.io,resources=certificaterequests,verbs=get;list;watch;create;delete
+// +kubebuilder:rbac:groups=gateway.networking.k8s.io,resources=gateways;httproutes,verbs=get;list;watch
+// +kubebuilder:rbac:groups=gateway.networking.k8s.io,roleName=valence-operator-workloads,resources=httproutes,verbs=patch
+// +kubebuilder:rbac:groups=gateway.envoyproxy.io,resources=envoypatchpolicies;clienttrafficpolicies,verbs=get;list;watch
+// +kubebuilder:rbac:groups=gateway.envoyproxy.io,roleName=valence-operator-workloads,resources=envoypatchpolicies,verbs=create;patch
+// +kubebuilder:rbac:groups=cert-manager.io,resources=certificaterequests,verbs=get;list;watch
+// +kubebuilder:rbac:groups=cert-manager.io,roleName=valence-operator-workloads,resources=certificaterequests,verbs=create;delete
+// +kubebuilder:rbac:groups=cert-manager.io,namespace=valence-system,resources=certificaterequests,verbs=create;delete
 // +kubebuilder:rbac:groups=certificates.k8s.io,resources=clustertrustbundles,verbs=get;list;create;patch;delete
 // +kubebuilder:rbac:groups=certificates.k8s.io,resources=signers,resourceNames=valence.isochore.github.io/workload,verbs=attest
+// +kubebuilder:rbac:groups="",namespace=valence-system,resources=podtemplates,verbs=create
 // +kubebuilder:rbac:groups="",namespace=valence-system,resources=secrets,verbs=get;list;watch;create;patch;delete
 
 // Reconciler reconciles CryptoMigrationPolicy objects.
@@ -105,7 +114,9 @@ type Reconciler struct {
 
 	Gates     featuregate.Gates
 	Protected []string
-	MinMSS    int32
+	// Namespaces are the namespaces that the operator may change. An empty list permits all of them.
+	Namespaces []string
+	MinMSS     int32
 	// MaxRetransPerMille is --preflight-max-retrans-ratio times 1,000.
 	MaxRetransPerMille int32
 	STEKRotation       time.Duration
@@ -200,14 +211,15 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 	if err := r.Client.Get(ctx, req.NamespacedName, &p); err != nil {
 		return reconcile.Result{}, client.IgnoreNotFound(err)
 	}
-	if p.DeletionTimestamp != nil {
+	permitted := r.permitted(p.Namespace)
+	if p.DeletionTimestamp != nil && permitted {
 		done, err := r.finalize(ctx, &p)
 		if err == nil && !done {
 			return reconcile.Result{RequeueAfter: 2 * time.Second}, nil
 		}
 		return reconcile.Result{}, err
 	}
-	if controllerutil.AddFinalizer(&p, finalizer) {
+	if permitted && controllerutil.AddFinalizer(&p, finalizer) {
 		if err := r.Client.Update(ctx, &p); err != nil {
 			return reconcile.Result{}, fmt.Errorf("add finalizer: %w", err)
 		}
@@ -221,6 +233,9 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 		}
 	}
 	st.ObservedGeneration = p.Generation
+	if !permitted {
+		st.TargetPodSelector = nil // an earlier list can have had this namespace; the certificate broker reads the selector
+	}
 
 	t, err := r.resolve(ctx, &p)
 	if res, done, err := r.blocked(ctx, &p, orig, t, err, now); done {

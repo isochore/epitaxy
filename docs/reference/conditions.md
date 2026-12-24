@@ -15,6 +15,7 @@ The condition message gives the names and the numbers for your case.
 |---|---|---|---|
 | `Resolved` | True | The operator found the target. | Nothing. |
 | `ProtectedNamespace` | False | The policy is in a protected namespace. | Move the workload and the policy to another namespace. |
+| `NamespaceNotListed` | False | The Helm value `operator.namespaces` has a list without the namespace of the policy, so the operator may not change it. A deleted policy also waits here, when the operator acted on it before. | Add the namespace to the list. |
 | `UnsupportedExecutionMode` | False | The operator does not know the execution mode. | Set a supported `executionMode`. |
 | `SectionNameRequired` | False | An entry of `targetRefs` has no listener name. | Set its `sectionName`. |
 | `GatewayRequired` | False | `DownstreamListenerWeighted` has no Gateway target, or an entry of `targetRefs` is not a Gateway. | Name only listeners of one Gateway in `targetRefs`. |

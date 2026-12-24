@@ -17,6 +17,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
@@ -275,6 +276,27 @@ func failover(t *testing.T, c *cluster) {
 		c.kubectl(t, "rollout", "restart", "-n", system, "daemonset/valence-credential-agent", "daemonset/valence-probe")
 		c.rolledOut(t, system, "daemonset/valence-credential-agent", "daemonset/valence-probe")
 	})
+}
+
+// namespaces: with operator.namespaces, the operator needs only the RoleBinding of a namespace for a
+// complete rollout, and it cannot change a workload in another namespace.
+func namespaces(t *testing.T, c *cluster) {
+	t.Cleanup(func() { c.valence(t) })
+	c.valence(t, "--set=operator.namespaces={"+c.ns+"}")
+	other := c.in(t, c.ns+"-other")
+	other.apply(t, "replica.yaml", map[string]any{"Steps": "[50]", "Keep": true})
+	other.reaches(t, "shop", "NamespaceNotListed", time.Minute, func(p *v1alpha1.CryptoMigrationPolicy) bool {
+		resolved := meta.FindStatusCondition(p.Status.Conditions, "TargetResolved")
+		return resolved != nil && resolved.Reason == "NamespaceNotListed"
+	})
+	for ns, want := range map[string]string{c.ns: "yes", other.ns: "no", "kube-system": "no"} {
+		// kubectl exits with 1 for "no".
+		out, err := c.try("auth", "can-i", "patch", "deployments.apps", "-n", ns, "--as=system:serviceaccount:"+system+":valence-operator")
+		if strings.TrimSpace(out) != want {
+			t.Errorf("the operator can patch Deployments in %s: got %q (%v), want %q", ns, out, err, want)
+		}
+	}
+	c.canaryUnder(t, func() {})
 }
 
 // upgrade: helm upgrade from the previous chart replaces every component during a canary and

@@ -213,12 +213,15 @@ func TestWaitCleanup(t *testing.T) {
 }
 
 func TestProtectedNamespaces(t *testing.T) {
-	got, err := protectedNamespaces([]string{"", " linkerd", "gateways"})
+	got, err := addNamespaces(defaultProtected, "", " linkerd", "gateways")
 	if want := append(slices.Clone(defaultProtected), "linkerd", "gateways"); err != nil || !slices.Equal(got, want) {
 		t.Errorf("got %v %v, want %v", got, err, want)
 	}
-	if _, err := protectedNamespaces([]string{"a,b"}); err == nil {
+	if _, err := addNamespaces(nil, "a,b"); err == nil {
 		t.Error("a list as one namespace is accepted")
+	}
+	if got, err := addNamespaces(nil, strings.Split("", ",")...); err != nil || len(got) != 0 {
+		t.Errorf("an empty flag gives %v %v, want no namespace", got, err)
 	}
 
 	// The webhooks of the chart must exclude the same namespaces.

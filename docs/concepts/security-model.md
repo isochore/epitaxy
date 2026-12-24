@@ -20,7 +20,7 @@ Give it to the person who approves the installation.
 | Probe with deep discovery | Adds host PID, `CAP_PERFMON`, `CAP_SYS_PTRACE` to the probe | The same | All private keys and service account tokens on the node |
 | Credential agent | Privileged container, because it mounts volumes into pods | Reads pods. No Secrets, cannot sign | All pods on the node, with their Secrets. Not other nodes |
 | CBOM engine | None | Reads workloads and certificates. Two Secrets by name: signing key, registry password | Forged CBOM documents |
-| Operator | None | Changes Deployments, Services, HTTPRoutes, pods. Reads EndpointSlices and webhook configurations. Creates `CertificateRequest`. Secrets in `valence-system` only | The cluster: it can patch Deployments in every namespace. It also signs certificates for the pods of each policy |
+| Operator | None | Changes Deployments, Services, HTTPRoutes, EnvoyPatchPolicies, pods. Creates `CertificateRequest`. Reads EndpointSlices and webhook configurations. Secrets in `valence-system` only | The cluster. With the Helm value `operator.namespaces`, the listed namespaces and the powers in [A compromised operator](#a-compromised-operator) |
 | API server | None | Token and access reviews. No Secrets | False answers for `LiveCBOM` |
 
 The probe runs without an AppArmor profile, because the default profile denies writes to the BPF file system. It has the SELinux type `spc_t`, because the usual type `container_t` may not load BPF programs. The two capabilities, the seccomp profile and the read-only root file system confine the probe. With `container_t`, SELinux denies `map_create` and `prog_load`, and the probe stops. After an uninstall, the DaemonSet `valence-probe-cleanup` runs with the same two profiles and as root, but without a capability and without a token.
@@ -33,8 +33,32 @@ The agent gives certificates and session ticket keys only to a pod that the oper
 
 With the Helm value `inventoryOnly: true`, only the probe and the CBOM engine run. No component is privileged, and none can change a workload.
 
-The chart tests compare the rendered privileges with three lists: [`privileges.txt`](../../charts/valence/testdata/privileges.txt) for the default installation, [`privileges-inventory-only.txt`](../../charts/valence/testdata/privileges-inventory-only.txt) with `inventoryOnly` and [`privileges-deep-discovery.txt`](../../charts/valence/testdata/privileges-deep-discovery.txt) with deep discovery.
+The chart tests compare the rendered privileges with lists: [`privileges.txt`](../../charts/valence/testdata/privileges.txt) for the default installation, [`privileges-inventory-only.txt`](../../charts/valence/testdata/privileges-inventory-only.txt) with `inventoryOnly` and [`privileges-deep-discovery.txt`](../../charts/valence/testdata/privileges-deep-discovery.txt) with deep discovery.
+[`privileges-operator-cluster.txt`](../../charts/valence/testdata/privileges-operator-cluster.txt) and [`privileges-operator-namespaces.txt`](../../charts/valence/testdata/privileges-operator-namespaces.txt) have the permissions that `operator.namespaces` limits, without and with a list.
 A change in a later version is visible in the difference of these files.
+
+## A compromised operator
+
+By default, `operator.namespaces` is empty, and the operator can patch and create Deployments in every namespace. An attacker with its token can start a pod with any service account and with any privilege, so the attacker has the cluster.
+
+With a list, the ClusterRole `valence-operator-workloads` has a RoleBinding in each listed namespace, and no ClusterRoleBinding. It holds each permission to change a Deployment, a Service, an HTTPRoute, an EnvoyPatchPolicy, a CertificateRequest, a pod or the specification of a policy. The pod webhook selects only the listed namespaces. The operator cannot change this selection, because it cannot write webhook configurations.
+
+An attacker with the token and the keys of the operator can then still do this:
+
+- Control the listed namespaces: their workloads, the service accounts and Secrets that a pod there can use, and the traffic of their Gateways. The attacker can also change each new pod there through the webhook.
+- Change traffic outside the listed namespaces through shared Gateways. An HTTPRoute of a listed namespace can attach to each Gateway that accepts its namespace. With `mergeGateways` in the `EnvoyProxy`, an EnvoyPatchPolicy of a listed namespace changes all Gateways of the GatewayClass.
+- Reach the nodes from a listed namespace with a privileged pod, unless Pod Security Admission forbids this pod. Enforce the level `baseline` or `restricted` in each listed namespace. Without it, the list does not contain an attacker, because a node holds the credentials of its other pods.
+- Read and write the Secrets of `valence-system`: the CA of the internal connections, the CA keys of pod certificates, the session ticket keys, the key that signs CBOM documents and the password of the registry. Read the Helm release there.
+- Get certificates from each ClusterIssuer that cert-manager approves for `valence-system`.
+- Sign pod certificates of the signer `valence.isochore.github.io/workload` for pods in all namespaces, and change the trust bundles of this signer.
+- Change the status of all policies and sunset rules. The status of a policy selects its pods, so the attacker can send false credentials and directives to the agents for pods in each namespace that has a policy. This can stop the TLS traffic of these pods.
+- Deny the creation and the change of the objects that the sunset webhook watches, in all namespaces that are not protected, and read these objects. The attacker cannot change them.
+- Read what the operator reads in all namespaces, for example pods, Deployments and Services, but not Secrets.
+- Take the place of the server behind the `LiveCBOM` API, because the attacker has the CA that the kube-apiserver trusts for it. The attacker must also receive the traffic of the Service `valence-apiserver`.
+
+The `ValidatingAdmissionPolicy` `valence-operator` closes what RBAC cannot express. It denies the operator an `APIService` other than the one that tests a new certificate, a service account token or a Helm release as a Secret, new `externalIPs` of a Service, and a `ClusterTrustBundle` of another signer. Do not remove it: without it, each of these gives more than the list permits.
+
+A policy in a namespace without an entry gets `TargetResolved=False` with the reason `NamespaceNotListed`, and the operator changes nothing.
 
 ## Connections between the components
 

@@ -75,6 +75,7 @@ The chart `charts/valence` takes these values. `values.schema.json` rejects unkn
 | `operator.repository` | string | `"valence-operator"` |  |
 | `operator.digest` | string | `""` |  |
 | `operator.replicas` | integer | `2` |  |
+| `operator.namespaces` | array | `[]` | Namespaces whose workloads the operator may change. An empty list permits every namespace that is not protected, and a compromised operator then controls the cluster. With a list, the operator gets its write permissions for workloads only there, and the pod webhook selects only these namespaces. A policy in another namespace does nothing. The namespaces must exist before the installation. |
 | `operator.externalIssuers` | array | `[]` | Issuer kinds of external cert-manager issuers that the operator may read (get). Policies that use CompositeMLDSA, MerkleTreeCertificates or TrustAnchorIDs need it for their issuer, for example - {group: issuers.example.com, resources: [clusterissuers]} |
 | `operator.resources` | object | `{"limits":{"memory":"1Gi"},"requests":{"cpu":"50m","memory":"128Mi"}}` | The operator caches the pods of the cluster. |
 | `operator.nodeSelector` | object | `{}` |  |

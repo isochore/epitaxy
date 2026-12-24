@@ -123,7 +123,7 @@ func eppSpec(t *testing.T, ns, policy string) string {
 func TestWalkDownstreamDualStack(t *testing.T) {
 	ns := "walk-edge"
 	key := gatewayFixture(t, ns, nil)
-	p := startOperator(t, featuregate.Gates{featuregate.EnvoyMLDSACertificates: true})
+	p := startOperator(t, featuregate.Gates{featuregate.EnvoyMLDSACertificates: true}, ns)
 	connectAgents(t, p)
 
 	checked := map[string]bool{}
@@ -199,7 +199,7 @@ func TestWalkUpstreamClassical(t *testing.T) {
 		p.Spec.RolloutStrategy.CanaryStepsPercent = []int32{10, 50, 98}
 		p.Spec.RolloutStrategy.RequirePreFlightChecks = ptr.To(false)
 	})
-	p := startOperator(t, nil)
+	p := startOperator(t, nil, ns)
 	connectAgents(t, p)
 	weighted := false
 	kube.Observe = func(ctx context.Context, o client.Object) {
@@ -326,7 +326,7 @@ func TestWalkReplicaPureMLDSA(t *testing.T) {
 		p.Spec.CredentialBindings.DeliveryMode = "ControlPlanePodCertificateRequest"
 		p.Spec.CredentialBindings.PqcIssuerRef = issuer("pqc-ca")
 	})
-	p := startOperator(t, featuregate.Gates{featuregate.PodCertificateMLDSA: true})
+	p := startOperator(t, featuregate.Gates{featuregate.PodCertificateMLDSA: true}, ns)
 	connectAgents(t, p)
 	seen := walk(t, p, key, []string{ns}, func(pol *v1alpha1.CryptoMigrationPolicy) {
 		st := pol.Status

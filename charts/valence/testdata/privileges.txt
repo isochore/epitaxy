@@ -63,28 +63,29 @@ valence-apiserver rbac cluster get,list workloadcryptosummaries.valence.isochore
 valence-apiserver rbac cluster role system:auth-delegator
 valence-apiserver rbac kube-system role extension-apiserver-authentication-reader
 
-# The operator holds CA keys and the session ticket keys, all in valence-system.
-# The ValidatingAdmissionPolicy valence-operator limits its writes of APIServices, Secrets and ClusterTrustBundles.
+# The operator holds CA keys and the session ticket keys, all in valence-system. These privileges do not
+# depend on operator.namespaces: a write permission on a namespaced object belongs in ClusterRole
+# valence-operator-workloads, which privileges-operator-*.txt show. The ValidatingAdmissionPolicy
+# valence-operator limits the writes of APIServices, Secrets, Services and ClusterTrustBundles.
 valence-operator operator secret valence-operator-tls ro
 valence-operator rbac cluster create tokenreviews.authentication.k8s.io
-valence-operator rbac cluster create,delete,get,list,watch certificaterequests.cert-manager.io
+valence-operator rbac cluster get,list,watch certificaterequests.cert-manager.io
 valence-operator rbac cluster get,list,watch podcertificaterequests.certificates.k8s.io
 valence-operator rbac cluster update podcertificaterequests/status.certificates.k8s.io
 valence-operator rbac cluster attest,sign signers.certificates.k8s.io/valence.isochore.github.io/workload
 valence-operator rbac cluster create,delete,get,list,patch clustertrustbundles.certificates.k8s.io
 valence-operator rbac cluster get,list,watch namespaces
-valence-operator rbac cluster get,list,patch,watch pods
-valence-operator rbac cluster create,get,list,patch,watch services
+valence-operator rbac cluster get,list,watch pods
+valence-operator rbac cluster get,list,watch services
 valence-operator rbac cluster list,watch endpointslices.discovery.k8s.io
-valence-operator rbac cluster create,get,list,patch,watch deployments.apps
+valence-operator rbac cluster get,list,watch deployments.apps
 valence-operator rbac cluster get,list,watch horizontalpodautoscalers.autoscaling
 valence-operator rbac cluster get,list,watch gateways.gateway.networking.k8s.io
-valence-operator rbac cluster get,list,patch,watch httproutes.gateway.networking.k8s.io
+valence-operator rbac cluster get,list,watch httproutes.gateway.networking.k8s.io
 valence-operator rbac cluster get,list,watch clienttrafficpolicies.gateway.envoyproxy.io
-valence-operator rbac cluster create,get,list,patch,watch envoypatchpolicies.gateway.envoyproxy.io
-valence-operator rbac cluster get,list,update,watch cryptomigrationpolicies.valence.isochore.github.io
+valence-operator rbac cluster get,list,watch envoypatchpolicies.gateway.envoyproxy.io
+valence-operator rbac cluster get,list,watch cryptomigrationpolicies.valence.isochore.github.io
 valence-operator rbac cluster update cryptomigrationpolicies/status.valence.isochore.github.io
-valence-operator rbac cluster update cryptomigrationpolicies/finalizers.valence.isochore.github.io
 valence-operator rbac cluster get,list,watch cryptosunsetrules.valence.isochore.github.io
 valence-operator rbac cluster update cryptosunsetrules/status.valence.isochore.github.io
 valence-operator rbac cluster get,list,watch workloadcryptosummaries.valence.isochore.github.io
@@ -97,6 +98,8 @@ valence-operator rbac cluster update apiservices/status.apiregistration.k8s.io/v
 valence-operator rbac cluster delete,get apiservices.apiregistration.k8s.io/v1alpha1.canary.agility.valence.isochore.github.io
 valence-operator rbac cluster get clusterroles.rbac.authorization.k8s.io/valence-operator
 valence-operator rbac valence-system create,delete,get,list,patch,watch secrets
+valence-operator rbac valence-system create podtemplates
+valence-operator rbac valence-system create,delete certificaterequests.cert-manager.io
 valence-operator rbac valence-system create,get certificates.cert-manager.io
 valence-operator rbac valence-system create,get,update leases.coordination.k8s.io
 valence-operator rbac valence-system create,patch events
