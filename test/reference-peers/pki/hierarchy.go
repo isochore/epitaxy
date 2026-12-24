@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/isoyuki/valence/internal/tai"
+	"github.com/isochore/valence/internal/tai"
 )
 
 // Authority is a CA certificate of a Hierarchy and its key. The certificate carries

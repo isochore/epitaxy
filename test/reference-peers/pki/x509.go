@@ -23,7 +23,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/isoyuki/valence/internal/composite"
+	"github.com/isochore/valence/internal/composite"
 )
 
 var (

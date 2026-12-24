@@ -8,7 +8,7 @@ import "google/protobuf/duration.proto";
 import "google/protobuf/empty.proto";
 import "google/protobuf/timestamp.proto";
 
-option go_package = "github.com/isoyuki/valence/proto/valence/agility/v1;agilityv1";
+option go_package = "github.com/isochore/valence/proto/valence/agility/v1;agilityv1";
 
 service TelemetryIngest { rpc Report(stream CryptoTelemetryBatch) returns (TelemetryAck); }  // probe to engine leader
 service CohortFeed { rpc Watch(CohortWatchRequest) returns (stream CohortSlice); }         // operator from engine leader

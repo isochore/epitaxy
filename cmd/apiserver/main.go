@@ -14,7 +14,7 @@ import (
 	_ "k8s.io/component-base/logs/json/register"
 	"k8s.io/klog/v2"
 
-	"github.com/isoyuki/valence/internal/apiserver"
+	"github.com/isochore/valence/internal/apiserver"
 )
 
 func main() {

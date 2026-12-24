@@ -25,8 +25,8 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/certwatcher"
 
-	"github.com/isoyuki/valence/internal/channel"
-	agilityv1 "github.com/isoyuki/valence/proto/valence/agility/v1"
+	"github.com/isochore/valence/internal/channel"
+	agilityv1 "github.com/isochore/valence/proto/valence/agility/v1"
 )
 
 // FreeAddr returns a free loopback TCP address.

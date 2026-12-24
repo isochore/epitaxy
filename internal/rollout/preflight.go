@@ -30,12 +30,12 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
-	"github.com/isoyuki/valence/api/registry"
-	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
-	"github.com/isoyuki/valence/internal/agentsync"
-	"github.com/isoyuki/valence/internal/composite"
-	"github.com/isoyuki/valence/internal/featuregate"
-	"github.com/isoyuki/valence/internal/runtimegroups"
+	"github.com/isochore/valence/api/registry"
+	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
+	"github.com/isochore/valence/internal/agentsync"
+	"github.com/isochore/valence/internal/composite"
+	"github.com/isochore/valence/internal/featuregate"
+	"github.com/isochore/valence/internal/runtimegroups"
 )
 
 // PreFlight checks. Each is condition PreFlight<Name>.

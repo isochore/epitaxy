@@ -12,7 +12,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/isoyuki/valence/test/reference-peers/fixtures"
+	"github.com/isochore/valence/test/reference-peers/fixtures"
 )
 
 func main() {

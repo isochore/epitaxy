@@ -21,9 +21,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/isoyuki/valence/internal/composite"
-	"github.com/isoyuki/valence/internal/tai"
-	"github.com/isoyuki/valence/test/reference-peers/pki"
+	"github.com/isochore/valence/internal/composite"
+	"github.com/isochore/valence/internal/tai"
+	"github.com/isochore/valence/test/reference-peers/pki"
 )
 
 func kubectl(t *testing.T, stdin string, args ...string) string {

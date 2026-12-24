@@ -28,7 +28,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/isoyuki/valence/internal/testenv"
+	"github.com/isochore/valence/internal/testenv"
 )
 
 const kindNodeImage = "kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5"

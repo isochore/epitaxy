@@ -21,8 +21,8 @@ import (
 	"k8s.io/apiserver/pkg/registry/rest"
 	restclient "k8s.io/client-go/rest"
 
-	agilityv1alpha1 "github.com/isoyuki/valence/api/agility/v1alpha1"
-	valencev1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
+	agilityv1alpha1 "github.com/isochore/valence/api/agility/v1alpha1"
+	valencev1alpha1 "github.com/isochore/valence/api/v1alpha1"
 )
 
 // listConcurrency bounds the document loads of one list request.

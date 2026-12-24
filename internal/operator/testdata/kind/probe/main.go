@@ -16,8 +16,8 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/isoyuki/valence/internal/channel"
-	agilityv1 "github.com/isoyuki/valence/proto/valence/agility/v1"
+	"github.com/isochore/valence/internal/channel"
+	agilityv1 "github.com/isochore/valence/proto/valence/agility/v1"
 )
 
 func main() {

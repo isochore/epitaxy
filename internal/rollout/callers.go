@@ -16,7 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/duration"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
+	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
 )
 
 const maxNames = 5 // names in one condition message

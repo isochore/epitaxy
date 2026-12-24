@@ -27,10 +27,10 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/isoyuki/valence/internal/breaker"
-	"github.com/isoyuki/valence/internal/channel"
-	"github.com/isoyuki/valence/internal/cohortfeed"
-	agilityv1 "github.com/isoyuki/valence/proto/valence/agility/v1"
+	"github.com/isochore/valence/internal/breaker"
+	"github.com/isochore/valence/internal/channel"
+	"github.com/isochore/valence/internal/cohortfeed"
+	agilityv1 "github.com/isochore/valence/proto/valence/agility/v1"
 )
 
 const engineName = "valence-cbom-engine.valence-system.svc"

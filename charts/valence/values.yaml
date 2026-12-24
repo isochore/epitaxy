@@ -8,7 +8,7 @@
 inventoryOnly: false
 
 image:
-  registry: ghcr.io/isoyuki
+  registry: ghcr.io/isochore
   # The tag of every image. Empty uses appVersion. A component digest takes precedence.
   tag: ""
   pullPolicy: IfNotPresent

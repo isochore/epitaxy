@@ -33,12 +33,12 @@ import (
 	webhook "sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
-	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
-	"github.com/isoyuki/valence/internal/admission"
-	"github.com/isoyuki/valence/internal/featuregate"
-	"github.com/isoyuki/valence/internal/operator"
-	"github.com/isoyuki/valence/internal/rollout"
-	"github.com/isoyuki/valence/internal/runtimegroups"
+	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
+	"github.com/isochore/valence/internal/admission"
+	"github.com/isochore/valence/internal/featuregate"
+	"github.com/isochore/valence/internal/operator"
+	"github.com/isochore/valence/internal/rollout"
+	"github.com/isochore/valence/internal/runtimegroups"
 )
 
 func repoFile(parts ...string) string {

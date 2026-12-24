@@ -4,9 +4,9 @@ A tag `vMAJOR.MINOR.PATCH`, with an optional `-PRERELEASE` suffix, starts
 `.github/workflows/release.yaml`. It runs `make e2e`, then `release-build.yaml`:
 
 - five images for `linux/amd64` and `linux/arm64`, each built on a native runner, pushed to
-  `ghcr.io/isoyuki/valence/<image>` and signed with cosign,
+  `ghcr.io/isochore/valence/<image>` and signed with cosign,
 - SLSA provenance for each manifest list, and an SPDX SBOM attestation for each platform image,
-- the Helm chart at `ghcr.io/isoyuki/valence/charts/valence`, with the image digests in its values,
+- the Helm chart at `ghcr.io/isochore/valence/charts/valence`, with the image digests in its values,
   signed and attested,
 - a draft GitHub release with the CRDs, the chart, the SBOMs, the CBOM of Valence and `checksums.txt`.
 
@@ -36,7 +36,7 @@ You need `cosign` 3, `gh`, `helm`, `jq` and `docker` with buildx.
 
 ```sh
 VERSION=1.2.3
-REPO=isoyuki/valence
+REPO=isochore/valence
 IMAGE=ghcr.io/$REPO/valence-operator
 ID=https://github.com/$REPO/.github/workflows/release-build.yaml@refs/tags/v$VERSION
 ISSUER=https://token.actions.githubusercontent.com

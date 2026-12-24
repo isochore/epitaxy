@@ -16,8 +16,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/isoyuki/valence/internal/tai"
-	"github.com/isoyuki/valence/test/reference-peers/pki"
+	"github.com/isochore/valence/internal/tai"
+	"github.com/isochore/valence/test/reference-peers/pki"
 )
 
 var (

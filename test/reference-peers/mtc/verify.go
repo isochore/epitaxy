@@ -15,7 +15,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/isoyuki/valence/internal/tai"
+	"github.com/isochore/valence/internal/tai"
 )
 
 type trustedCA struct {

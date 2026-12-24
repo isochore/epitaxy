@@ -27,7 +27,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
-	"github.com/isoyuki/valence/internal/agentsync"
+	"github.com/isochore/valence/internal/agentsync"
 )
 
 const deploymentLabel = "testenv.valence.isochore.github.io/deployment"

@@ -12,9 +12,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
-	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
-	"github.com/isoyuki/valence/internal/featuregate"
-	"github.com/isoyuki/valence/internal/rollout"
+	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
+	"github.com/isochore/valence/internal/featuregate"
+	"github.com/isochore/valence/internal/rollout"
 )
 
 // RBAC of the webhooks, the sunset rule controller and the serving rotation.

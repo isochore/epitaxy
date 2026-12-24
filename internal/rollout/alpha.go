@@ -21,9 +21,9 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/isoyuki/valence/api/registry"
-	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
-	"github.com/isoyuki/valence/internal/tai"
+	"github.com/isochore/valence/api/registry"
+	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
+	"github.com/isochore/valence/internal/tai"
 )
 
 const (

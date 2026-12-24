@@ -22,11 +22,11 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
-	"github.com/isoyuki/valence/internal/featuregate"
-	"github.com/isoyuki/valence/internal/rollout"
-	"github.com/isoyuki/valence/internal/testenv"
-	agilityv1 "github.com/isoyuki/valence/proto/valence/agility/v1"
+	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
+	"github.com/isochore/valence/internal/featuregate"
+	"github.com/isochore/valence/internal/rollout"
+	"github.com/isochore/valence/internal/testenv"
+	agilityv1 "github.com/isochore/valence/proto/valence/agility/v1"
 )
 
 // Trust anchor identifiers against an external issuer: the operator reads the trust bundle

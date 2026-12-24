@@ -22,9 +22,9 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
-	"github.com/isoyuki/valence/internal/admission"
-	"github.com/isoyuki/valence/internal/testenv"
+	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
+	"github.com/isochore/valence/internal/admission"
+	"github.com/isochore/valence/internal/testenv"
 )
 
 var allClasses = []string{"RSA", "ECDSA", "EdDSA", "ECDH", "FFDH", "ObsoleteDraftKEM", "MLKEM", "MLDSA", "SLHDSA", "CompositeMLDSA"}

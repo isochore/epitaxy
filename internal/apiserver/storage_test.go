@@ -30,8 +30,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
-	agilityv1alpha1 "github.com/isoyuki/valence/api/agility/v1alpha1"
-	valencev1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
+	agilityv1alpha1 "github.com/isochore/valence/api/agility/v1alpha1"
+	valencev1alpha1 "github.com/isochore/valence/api/v1alpha1"
 )
 
 var kubeConfig *restclient.Config

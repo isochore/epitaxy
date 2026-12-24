@@ -30,12 +30,12 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
-	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
-	"github.com/isoyuki/valence/internal/agentsync"
-	"github.com/isoyuki/valence/internal/channel"
-	"github.com/isoyuki/valence/internal/cohortfeed"
-	"github.com/isoyuki/valence/internal/featuregate"
-	"github.com/isoyuki/valence/internal/rollout"
+	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
+	"github.com/isochore/valence/internal/agentsync"
+	"github.com/isochore/valence/internal/channel"
+	"github.com/isochore/valence/internal/cohortfeed"
+	"github.com/isochore/valence/internal/featuregate"
+	"github.com/isochore/valence/internal/rollout"
 )
 
 // Fixed endpoints that the components share.

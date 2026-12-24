@@ -38,11 +38,11 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
-	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
-	"github.com/isoyuki/valence/internal/operator"
-	"github.com/isoyuki/valence/internal/rollout"
-	"github.com/isoyuki/valence/internal/testenv"
-	agilityv1 "github.com/isoyuki/valence/proto/valence/agility/v1"
+	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
+	"github.com/isochore/valence/internal/operator"
+	"github.com/isochore/valence/internal/rollout"
+	"github.com/isochore/valence/internal/testenv"
+	agilityv1 "github.com/isochore/valence/proto/valence/agility/v1"
 )
 
 const soak = 10 * time.Second

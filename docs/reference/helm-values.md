@@ -22,7 +22,7 @@ The chart `charts/valence` takes these values. `values.schema.json` rejects unkn
 
 | Key | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `image.registry` | string | `"ghcr.io/isoyuki"` |  |
+| `image.registry` | string | `"ghcr.io/isochore"` |  |
 | `image.tag` | string | `""` | The tag of every image. Empty uses appVersion. A component digest takes precedence. |
 | `image.pullPolicy` | string: Always, IfNotPresent, Never | `"IfNotPresent"` |  |
 

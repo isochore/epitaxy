@@ -7,8 +7,8 @@ version: 0.1.0
 appVersion: 0.1.0
 # For inventoryOnly=true. The templates check the higher minimum of the full installation.
 kubeVersion: ">=1.33.0-0"
-home: https://github.com/isoyuki/valence
+home: https://github.com/isochore/valence
 sources:
-- https://github.com/isoyuki/valence
+- https://github.com/isochore/valence
 annotations:
   artifacthub.io/license: Apache-2.0

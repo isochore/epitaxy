@@ -28,9 +28,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	"github.com/isoyuki/valence/internal/tai"
-	"github.com/isoyuki/valence/test/reference-peers/mtc"
-	"github.com/isoyuki/valence/test/reference-peers/pki"
+	"github.com/isochore/valence/internal/tai"
+	"github.com/isochore/valence/test/reference-peers/mtc"
+	"github.com/isochore/valence/test/reference-peers/pki"
 )
 
 const (

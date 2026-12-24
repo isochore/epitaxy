@@ -26,7 +26,7 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/isoyuki/valence/internal/tai"
+	"github.com/isochore/valence/internal/tai"
 )
 
 // CA is a test certificate authority.

@@ -13,7 +13,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 
-	"github.com/isoyuki/valence/api/registry"
+	"github.com/isochore/valence/api/registry"
 )
 
 // Environment variables and files of the injection.

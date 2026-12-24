@@ -1,7 +1,7 @@
 # Valence
 
-[![CI](https://github.com/isoyuki/valence/actions/workflows/ci.yaml/badge.svg?branch=main)](https://github.com/isoyuki/valence/actions/workflows/ci.yaml)
-[![e2e](https://github.com/isoyuki/valence/actions/workflows/e2e.yaml/badge.svg?branch=main)](https://github.com/isoyuki/valence/actions/workflows/e2e.yaml)
+[![CI](https://github.com/isochore/valence/actions/workflows/ci.yaml/badge.svg?branch=main)](https://github.com/isochore/valence/actions/workflows/ci.yaml)
+[![e2e](https://github.com/isochore/valence/actions/workflows/e2e.yaml/badge.svg?branch=main)](https://github.com/isochore/valence/actions/workflows/e2e.yaml)
 
 **Find the clients that still need classical TLS, and enforce post-quantum TLS on Kubernetes when none is left.**
 Valence shows which clients of each workload still use classical key exchange. A policy can then refuse classical handshakes, after 24 hours in which every client offered a post-quantum group. Valence also moves servers to ML-DSA certificates in canary steps, and rolls back when clients fail.
@@ -83,7 +83,7 @@ When a caller offers no hybrid group, the policy doesn't enforce anything. It wa
 You need Linux 5.15 or later with BTF, Docker, kind, kubectl, Helm, jq and make. On macOS, run `make lima-up` and `make lima-shell` first. They give you a VM with all of these tools.
 
 ```sh
-git clone https://github.com/isoyuki/valence.git
+git clone https://github.com/isochore/valence.git
 cd valence
 
 make e2e-images E2E_TAG=quickstart
@@ -145,7 +145,7 @@ The [documentation index](docs/README.md) lists all pages and gives a reading pa
 
 Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) has the rules for commits and pull requests, and the [development guide](docs/contributing/development.md) tells you how to build and test. The [design pages](docs/contributing/design/README.md) explain the decisions behind the code.
 
-- To report a bug or ask for a feature, [open an issue](https://github.com/isoyuki/valence/issues/new/choose).
+- To report a bug or ask for a feature, [open an issue](https://github.com/isochore/valence/issues/new/choose).
 - To report a vulnerability, follow the [security policy](SECURITY.md). Don't open a public issue.
 
 All participants follow the [code of conduct](CODE_OF_CONDUCT.md). [GOVERNANCE.md](GOVERNANCE.md) describes how the project makes decisions, and [MAINTAINERS.md](MAINTAINERS.md) lists the maintainers.

@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/isoyuki/valence/internal/composite"
-	"github.com/isoyuki/valence/internal/tai"
+	"github.com/isochore/valence/internal/composite"
+	"github.com/isochore/valence/internal/tai"
 )
 
 // The CSRs of the credential agent (Rust, aws-lc-rs) verify in this CA (Go, crypto/mldsa).

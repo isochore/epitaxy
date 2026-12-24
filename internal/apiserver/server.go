@@ -31,8 +31,8 @@ import (
 	"k8s.io/component-base/metrics/legacyregistry"
 	"k8s.io/klog/v2"
 
-	agilityv1alpha1 "github.com/isoyuki/valence/api/agility/v1alpha1"
-	valencev1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
+	agilityv1alpha1 "github.com/isochore/valence/api/agility/v1alpha1"
+	valencev1alpha1 "github.com/isochore/valence/api/v1alpha1"
 )
 
 // shutdownDelay keeps the server up after SIGTERM while /readyz fails, so

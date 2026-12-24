@@ -28,7 +28,7 @@ import (
 	certificatesv1ac "k8s.io/client-go/applyconfigurations/certificates/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
+	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
 )
 
 const (

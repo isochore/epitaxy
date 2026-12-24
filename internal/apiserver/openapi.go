@@ -8,7 +8,7 @@ import (
 	"k8s.io/kube-openapi/pkg/common"
 	"k8s.io/kube-openapi/pkg/validation/spec"
 
-	agilityv1alpha1 "github.com/isoyuki/valence/api/agility/v1alpha1"
+	agilityv1alpha1 "github.com/isochore/valence/api/agility/v1alpha1"
 )
 
 // openAPIDefinitions adds the four LiveCBOM types to the generated

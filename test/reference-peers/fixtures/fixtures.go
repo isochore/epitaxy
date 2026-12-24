@@ -16,9 +16,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/isoyuki/valence/internal/tai"
-	"github.com/isoyuki/valence/test/reference-peers/mtc"
-	"github.com/isoyuki/valence/test/reference-peers/pki"
+	"github.com/isochore/valence/internal/tai"
+	"github.com/isochore/valence/test/reference-peers/mtc"
+	"github.com/isochore/valence/test/reference-peers/pki"
 )
 
 // ServerName is the DNS name in every server certificate.

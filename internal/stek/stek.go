@@ -23,7 +23,7 @@ import (
 	corev1ac "k8s.io/client-go/applyconfigurations/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	agilityv1 "github.com/isoyuki/valence/proto/valence/agility/v1"
+	agilityv1 "github.com/isochore/valence/proto/valence/agility/v1"
 )
 
 // KeySize is the length of an Envoy TlsSessionTicketKeys key.

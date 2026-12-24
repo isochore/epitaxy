@@ -164,8 +164,8 @@ All traffic starts inside the cluster, so the suite needs only a kubeconfig and 
 | The same proto file | `crates/proto/build.rs` with protox and tonic-prost-build | The Rust module `proto::agility::v1`, at build time and not in git |
 | `crates/credential-agent/proto/csi.proto`, a pinned copy of the CSI spec | `crates/credential-agent/build.rs` | The module `credential_agent::csi::pb`, at build time |
 
-The Go protobuf code lives next to the proto file, because the `go_package` option is `github.com/isoyuki/valence/proto/valence/agility/v1`.
-Import it as `agilityv1 "github.com/isoyuki/valence/proto/valence/agility/v1"`.
+The Go protobuf code lives next to the proto file, because the `go_package` option is `github.com/isochore/valence/proto/valence/agility/v1`.
+Import it as `agilityv1 "github.com/isochore/valence/proto/valence/agility/v1"`.
 The Rust build compiles the proto file with protox, so it needs no `protoc` binary.
 
 `buf lint` uses the STANDARD rules. `buf.yaml` disables the rules that conflict with the contract names.

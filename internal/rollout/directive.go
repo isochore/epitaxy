@@ -15,10 +15,10 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
-	"github.com/isoyuki/valence/internal/agentsync"
-	"github.com/isoyuki/valence/internal/xds"
-	agilityv1 "github.com/isoyuki/valence/proto/valence/agility/v1"
+	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
+	"github.com/isochore/valence/internal/agentsync"
+	"github.com/isochore/valence/internal/xds"
+	agilityv1 "github.com/isochore/valence/proto/valence/agility/v1"
 )
 
 var uninjectedPods, _ = otel.Meter("valence-operator").Int64Gauge("valence.admission.uninjected_pods",

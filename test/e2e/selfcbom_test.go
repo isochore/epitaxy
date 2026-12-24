@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	agilityv1alpha1 "github.com/isoyuki/valence/api/agility/v1alpha1"
+	agilityv1alpha1 "github.com/isochore/valence/api/agility/v1alpha1"
 )
 
 // selfCBOM writes the verified LiveCBOM of the Valence components, which the release publishes as

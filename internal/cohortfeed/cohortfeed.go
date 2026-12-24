@@ -10,7 +10,7 @@ import (
 	"github.com/go-logr/logr"
 	"google.golang.org/grpc"
 
-	agilityv1 "github.com/isoyuki/valence/proto/valence/agility/v1"
+	agilityv1 "github.com/isochore/valence/proto/valence/agility/v1"
 )
 
 // Audience is the token audience of the engine gRPC server.

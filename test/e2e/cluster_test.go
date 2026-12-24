@@ -26,7 +26,7 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/isoyuki/valence/internal/operator"
+	"github.com/isochore/valence/internal/operator"
 )
 
 const (

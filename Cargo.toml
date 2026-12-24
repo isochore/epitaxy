@@ -8,7 +8,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
 license = "Apache-2.0"
-repository = "https://github.com/isoyuki/valence"
+repository = "https://github.com/isochore/valence"
 publish = false
 
 [workspace.dependencies]

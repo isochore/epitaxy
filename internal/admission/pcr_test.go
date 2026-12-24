@@ -28,11 +28,11 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
-	"github.com/isoyuki/valence/internal/admission"
-	"github.com/isoyuki/valence/internal/podcert"
-	"github.com/isoyuki/valence/internal/rollout"
-	"github.com/isoyuki/valence/internal/testenv"
+	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
+	"github.com/isochore/valence/internal/admission"
+	"github.com/isochore/valence/internal/podcert"
+	"github.com/isochore/valence/internal/rollout"
+	"github.com/isochore/valence/internal/testenv"
 )
 
 // intermediates plays cert-manager for the isCA Certificates of the signer in valence-system.

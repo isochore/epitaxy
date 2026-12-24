@@ -15,7 +15,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
+	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
 )
 
 // TestInventoryOnly installs only the inventory in a cluster that has neither cert-manager nor a

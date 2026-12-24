@@ -3605,7 +3605,7 @@ const file_valence_agility_v1_agility_proto_rawDesc = "" +
 	"\tAgentSync\x12Q\n" +
 	"\x04Sync\x12 .valence.agility.v1.AgentMessage\x1a#.valence.agility.v1.OperatorMessage(\x010\x012T\n" +
 	"\tNodeLocal\x12G\n" +
-	"\bOutcomes\x12!.valence.agility.v1.CanaryOutcome\x1a\x16.google.protobuf.Empty(\x01B?Z=github.com/isoyuki/valence/proto/valence/agility/v1;agilityv1b\x06proto3"
+	"\bOutcomes\x12!.valence.agility.v1.CanaryOutcome\x1a\x16.google.protobuf.Empty(\x01B@Z>github.com/isochore/valence/proto/valence/agility/v1;agilityv1b\x06proto3"
 
 var (
 	file_valence_agility_v1_agility_proto_rawDescOnce sync.Once

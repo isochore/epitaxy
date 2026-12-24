@@ -2,7 +2,7 @@
 
 //! Typed lookups over `api/registry/registry.json`, the table of codepoints, OIDs and
 //! security levels that the Go and Rust components share.
-//! The Go package `github.com/isoyuki/valence/api/registry` embeds the same file.
+//! The Go package `github.com/isochore/valence/api/registry` embeds the same file.
 
 use serde::{Deserialize, Deserializer};
 use std::sync::LazyLock;
