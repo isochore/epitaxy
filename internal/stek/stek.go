@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package stek manages the epoch-tagged session ticket key ring.
-// The ring lives in Secret valence-stek-<namespace>-<policy> in
+// The ring lives in Secret valence-stek-<namespace>.<policy> in
 // valence-system and travels to the agents inside the StageDirective.
 package stek
 
@@ -84,9 +84,9 @@ func Prune(ring *agilityv1.EpochStekRing, now time.Time) *agilityv1.EpochStekRin
 	return out
 }
 
-// SecretName returns the name of the ring Secret.
+// SecretName returns the name of the ring Secret. A namespace cannot contain a dot, so two policies never share a name.
 func SecretName(namespace, policy string) (string, error) {
-	name := "valence-stek-" + namespace + "-" + policy
+	name := "valence-stek-" + namespace + "." + policy
 	if errs := validation.IsDNS1123Subdomain(name); len(errs) > 0 {
 		return "", fmt.Errorf("STEK Secret name %q: %v", name, errs)
 	}
