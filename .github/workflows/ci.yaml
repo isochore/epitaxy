@@ -72,11 +72,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [test-agent-root, test-agent-envoy, test-agent-kind, test-probe-kind, test-apiserver-kind, test-cbom-kind, test-cbom-registry]
+        target: [test-agent-root, test-agent-envoy, test-agent-kind, test-probe-kind, test-apiserver-kind, test-cbom-registry]
         runner: [ubuntu-24.04]
-        # Deep discovery needs OpenSSL 3.5. It also shares PIDs, ports and files with its containers,
+        # These suites need OpenSSL 3.5 for ML-DSA. Deep discovery also shares PIDs, ports and files with its containers,
         # so it cannot run in the container of hack/ci-linux.sh.
         include:
+        - {target: test-cbom-kind, runner: ubuntu-26.04}
         - {target: test-probe-deep, runner: ubuntu-26.04}
         - {target: test-probe-deep, runner: ubuntu-26.04-arm}
     steps:
