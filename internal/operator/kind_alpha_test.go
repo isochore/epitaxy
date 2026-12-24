@@ -180,6 +180,11 @@ func alphaPlatform(t *testing.T, k kube, c client.Client) *testenv.Engine {
 		t.Fatal("the operator manifest of the admission suite has another form")
 	}
 	k.apply(manifest)
+	webhooks, err := testenv.WebhookManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	k.apply(webhooks)
 	var secret corev1.Secret
 	poll(t, 2*time.Minute, "the internal CA", func() (bool, string) {
 		err := c.Get(ctx, client.ObjectKey{Namespace: "valence-system", Name: "valence-internal-ca"}, &secret)
@@ -228,7 +233,7 @@ func alphaPlatform(t *testing.T, k kube, c client.Client) *testenv.Engine {
 	k.run("-n", "valence-system", "rollout", "status", "daemonset/valence-credential-agent", "--timeout=300s")
 	k.run("-n", "reference-ca", "rollout", "status", "deployment/reference-ca", "--timeout=300s")
 	poll(t, 5*time.Minute, "the pod webhook and the LiveCBOM API", func() (bool, string) {
-		for _, args := range [][]string{{"get", "mutatingwebhookconfiguration", "valence-pods"}, {"get", "--raw", "/apis/agility.valence.isochore.github.io/v1alpha1"}} {
+		for _, args := range [][]string{{"-n", "valence-system", "get", "secret", "valence-operator-webhook-tls"}, {"get", "--raw", "/apis/agility.valence.isochore.github.io/v1alpha1"}} {
 			cmd := exec.Command("kubectl", args...)
 			cmd.Env = append(os.Environ(), "KUBECONFIG="+k.kubeconfig)
 			if out, err := cmd.CombinedOutput(); err != nil {

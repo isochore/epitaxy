@@ -59,7 +59,6 @@ kubectl -n valence-system create configmap valence-cbom-registry-ca --from-file=
 ```sh
 helm upgrade --install valence charts/valence --namespace valence-system --wait --timeout 10m \
   --values bin/e2e-images.yaml --values docs/getting-started/quickstart/values.yaml
-kubectl wait --for=create apiservice/v1alpha1.agility.valence.isochore.github.io --timeout=5m
 kubectl wait --for=condition=Available apiservice/v1alpha1.agility.valence.isochore.github.io --timeout=5m
 ```
 

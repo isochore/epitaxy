@@ -66,7 +66,6 @@ func run() error {
 		metricsAddr, probeAddr string
 		webhookPort            int
 		leaderElect            bool
-		sunsetPolicy           string
 		canaryAddr             string
 		servingDuration        time.Duration
 		servingOverlap         time.Duration
@@ -88,10 +87,9 @@ func run() error {
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":9090", "Prometheus metrics address")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "health probe address")
 	flag.IntVar(&webhookPort, "webhook-port", 9443, "admission webhook port")
-	flag.StringVar(&sunsetPolicy, "sunset-failure-policy", "Ignore", "failurePolicy of webhook sunset.valence.isochore.github.io: Ignore or Fail")
 	flag.StringVar(&canaryAddr, "canary-bind-address", fmt.Sprintf(":%d", admission.CanaryPort), "address of the canary API group endpoint of the serving certificate rotation")
 	flag.DurationVar(&servingDuration, "serving-cert-duration", 24*time.Hour, "lifetime of the webhook and valence-apiserver serving certificates")
-	flag.DurationVar(&servingOverlap, "serving-ca-overlap", time.Hour, "time that the old and the new CA stay together in the caBundle values after a rotation")
+	flag.DurationVar(&servingOverlap, "serving-ca-overlap", time.Hour, "time that the old and the new CA stay together in Secret valence-serving-ca after a rotation")
 	flag.StringVar(&internalCASecret, "internal-ca-secret", "valence-internal-ca", "Secret in valence-system of the internal CA issuer; a new CA in it starts a rotation")
 	flag.BoolVar(&leaderElect, "leader-elect", true, "elect a leader with Lease valence-operator in valence-system")
 	zapOpts := zap.Options{}
@@ -102,10 +100,6 @@ func run() error {
 	o.MinMSS = int32(minMSS)
 	var err error
 	if o.Protected, err = protectedNamespaces(append(strings.Split(protected, ","), o.EnvoyGatewayNamespace)); err != nil {
-		return err
-	}
-	fp, err := admission.ParseFailurePolicy(sunsetPolicy)
-	if err != nil {
 		return err
 	}
 	shutdown, err := setupMetrics()
@@ -120,7 +114,7 @@ func run() error {
 		operator.Setup,
 		func(mgr ctrl.Manager, o operator.Options) error {
 			return admission.Setup(mgr, admission.Config{
-				Protected: o.Protected, Gates: o.Gates, SunsetPolicy: fp, CASecret: internalCASecret, ClusterDomain: o.ClusterDomain,
+				Protected: o.Protected, Gates: o.Gates, CASecret: internalCASecret, ClusterDomain: o.ClusterDomain,
 				Issuer:   &v1alpha1.ExternalIssuerReference{Name: o.InternalCAIssuer, Kind: "Issuer", Group: "cert-manager.io"},
 				Duration: servingDuration, Overlap: servingOverlap, Timeout: 5 * time.Minute, Retry: 30 * time.Minute,
 				CanaryAddr: canaryAddr, Source: src,
@@ -168,7 +162,6 @@ func protectedNamespaces(more []string) ([]string, error) {
 		if ns = strings.TrimSpace(ns); ns == "" || slices.Contains(out, ns) {
 			continue
 		}
-		// The names go into the CEL match conditions of the webhooks.
 		if errs := validation.IsDNS1123Label(ns); len(errs) > 0 {
 			return nil, fmt.Errorf("protected namespace %q: %s", ns, strings.Join(errs, "; "))
 		}

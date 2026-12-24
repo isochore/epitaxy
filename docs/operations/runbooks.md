@@ -229,11 +229,14 @@ Decide which case you have.
 
   Remove the annotation after the emergency. Each use raises the alert `ValenceEmergencyBypass`.
 
-- **The message says `failed calling webhook`.** The operator doesn't answer, and `webhooks.sunset.failurePolicy` is `Fail`. Go to [The operator is down](#the-operator-is-down). To unblock the cluster first, delete the webhook. The operator creates it again when it runs.
+- **The message says `failed calling webhook`.** The operator doesn't answer, and `webhooks.sunset.failurePolicy` is `Fail`. Go to [The operator is down](#the-operator-is-down). To unblock the cluster first, set the policy to `Ignore`.
 
   ```sh
-  kubectl delete validatingwebhookconfiguration valence-sunset
+  kubectl patch validatingwebhookconfiguration valence-sunset --type=json \
+    -p '[{"op":"replace","path":"/webhooks/0/failurePolicy","value":"Ignore"}]'
   ```
+
+  Nothing restores a changed webhook configuration. When the operator runs again, set `Fail` with the same command. Until then, `helm upgrade` stops with a conflict in Helm 4.
 
 ## The operator is down
 
@@ -334,8 +337,31 @@ kubectl get apiservice v1alpha1.agility.valence.isochore.github.io \
 
 | Reason | What to do |
 | :--- | :--- |
+| `CABundleNotInjected` | cert-manager didn't write the new CA into the object that the message names. Look at the log of `cert-manager-cainjector`. The object must have the annotation `cert-manager.io/inject-ca-from-secret`. When it lacks it, run `helm upgrade` with the same values. The operator tries again after 30 minutes |
 | `CanaryUnavailable` | The kube-apiserver can't use the new certificate. After a change to `internalPKI.algorithm: ML-DSA-65`, set it back to `ECDSA-P256`. The operator tries again after 30 minutes |
 | `IssuanceFailed` | cert-manager didn't sign. Look at the `CertificateRequest` objects in `valence-system`. The operator tries again after 1 minute |
+
+### Remove a CA from the webhooks
+
+cert-manager adds a new CA to each `caBundle` and removes an old one only after its expiry. When somebody stole the key of the internal CA, remove the old CA yourself.
+
+1. Delete the Secret of the CA. cert-manager creates a new CA, and the operator starts a rotation. With `internalPKI.algorithm: ML-DSA-65`, the name is `valence-internal-ca-mldsa65`.
+
+   ```sh
+   kubectl -n valence-system delete secret valence-internal-ca
+   ```
+
+2. Wait until the Secret `valence-serving-ca` holds one certificate. This takes `servingCertificates.caOverlap` plus some minutes.
+3. Empty each `caBundle`. cert-manager writes it again from the Secret within some seconds.
+
+   ```sh
+   kubectl patch mutatingwebhookconfiguration valence-pods --type=json \
+     -p '[{"op":"remove","path":"/webhooks/0/clientConfig/caBundle"}]'
+   kubectl patch validatingwebhookconfiguration valence-sunset --type=json \
+     -p '[{"op":"remove","path":"/webhooks/0/clientConfig/caBundle"},{"op":"remove","path":"/webhooks/1/clientConfig/caBundle"}]'
+   kubectl patch apiservice v1alpha1.agility.valence.isochore.github.io --type=json \
+     -p '[{"op":"remove","path":"/spec/caBundle"}]'
+   ```
 
 ## Stop a migration
 

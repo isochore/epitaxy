@@ -26,7 +26,7 @@ Each component writes the reason of a failure to its log. A policy reports its s
 | `no matches for kind "CryptoMigrationPolicy"` | The installation has `inventoryOnly=true` | [Change to the full installation](../getting-started/installation.md#change-to-the-full-installation) |
 | The probe exits at once | The kernel has no BTF, or is older than 5.15 | Check `/sys/kernel/btf/vmlinux` and `uname -r` on the node |
 | Pods of the agent do not appear | Pod Security Admission rejects a privileged pod | Label the namespace `valence-system` with `pod-security.kubernetes.io/enforce=privileged` |
-| `APIService v1alpha1.agility.valence.isochore.github.io` does not exist | The operator creates it after it issued the serving certificate | Read the operator log. Usually cert-manager is not ready |
+| `APIService v1alpha1.agility.valence.isochore.github.io` has no `caBundle`, or its message contains `x509` | cert-manager did not copy the CA from the Secret `valence-serving-ca` | When the Secret does not exist, read the operator log. Usually cert-manager is not ready. Otherwise read the log of `cert-manager-cainjector` |
 | The APIService shows `FailedDiscoveryCheck` | The kube-apiserver does not reach the pods | Check the NetworkPolicy and the firewall for port 6443 of the pods |
 | A policy reacts late to a change of a Gateway or an HTTPRoute | You installed Envoy Gateway after Valence | `kubectl -n valence-system rollout restart deployment/valence-operator` |
 

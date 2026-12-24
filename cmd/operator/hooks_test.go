@@ -17,12 +17,14 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	v1alpha1 "github.com/isochore/valence/api/v1alpha1"
 	"github.com/isochore/valence/internal/operator"
+	"github.com/isochore/valence/internal/testenv"
 )
 
 func fakeClient(t *testing.T, objs ...client.Object) client.Client {
@@ -217,5 +219,29 @@ func TestProtectedNamespaces(t *testing.T) {
 	}
 	if _, err := protectedNamespaces([]string{"a,b"}); err == nil {
 		t.Error("a list as one namespace is accepted")
+	}
+
+	// The webhooks of the chart must exclude the same namespaces.
+	objs, err := testenv.RenderWebhooks("--set=protectedNamespaces={linkerd}", "--set=envoyGatewayNamespace=gateways")
+	if err != nil {
+		t.Fatal(err)
+	}
+	webhooks := 0
+	for _, o := range objs {
+		list, _, _ := unstructured.NestedSlice(o.Object, "webhooks")
+		for _, w := range list {
+			webhooks++
+			exprs, _, _ := unstructured.NestedSlice(w.(map[string]any), "namespaceSelector", "matchExpressions")
+			conds, _, _ := unstructured.NestedSlice(w.(map[string]any), "matchConditions")
+			if values, _, _ := unstructured.NestedStringSlice(exprs[0].(map[string]any), "values"); !slices.Equal(values, got) {
+				t.Errorf("%s: the selector excludes %v, want %v", o.GetName(), values, got)
+			}
+			if want := "!(request.namespace in ['" + strings.Join(got, "', '") + "'])"; conds[0].(map[string]any)["expression"] != want {
+				t.Errorf("%s: match condition %v, want %s", o.GetName(), conds[0], want)
+			}
+		}
+	}
+	if webhooks != 3 {
+		t.Errorf("the chart has %d webhooks, want 3", webhooks)
 	}
 }

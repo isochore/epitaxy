@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package admission holds the admission side of valence-operator: the pod
-// webhook, the sunset webhook, the
-// CryptoSunsetRule controller, the webhook configurations that the operator
-// renders itself, and the serving certificate rotation with the canary APIService.
+// webhook, the sunset webhook, the CryptoSunsetRule controller, and the serving
+// certificate rotation with the canary APIService.
 package admission
 
 import (

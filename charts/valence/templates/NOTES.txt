@@ -24,7 +24,6 @@ For policies, install cert-manager and change to the full installation:
 {{- else -}}
 The API server of the LiveCBOM documents starts after the operator issued its certificate. Wait for it:
 
-  kubectl wait --for=create apiservice/v1alpha1.agility.valence.isochore.github.io --timeout=5m
   kubectl wait --for=condition=Available apiservice/v1alpha1.agility.valence.isochore.github.io --timeout=5m
 
 Then look at the inventory:

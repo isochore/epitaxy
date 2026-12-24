@@ -65,7 +65,7 @@ The Rust binaries parse untrusted input or hold the private keys of workloads. T
 | `ProxyReject` offers only post-quantum curves | An RBAC filter on the negotiated group | Envoy RBAC has no input for the negotiated group. |
 | `SocketReset` drops packets and shortens the user timeout | A program that closes the socket | A `cgroup_skb` program cannot send a reset. |
 | The agent has no permission to sign or to read Secrets | Issuance by the agent | A compromised node gets certificates only for the pods that run on it. |
-| The operator renders its webhooks | Webhooks in the chart | The exclusions in the webhooks and the list in the code cannot drift. The certificate rotation also needs one writer for the CA bundles. |
+| The chart renders the webhooks, and cert-manager writes the CA bundles | The operator renders its webhooks | A write permission on a webhook configuration gives every pod of the cluster, and admission control cannot limit it. A test compares the exclusions in the chart with the list in the code. |
 | The fence is a lock around the action | An atomic generation counter | The action writes files and secrets. An atomic word cannot order two actions. |
 
 ### Installation

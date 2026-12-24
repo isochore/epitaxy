@@ -61,7 +61,9 @@ The operator reads the programmed state from the API server and not from its cac
 | STEK Secret | Operator | Stored before the directive that contains the keys |
 | `ClusterTrustBundle` | Operator | A copy of the anchors of the issuer |
 | Certificate requests | Operator | One for each signing request of an agent |
-| Webhook configurations and `APIService` objects | Leader of the operator | Owned by a ClusterRole of the chart, so an uninstall removes them |
+| Webhook configurations and the `APIService` | The Helm chart, and cert-manager for `caBundle` | The operator only reads them. An RBAC rule cannot limit `create` to a name, and no admission policy applies to a webhook configuration |
+| Secret `valence-serving-ca` | Leader of the operator | cert-manager copies its CA bundle to each `caBundle` |
+| Canary `APIService` | Leader of the operator | Exists only during a rotation. Owned by a ClusterRole of the chart, so an uninstall removes it |
 
 ### Replica move
 
@@ -291,16 +293,18 @@ A webhook can stop a cluster. These rules prevent it, and `internal/admission/lo
 
 ### Serving certificate rotation
 
-The webhook and the aggregated API use certificates of the internal CA. One rule keeps them valid: the CA bundle always contains the CA of each certificate that a server can have. No order of writes and no crash then gives an untrusted server.
+The webhook and the aggregated API use certificates of the internal CA. One rule keeps them valid: each `caBundle` always contains the CA of each certificate that a server can have. No order of writes and no crash then gives an untrusted server.
 
 1. Request the new certificates.
-2. Create an `APIService` for a canary group with only the new CA, served with the new certificate on a separate port.
-3. When the kube-apiserver reports it as available, add the new CA to all bundles.
-4. Write the new certificates to the serving Secrets.
-5. After the overlap, remove the old CA.
+2. Add the new CA to the Secret `valence-serving-ca`. The cainjector of cert-manager adds it to the `caBundle` of both webhook configurations and of the `APIService`.
+3. Create an `APIService` for a canary group with only the new CA, served with the new certificate on a separate port.
+4. When the kube-apiserver reports it as available, and each `caBundle` contains the new CA, write the new certificates to the serving Secrets.
+5. After the overlap, remove the old CA from the Secret.
 
-Step 2 is necessary because only the kube-apiserver can tell which signature algorithms it verifies. A kube-apiserver built with Go 1.26 rejects ML-DSA certificates. Without the canary, a change of the CA to ML-DSA would stop all webhooks and the aggregated API.
-A failed canary keeps the old certificates and sets the condition `ServingCertificateRotationBlocked`.
+cert-manager merges: it adds the CAs of the Secret to a `caBundle` and removes only expired ones. An old CA thus stays in the `caBundle` until it expires. The [runbook](../../operations/runbooks.md#remove-a-ca-from-the-webhooks) tells how to remove one with a stolen key.
+
+The canary is necessary because only the kube-apiserver can tell which signature algorithms it verifies. A kube-apiserver built with Go 1.26 rejects ML-DSA certificates. Without the canary, a change of the CA to ML-DSA would stop all webhooks and the aggregated API.
+A failed canary or a missing injection keeps the old certificates and sets the condition `ServingCertificateRotationBlocked`.
 
 The canary object exists only during a rotation. An unavailable `APIService` breaks API discovery and blocks the deletion of namespaces.
 A replica is ready without a certificate. The first certificate needs a ready replica behind the canary, so the other order would never start.

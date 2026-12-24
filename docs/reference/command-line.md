@@ -48,13 +48,11 @@ Usage of valence-operator:
   -protected-namespaces string
     	comma-separated namespaces to protect in addition to the default list
   -serving-ca-overlap duration
-    	time that the old and the new CA stay together in the caBundle values after a rotation (default 1h0m0s)
+    	time that the old and the new CA stay together in Secret valence-serving-ca after a rotation (default 1h0m0s)
   -serving-cert-duration duration
     	lifetime of the webhook and valence-apiserver serving certificates (default 24h0m0s)
   -stek-rotation-interval duration
     	session ticket key rotation interval (default 24h0m0s)
-  -sunset-failure-policy string
-    	failurePolicy of webhook sunset.valence.isochore.github.io: Ignore or Fail (default "Ignore")
   -tls-cert-dir string
     	directory with tls.crt, tls.key and ca.crt from the internal CA (default "/var/run/valence/tls")
   -trust-domain string

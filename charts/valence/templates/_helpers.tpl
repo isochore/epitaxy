@@ -24,6 +24,12 @@ protected namespace list depend on them. */}}
 {{- end -}}
 {{- end -}}
 
+{{/* The same list as in cmd/operator, plus the values that the operator gets as flags. */}}
+{{- define "valence.protectedNamespaces" -}}
+{{- $builtin := list "kube-system" "kube-public" "kube-node-lease" "valence-system" "cert-manager" "spire-system" "spire" "istio-system" "envoy-gateway-system" "gke-managed-system" -}}
+{{- concat $builtin .Values.protectedNamespaces (list .Values.envoyGatewayNamespace) | uniq | toJson -}}
+{{- end -}}
+
 {{- define "valence.labels" -}}
 app.kubernetes.io/part-of: valence
 app.kubernetes.io/instance: {{ .Release.Name }}

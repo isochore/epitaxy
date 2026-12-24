@@ -232,9 +232,7 @@ func (c *cluster) install(t *testing.T) {
 	start = time.Now()
 	c.valence(t)
 	t.Logf("helm upgrade --install valence took %s", time.Since(start).Round(time.Second))
-	c.kubectl(t, "wait", "--for=create", "apiservice/v1alpha1.agility.valence.isochore.github.io", "--timeout=180s")
 	c.kubectl(t, "wait", "--for=condition=Available", "apiservice/v1alpha1.agility.valence.isochore.github.io", "--timeout=180s")
-	c.kubectl(t, "wait", "--for=create", "mutatingwebhookconfiguration/valence-pods", "--timeout=60s")
 }
 
 // valence installs or upgrades the chart.

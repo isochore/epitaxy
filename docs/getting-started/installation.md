@@ -240,7 +240,7 @@ The [Helm values reference](../reference/helm-values.md) describes each value. T
 | :--- | :--- |
 | `clusterName` | It is part of each document. A change creates new repositories and leaves the old ones. |
 | `internalPKI.algorithm` | `ML-DSA-65` protects the connections between the components also against forged certificates. It needs the cert-manager gate, and a Kubernetes API server that accepts ML-DSA. Valence tests this before it changes a certificate. |
-| `webhooks.sunset.failurePolicy` | With `Fail`, a stopped operator blocks changes of the watched objects outside the protected namespaces. |
+| `webhooks.sunset.failurePolicy` | With `Fail`, a stopped operator blocks changes of the watched objects outside the protected namespaces. This also applies to the first minutes of the installation, until the operator has its certificate. |
 | `protectedNamespaces` | Add the namespaces that your cluster needs to start, for example the one of your network plugin. |
 | `envoyGatewayNamespace` | It must be the namespace of the Envoy Gateway controller. A policy selects no proxy in another namespace, except in its own. |
 | `deepDiscovery.enabled` | Keep it off, and read [Deep discovery](../guides/deep-discovery.md) first. |
@@ -258,7 +258,6 @@ The chart installs a NetworkPolicy for each component. Three cases need a value:
 The operator issues the certificate of the API server after its start. Wait for the API:
 
 ```sh
-kubectl wait --for=create apiservice/v1alpha1.agility.valence.isochore.github.io --timeout=5m
 kubectl wait --for=condition=Available apiservice/v1alpha1.agility.valence.isochore.github.io --timeout=5m
 kubectl -n valence-system get pods
 ```
@@ -299,6 +298,8 @@ You can upgrade during a rollout. The stage and the generation are in the status
 An agent of an earlier version rejects a volume with `mode: telemetry`. An Envoy pod with this volume waits in `ContainerCreating` until the agent on its node is updated.
 
 Earlier versions read only the first Gateway in `targetRefs`. When a policy names more listeners, it moves all of them after the upgrade. Remove the ones that must not change.
+
+In earlier versions, the operator created the two webhook configurations and the `APIService`. Helm refuses objects that another program created: `exists and cannot be imported into the current release`. For the first upgrade from such a version, add `--take-ownership` to the command, and with Helm 4 also `--force-conflicts`.
 
 ## Uninstall
 

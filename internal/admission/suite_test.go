@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -66,8 +67,10 @@ var (
 	hostIP  string
 	// Ports of the operator under test and of the stand-in valence-apiserver.
 	webhookPort, canaryPort, apiPort int
-	issuers                          = &issuerSet{cas: map[string]*testenv.CA{}}
-	protected                        = []string{"kube-system", "kube-public", "kube-node-lease", "valence-system", "cert-manager", "spire-system", "spire", "istio-system", "envoy-gateway-system", "gke-managed-system"}
+	// injectorDown stops the stand-in of the cainjector.
+	injectorDown atomic.Bool
+	issuers      = &issuerSet{cas: map[string]*testenv.CA{}}
+	protected    = []string{"kube-system", "kube-public", "kube-node-lease", "valence-system", "cert-manager", "spire-system", "spire", "istio-system", "envoy-gateway-system", "gke-managed-system"}
 )
 
 // issuerSet plays cert-manager: CA issuers by name, swapped by the tests.
@@ -249,8 +252,27 @@ func setEndpoints(ctx context.Context, name string, target map[string]int) error
 	return admin.Create(ctx, slice)
 }
 
-// certManager signs CertificateRequests with the CA issuers and issues the
-// intermediate CA Certificates of the PodCertificateRequest signer.
+// injected are the objects whose caBundle cert-manager writes.
+var injected = map[string]string{
+	"MutatingWebhookConfiguration": admission.MutatingName, "ValidatingWebhookConfiguration": admission.ValidatingName, "APIService": admission.APIServiceName,
+}
+
+// installChart applies the webhook configurations and the APIService as an installation or an upgrade does.
+func installChart(t *testing.T, args ...string) {
+	t.Helper()
+	objs, err := testenv.RenderWebhooks(args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range objs {
+		if err := admin.Apply(context.Background(), client.ApplyConfigurationFromUnstructured(o), client.FieldOwner("helm")); err != nil {
+			t.Fatalf("apply %s: %v", o.GetName(), err)
+		}
+	}
+}
+
+// certManager signs CertificateRequests with the CA issuers, issues the intermediate CA
+// Certificates of the PodCertificateRequest signer, and injects the CA bundle.
 func certManager(ctx context.Context) {
 	for ctx.Err() == nil {
 		cas := issuers.snapshot()
@@ -260,6 +282,13 @@ func certManager(ctx context.Context) {
 		}
 		if err := intermediates(ctx); err != nil && ctx.Err() == nil {
 			ctrl.Log.Error(err, "intermediate stand-in")
+		}
+		if !injectorDown.Load() {
+			for kind, name := range injected {
+				if err := testenv.InjectCA(ctx, admin, kind, name); err != nil && ctx.Err() == nil {
+					ctrl.Log.Error(err, "cainjector stand-in")
+				}
+			}
 		}
 		if ca := cas[issuerCA]; ca != nil {
 			key, _ := ca.KeyPEM()
@@ -305,13 +334,14 @@ type opts struct {
 	gates  featuregate.Gates
 }
 
-// startOperator runs the admission components and the signer of the operator
-// with the generated operator RBAC, as cmd/operator wires them.
+// startOperator installs the chart objects, and runs the admission components and the signer of the
+// operator with the generated operator RBAC, as cmd/operator wires them.
 func startOperator(t *testing.T, o opts) (client.Client, func()) {
 	t.Helper()
 	if o.sunset == "" {
 		o.sunset = admissionregistrationv1.Fail
 	}
+	installChart(t, "--set=webhooks.sunset.failurePolicy="+string(o.sunset))
 	scheme := runtime.NewScheme()
 	if err := operator.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -330,7 +360,7 @@ func startOperator(t *testing.T, o opts) (client.Client, func()) {
 		t.Fatal(err)
 	}
 	err = admission.Setup(mgr, admission.Config{
-		Protected: protected, Gates: o.gates, SunsetPolicy: o.sunset, CASecret: issuerCA, ClusterDomain: "cluster.local",
+		Protected: protected, Gates: o.gates, CASecret: issuerCA, ClusterDomain: "cluster.local",
 		Issuer:   &v1alpha1.ExternalIssuerReference{Name: issuerCA, Kind: "Issuer", Group: "cert-manager.io"},
 		Duration: 24 * time.Hour, Overlap: 15 * time.Second, Timeout: 20 * time.Second, Retry: time.Hour,
 		CanaryAddr: fmt.Sprintf("0.0.0.0:%d", canaryPort), Source: src,

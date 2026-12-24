@@ -1,6 +1,6 @@
 {{- /* SPDX-License-Identifier: Apache-2.0
 make generate copies files/ from config/: the CRDs, the operator RBAC, the CSIDriver and the
-admission policy that guards the break-glass annotation. An inventory-only installation needs only
+admission policies that guard the break-glass annotation and limit the operator. An inventory-only installation needs only
 the CRD of its result, so a policy that nothing acts on is refused. */ -}}
 {{- include "valence.checks" . -}}
 {{- $labels := include "valence.labels" . | fromYaml -}}

@@ -64,6 +64,7 @@ valence-apiserver rbac cluster role system:auth-delegator
 valence-apiserver rbac kube-system role extension-apiserver-authentication-reader
 
 # The operator holds CA keys and the session ticket keys, all in valence-system.
+# The ValidatingAdmissionPolicy valence-operator limits its writes of APIServices, Secrets and ClusterTrustBundles.
 valence-operator operator secret valence-operator-tls ro
 valence-operator rbac cluster create tokenreviews.authentication.k8s.io
 valence-operator rbac cluster create,delete,get,list,watch certificaterequests.cert-manager.io
@@ -88,14 +89,12 @@ valence-operator rbac cluster get,list,watch cryptosunsetrules.valence.isochore.
 valence-operator rbac cluster update cryptosunsetrules/status.valence.isochore.github.io
 valence-operator rbac cluster get,list,watch workloadcryptosummaries.valence.isochore.github.io
 valence-operator rbac cluster get livecboms.agility.valence.isochore.github.io
-valence-operator rbac cluster create,get,list,watch mutatingwebhookconfigurations.admissionregistration.k8s.io
-valence-operator rbac cluster update mutatingwebhookconfigurations.admissionregistration.k8s.io/valence-pods
-valence-operator rbac cluster create,get,list,watch validatingwebhookconfigurations.admissionregistration.k8s.io
-valence-operator rbac cluster update validatingwebhookconfigurations.admissionregistration.k8s.io/valence-sunset
-valence-operator rbac cluster create,get,list,watch apiservices.apiregistration.k8s.io
-valence-operator rbac cluster update apiservices.apiregistration.k8s.io/v1alpha1.agility.valence.isochore.github.io
+valence-operator rbac cluster get mutatingwebhookconfigurations.admissionregistration.k8s.io/valence-pods
+valence-operator rbac cluster get validatingwebhookconfigurations.admissionregistration.k8s.io/valence-sunset
+valence-operator rbac cluster create apiservices.apiregistration.k8s.io
+valence-operator rbac cluster get apiservices.apiregistration.k8s.io/v1alpha1.agility.valence.isochore.github.io
 valence-operator rbac cluster update apiservices/status.apiregistration.k8s.io/v1alpha1.agility.valence.isochore.github.io
-valence-operator rbac cluster delete apiservices.apiregistration.k8s.io/v1alpha1.canary.agility.valence.isochore.github.io
+valence-operator rbac cluster delete,get apiservices.apiregistration.k8s.io/v1alpha1.canary.agility.valence.isochore.github.io
 valence-operator rbac cluster get clusterroles.rbac.authorization.k8s.io/valence-operator
 valence-operator rbac valence-system create,delete,get,list,patch,watch secrets
 valence-operator rbac valence-system create,get certificates.cert-manager.io

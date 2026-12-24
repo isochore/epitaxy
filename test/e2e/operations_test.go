@@ -111,14 +111,17 @@ func lockout(t *testing.T, c *cluster) {
 	})
 	for _, policy := range []string{"Ignore", "Fail"} {
 		t.Run(policy, func(t *testing.T) {
+			webhook := func(field string) string {
+				return c.kubectl(t, "get", "validatingwebhookconfiguration", "valence-sunset", "-o", "jsonpath={.webhooks[0]."+field+"}")
+			}
+			bundle := webhook("clientConfig.caBundle")
 			c.valence(t, "--set=webhooks.sunset.failurePolicy="+policy)
-			eventually(t, time.Minute, "failurePolicy "+policy, func() error {
-				got, err := c.try("get", "validatingwebhookconfiguration", "valence-sunset", "-o", "jsonpath={.webhooks[0].failurePolicy}")
-				if err == nil && got != policy {
-					err = fmt.Errorf("failurePolicy %s", got)
-				}
-				return err
-			})
+			if got := webhook("failurePolicy"); got != policy {
+				t.Fatalf("failurePolicy = %s, want %s", got, policy)
+			}
+			if webhook("clientConfig.caBundle") != bundle || bundle == "" {
+				t.Error("helm upgrade changed the caBundle that cert-manager wrote")
+			}
 			c.sunsetRule(t, "e2e-lockout", "[RSA, ECDSA, EdDSA, ECDH, FFDH]", "", true)
 			eventually(t, 30*time.Second, "the rule denies outside the protected namespaces", func() error {
 				if err := create("certificate.yaml", c.ns, rsa); err == nil {
@@ -348,7 +351,7 @@ func uninstall(t *testing.T, c *cluster) {
 	eventually(t, time.Minute, "helm uninstall", uninstall)
 	c.probePins(t, false)
 
-	eventually(t, time.Minute, "the garbage collector removes what the operator created", func() error {
+	eventually(t, time.Minute, "no webhook and no APIService stays", func() error {
 		out, err := c.try("get", "mutatingwebhookconfigurations,validatingwebhookconfigurations,apiservices", "-o", "name")
 		if err != nil {
 			return err

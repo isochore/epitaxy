@@ -39,17 +39,7 @@ rules:
   resources:
   - mutatingwebhookconfigurations
   verbs:
-  - update
-- apiGroups:
-  - admissionregistration.k8s.io
-  resources:
-  - mutatingwebhookconfigurations
-  - validatingwebhookconfigurations
-  verbs:
-  - create
   - get
-  - list
-  - watch
 - apiGroups:
   - admissionregistration.k8s.io
   resourceNames:
@@ -57,7 +47,7 @@ rules:
   resources:
   - validatingwebhookconfigurations
   verbs:
-  - update
+  - get
 - apiGroups:
   - agility.valence.isochore.github.io
   resources:
@@ -70,9 +60,14 @@ rules:
   - apiservices
   verbs:
   - create
+- apiGroups:
+  - apiregistration.k8s.io
+  resourceNames:
+  - v1alpha1.agility.valence.isochore.github.io
+  resources:
+  - apiservices
+  verbs:
   - get
-  - list
-  - watch
 - apiGroups:
   - apiregistration.k8s.io
   resourceNames:
@@ -81,12 +76,12 @@ rules:
   - apiservices
   verbs:
   - delete
+  - get
 - apiGroups:
   - apiregistration.k8s.io
   resourceNames:
   - v1alpha1.agility.valence.isochore.github.io
   resources:
-  - apiservices
   - apiservices/status
   verbs:
   - update

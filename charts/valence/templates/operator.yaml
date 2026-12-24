@@ -99,7 +99,6 @@ spec:
         - --cluster-domain={{ .Values.clusterDomain }}
         - --internal-ca-issuer={{ include "valence.internalCA" . }}
         - --internal-ca-secret={{ include "valence.internalCA" . }}
-        - --sunset-failure-policy={{ .Values.webhooks.sunset.failurePolicy }}
         - --serving-cert-duration={{ .Values.servingCertificates.duration }}
         - --serving-ca-overlap={{ .Values.servingCertificates.caOverlap }}
         - --envoy-gateway-namespace={{ .Values.envoyGatewayNamespace }}

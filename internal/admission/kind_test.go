@@ -137,6 +137,12 @@ func setupKind(t *testing.T) *kind {
 	k.apply(readFile(t, "config", "rbac", "role.yaml"))
 	k.apply(readFile(t, "internal", "admission", "testdata", "kind", "operator.yaml"))
 	k.apply(readFile(t, "config", "samples", "emergency-bypass.yaml"))
+	k.apply(readFile(t, "config", "samples", "operator-limits.yaml"))
+	webhooks, err := testenv.WebhookManifest("--set=webhooks.sunset.failurePolicy=Fail")
+	if err != nil {
+		t.Fatal(err)
+	}
+	k.apply(webhooks)
 
 	// valence-apiserver with one replica and a signing key that verifies nothing: the test needs the aggregation path only.
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -152,9 +158,6 @@ func setupKind(t *testing.T) *kind {
 	k.apply(dep)
 	k.run("-n", "valence-system", "wait", "--for=condition=Available", "deployment/valence-operator", "--timeout=300s")
 	eventually(t, 5*time.Minute, func() error {
-		if _, err := k.try("get", "mutatingwebhookconfiguration", "valence-pods"); err != nil {
-			return err
-		}
 		if out, err := k.try("get", "livecboms", "-A"); err != nil {
 			return fmt.Errorf("%w: %s", err, out)
 		}
@@ -452,9 +455,11 @@ spec: {secretName: probe, dnsNames: [a.example], privateKey: {algorithm: RSA}, i
 		return k.run("-n", "valence-system", "get", "secret", "valence-operator-webhook-tls", "-o", "jsonpath={.data.ca\\.crt}")
 	}
 	oldCA := caOf()
-	trustsOldCA := func() bool {
+	webhook := []string{"get", "validatingwebhookconfiguration", "valence-sunset", "-o", "jsonpath={.webhooks[0].clientConfig.caBundle}"}
+	bundle := []string{"-n", "valence-system", "get", "secret", "valence-serving-ca", "-o", "jsonpath={.data.ca\\.crt}"}
+	holdsOldCA := func(in []string) bool {
 		var pems [2][]byte
-		for i, s := range []string{k.run("get", "validatingwebhookconfiguration", "valence-sunset", "-o", "jsonpath={.webhooks[0].clientConfig.caBundle}"), oldCA} {
+		for i, s := range []string{k.run(in...), oldCA} {
 			var err error
 			if pems[i], err = base64.StdEncoding.DecodeString(s); err != nil {
 				t.Fatal(err)
@@ -497,16 +502,19 @@ spec: {secretName: probe, dnsNames: [a.example], privateKey: {algorithm: RSA}, i
 		return nil
 	})
 	t.Logf("servers moved to the new CA after %s", time.Since(start).Round(time.Second))
-	if !trustsOldCA() {
+	if !holdsOldCA(webhook) {
 		t.Errorf("the caBundle lost the old CA while the servers moved")
 	}
 	eventually(t, 6*time.Minute, func() error {
-		if trustsOldCA() {
-			return fmt.Errorf("the old CA is still in the caBundle")
+		if holdsOldCA(bundle) {
+			return fmt.Errorf("the old CA is still in Secret valence-serving-ca")
 		}
 		return nil
 	})
-	t.Logf("old CA removed after %s", time.Since(start).Round(time.Second))
+	if !holdsOldCA(webhook) {
+		t.Errorf("cert-manager removed a CA that is still valid; the documentation says that it does not")
+	}
+	t.Logf("old CA removed from the Secret after %s", time.Since(start).Round(time.Second))
 	// The apiserver reloads its mounted Secret; keep probing after the old CA is gone.
 	time.Sleep(90 * time.Second)
 	stop.Store(true)

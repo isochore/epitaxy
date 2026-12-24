@@ -12,6 +12,7 @@ You can build and run the unit tests on macOS or Linux.
 | Go | 1.21 or later | The `toolchain go1.27.5` line in `go.mod` makes the go command download Go 1.27.5. Do not set `GOTOOLCHAIN=local`. |
 | rustup | Any | `rust-toolchain.toml` pins Rust 1.100.1 with rustfmt and clippy. rustup installs it at the first cargo command. The `RUSTUP_TOOLCHAIN` variable overrides the file. |
 | C compiler | C11 | `make test` compiles `bpf/abi.h` for the host. |
+| Helm | 3 or 4 | `make test` and `make test-chart` render the chart. |
 | GNU make and git | Any | The make 3.81 of macOS works. |
 | Lima | 2.0 or later | macOS only. The VM needs Apple M3 or later and macOS 15 or later for nested virtualization. |
 
@@ -54,7 +55,7 @@ Keep protoc-gen-go at the version of `google.golang.org/protobuf` in the root `g
 | `make reference-peers-images` | Build `reference-ca:dev` and `reference-peer:dev` in the VM. The peer image runs the peer unit tests. |
 | `make test-reference-peers` | Build the images, run the `test/reference-peers` Go tests with real handshakes, run the kind suite in the cluster `valence-reference-peers-e2e` and delete it. See `test/reference-peers/README.md`. |
 | `make fuzz FUZZ_SECONDS=600` | Run each `crates/wire` fuzz target for that time (default 60 s), seeded from the fixtures. Add `-j4` to run the four targets in parallel. Findings go to `crates/wire/fuzz/artifacts/`. |
-| `make test-chart` | Lint the Helm chart, validate the rendered objects with kubeconform, and compare the rendered privileges with `charts/valence/testdata/privileges*.txt`. It needs `helm`. |
+| `make test-chart` | Lint the Helm chart, validate the rendered objects with kubeconform, and compare the rendered privileges with `charts/valence/testdata/privileges*.txt`. |
 | `make e2e` | Build all images, create the kind cluster `E2E_CLUSTER` (default `valence-e2e`) with a registry, install the prerequisites and the chart, and run the scenarios of `test/e2e`. The cluster stays for the next run. See "End-to-end tests". |
 | `make e2e-images` | Build the images of `make e2e` with the registry `E2E_REGISTRY` and the tag `E2E_TAG` in their names. |
 | `make e2e-down` | Delete the cluster and the registry of `make e2e`. |
@@ -159,7 +160,7 @@ All traffic starts inside the cluster, so the suite needs only a kubeconfig and 
 | `api/v1alpha1`, `api/agility/v1alpha1` | controller-gen `object` | `zz_generated.deepcopy.go` in each package |
 | Markers in `api/v1alpha1` | controller-gen `crd` | `config/crd/valence.isochore.github.io_*.yaml` |
 | RBAC markers in `cmd/operator` and `internal` | controller-gen `rbac` | `config/rbac/role.yaml` |
-| `config/crd`, `config/rbac`, the CSIDriver and the break-glass policy in `config/samples` | `cp` in `make generate` | `charts/valence/files`, which the chart renders |
+| `config/crd`, `config/rbac`, the CSIDriver and the two admission policies in `config/samples` | `cp` in `make generate` | `charts/valence/files`, which the chart renders |
 | `proto/valence/agility/v1/agility.proto` | buf with protoc-gen-go and protoc-gen-go-grpc | `agility.pb.go` and `agility_grpc.pb.go` next to the proto file |
 | The same proto file | `crates/proto/build.rs` with protox and tonic-prost-build | The Rust module `proto::agility::v1`, at build time and not in git |
 | `crates/credential-agent/proto/csi.proto`, a pinned copy of the CSI spec | `crates/credential-agent/build.rs` | The module `credential_agent::csi::pb`, at build time |

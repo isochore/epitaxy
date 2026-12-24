@@ -20,7 +20,7 @@ Give it to the person who approves the installation.
 | Probe with deep discovery | Adds host PID, `CAP_PERFMON`, `CAP_SYS_PTRACE` to the probe | The same | All private keys and service account tokens on the node |
 | Credential agent | Privileged container, because it mounts volumes into pods | Reads pods. No Secrets, cannot sign | All pods on the node, with their Secrets. Not other nodes |
 | CBOM engine | None | Reads workloads and certificates. Two Secrets by name: signing key, registry password | Forged CBOM documents |
-| Operator | None | Changes Deployments, Services, HTTPRoutes, pods, webhooks. Reads EndpointSlices. Creates `CertificateRequest`. Secrets in `valence-system` only | The cluster: it can patch Deployments in every namespace. It also signs certificates for the pods of each policy |
+| Operator | None | Changes Deployments, Services, HTTPRoutes, pods. Reads EndpointSlices and webhook configurations. Creates `CertificateRequest`. Secrets in `valence-system` only | The cluster: it can patch Deployments in every namespace. It also signs certificates for the pods of each policy |
 | API server | None | Token and access reviews. No Secrets | False answers for `LiveCBOM` |
 
 The probe runs without an AppArmor profile, because the default profile denies writes to the BPF file system. It has the SELinux type `spc_t`, because the usual type `container_t` may not load BPF programs. The two capabilities, the seccomp profile and the read-only root file system confine the probe. With `container_t`, SELinux denies `map_create` and `prog_load`, and the probe stops. After an uninstall, the DaemonSet `valence-probe-cleanup` runs with the same two profiles and as root, but without a capability and without a token.
@@ -86,7 +86,9 @@ Valence never changes, selects or guards workloads in these namespaces:
 
 `kube-system`, `kube-public`, `kube-node-lease`, `valence-system`, `cert-manager`, `spire-system`, `spire`, `istio-system`, `envoy-gateway-system`, `gke-managed-system`
 
-Add your own with the Helm value `protectedNamespaces`. The namespace in `envoyGatewayNamespace` is protected too. The webhooks exclude these namespaces twice, in the selector and in a match condition, so one wrong edit does not include them. The operator restores a changed webhook configuration within 30 seconds.
+Add your own with the Helm value `protectedNamespaces`. The namespace in `envoyGatewayNamespace` is protected too. The webhooks exclude these namespaces twice, in the selector and in a match condition, so one wrong edit does not include them.
+
+The chart owns the webhook configurations and the `APIService`, and the operator can only read them. Nothing restores a changed or deleted one until the next `helm upgrade`. cert-manager writes only the `caBundle` again. Permit nobody else to change them, and watch them in the audit log.
 
 The list also protects the way back: when Valence itself fails, you can still change cert-manager, the network plugin and Valence.
 

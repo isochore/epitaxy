@@ -3,9 +3,8 @@
 package admission_test
 
 import (
-	"bytes"
 	"context"
-	"encoding/pem"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"runtime"
@@ -18,8 +17,8 @@ import (
 	admissionv1 "k8s.io/api/admission/v1"
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	appsv1 "k8s.io/api/apps/v1"
+	certificatesv1 "k8s.io/api/certificates/v1"
 	corev1 "k8s.io/api/core/v1"
-	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -46,19 +45,23 @@ func repoFile(parts ...string) string {
 	return filepath.Join(append([]string{filepath.Dir(file), "..", ".."}, parts...)...)
 }
 
-// waitBootstrap waits until the operator issued its first certificate through the canary and rendered both configurations.
+// waitBootstrap waits until the operator issued its first certificate through the canary, and the
+// kube-apiserver trusts it on every path.
 func waitBootstrap(t *testing.T) {
 	t.Helper()
 	eventually(t, 90*time.Second, func() error {
+		if err := apiServiceAvailable(admission.APIServiceName); err != nil {
+			return err
+		}
 		var m admissionregistrationv1.MutatingWebhookConfiguration
 		if err := admin.Get(context.Background(), client.ObjectKey{Name: admission.MutatingName}, &m); err != nil {
 			return err
 		}
-		var v admissionregistrationv1.ValidatingWebhookConfiguration
-		if err := admin.Get(context.Background(), client.ObjectKey{Name: admission.ValidatingName}, &v); err != nil {
-			return err
+		if len(m.Webhooks[0].ClientConfig.CABundle) == 0 {
+			return errors.New("the pod webhook has no caBundle")
 		}
-		return apiServiceAvailable(admission.APIServiceName)
+		// With failurePolicy Fail, only a webhook that answers lets this pass.
+		return admin.Create(context.Background(), deployment(appNS, "bootstrap"), client.DryRunAll)
 	})
 }
 
@@ -334,6 +337,7 @@ func TestAdmission(t *testing.T) {
 	op, _ := startOperator(t, opts{gates: featuregate.Gates{featuregate.PodCertificateMLDSA: true}})
 	waitBootstrap(t)
 	applyYAML(t, repoFile("config", "samples", "emergency-bypass.yaml"))
+	applyYAML(t, repoFile("config", "samples", "operator-limits.yaml"))
 
 	t.Run("AcceptsKeyType", func(t *testing.T) {
 		for keyType, want := range map[string]bool{"ECDSAP256": true, "MLDSA65": kube138, "BOGUS": false} {
@@ -347,7 +351,8 @@ func TestAdmission(t *testing.T) {
 	t.Run("Sunset", func(t *testing.T) { testSunset(t, op) })
 	t.Run("BreakGlass", testBreakGlass)
 	t.Run("SunsetRuleController", testRuleController)
-	t.Run("Drift", testDrift)
+	t.Run("OperatorLimits", func(t *testing.T) { testOperatorLimits(t, op) })
+	t.Run("ChartUpgrade", testChartUpgrade)
 	t.Run("PodCertificateSigner", func(t *testing.T) { testSigner(t, op) })
 }
 
@@ -938,118 +943,90 @@ func testRuleController(t *testing.T) {
 	})
 }
 
-func testDrift(t *testing.T) {
+// testOperatorLimits writes what the RBAC of the operator allows and its admission policy must deny.
+func testOperatorLimits(t *testing.T, op client.Client) {
 	ctx := context.Background()
-	var m admissionregistrationv1.MutatingWebhookConfiguration
-	if err := admin.Get(ctx, client.ObjectKey{Name: admission.MutatingName}, &m); err != nil {
+	api := func(name, group, service string) client.Object {
+		u := apiServiceObj()
+		u.SetName(name)
+		u.Object["spec"] = map[string]any{
+			"group": group, "version": "v1alpha1", "groupPriorityMinimum": int64(1000), "versionPriority": int64(15), "caBundle": "Zm9v",
+			"service": map[string]any{"name": service, "namespace": admission.Namespace, "port": int64(admission.CanaryPort)},
+		}
+		return u
+	}
+	secret := func(typ corev1.SecretType, data map[string][]byte) client.Object {
+		return &corev1.Secret{Type: typ, Data: data, ObjectMeta: metav1.ObjectMeta{
+			Namespace: admission.Namespace, Name: "limits", Annotations: map[string]string{corev1.ServiceAccountNameKey: "valence-cbom-engine"},
+		}}
+	}
+	trust := func(name string) client.Object {
+		pem := issuers.snapshot()[issuerCA].PEM
+		b := &certificatesv1.ClusterTrustBundle{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: certificatesv1.ClusterTrustBundleSpec{TrustBundle: string(pem)}}
+		if strings.Contains(name, ":") {
+			b.Spec.SignerName = rollout.SignerName
+		}
+		return b
+	}
+	for name, tc := range map[string]struct {
+		o       client.Object
+		allowed bool
+	}{
+		"canary APIService":                       {api(admission.CanaryName, admission.CanaryGroup, admission.ServiceName), true},
+		"APIService of another group":             {api("v1alpha1.metrics.example.com", "metrics.example.com", admission.ServiceName), false},
+		"canary APIService on another Service":    {api(admission.CanaryName, admission.CanaryGroup, "other"), false},
+		"Secret":                                  {secret(corev1.SecretTypeOpaque, nil), true},
+		"token of another ServiceAccount":         {secret(corev1.SecretTypeServiceAccountToken, nil), false},
+		"Helm release":                            {secret("helm.sh/release.v1", nil), false},
+		"ClusterTrustBundle of the signer":        {trust("valence.isochore.github.io:workload:limits"), true},
+		"ClusterTrustBundle of another component": {trust("limits"), false},
+	} {
+		err := op.Create(ctx, tc.o, client.DryRunAll)
+		if tc.allowed && err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if !tc.allowed && (err == nil || !strings.Contains(err.Error(), "ValidatingAdmissionPolicy 'valence-operator'")) {
+			t.Errorf("%s: got %v, want a denial by the policy", name, err)
+		}
+	}
+	release := secret("helm.sh/release.v1", nil)
+	if err := create(t, release); err != nil {
 		t.Fatal(err)
 	}
-	want := m.DeepCopy()
-	t.Run("the operator ClusterRole owns the cluster-scoped objects", func(t *testing.T) {
-		role := &rbacv1.ClusterRole{}
-		if err := admin.Get(ctx, client.ObjectKey{Name: "valence-operator"}, role); err != nil {
-			t.Fatal(err)
-		}
-		api := &unstructured.Unstructured{}
-		api.SetAPIVersion("apiregistration.k8s.io/v1")
-		api.SetKind("APIService")
-		v := &admissionregistrationv1.ValidatingWebhookConfiguration{}
-		for name, o := range map[string]client.Object{admission.MutatingName: &m, admission.ValidatingName: v, admission.APIServiceName: api} {
-			if err := admin.Get(ctx, client.ObjectKey{Name: name}, o); err != nil {
+	release.SetLabels(map[string]string{"status": "superseded"})
+	if err := op.Patch(ctx, release, client.Merge); err == nil || !strings.Contains(err.Error(), "valence-operator") {
+		t.Errorf("a change of a Helm release: got %v, want a denial by the policy", err)
+	}
+}
+
+// testChartUpgrade checks the objects that only the chart writes: both exclusions of every protected
+// namespace, and a caBundle that stays when the chart is applied again.
+func testChartUpgrade(t *testing.T) {
+	get := func() ([][]byte, []admissionregistrationv1.MatchCondition, *metav1.LabelSelector) {
+		var m admissionregistrationv1.MutatingWebhookConfiguration
+		var v admissionregistrationv1.ValidatingWebhookConfiguration
+		for name, o := range map[string]client.Object{admission.MutatingName: &m, admission.ValidatingName: &v} {
+			if err := admin.Get(context.Background(), client.ObjectKey{Name: name}, o); err != nil {
 				t.Fatal(err)
 			}
-			if refs := o.GetOwnerReferences(); len(refs) != 1 || refs[0].Kind != "ClusterRole" || refs[0].UID != role.UID {
-				t.Errorf("%s has owner %v, so an uninstall leaves it behind", name, refs)
-			}
 		}
-	})
-	t.Run("rendering is stable", func(t *testing.T) {
-		// Longer than the 30 s resync of the controller.
-		time.Sleep(32 * time.Second)
-		var again admissionregistrationv1.MutatingWebhookConfiguration
-		if err := admin.Get(ctx, client.ObjectKey{Name: admission.MutatingName}, &again); err != nil {
-			t.Fatal(err)
-		}
-		if again.ResourceVersion != m.ResourceVersion {
-			t.Fatalf("the operator rewrites an unchanged configuration: resourceVersion %s, then %s", m.ResourceVersion, again.ResourceVersion)
-		}
-	})
-	t.Run("namespaceSelector and matchConditions", func(t *testing.T) {
-		m.Webhooks[0].NamespaceSelector = &metav1.LabelSelector{}
-		m.Webhooks[0].MatchConditions = nil
-		m.Webhooks[0].FailurePolicy = ptr.To(admissionregistrationv1.Fail)
-		if err := admin.Update(ctx, &m); err != nil {
-			t.Fatal(err)
-		}
-		eventually(t, 15*time.Second, func() error {
-			var got admissionregistrationv1.MutatingWebhookConfiguration
-			if err := admin.Get(ctx, client.ObjectKey{Name: admission.MutatingName}, &got); err != nil {
-				return err
-			}
-			if diff := cmp.Diff(want.Webhooks, got.Webhooks); diff != "" {
-				return fmt.Errorf("not repaired:\n%s", diff)
-			}
-			return nil
-		})
-	})
-	t.Run("deleted configuration", func(t *testing.T) {
-		v := &admissionregistrationv1.ValidatingWebhookConfiguration{ObjectMeta: metav1.ObjectMeta{Name: admission.ValidatingName}}
-		if err := admin.Delete(ctx, v); err != nil {
-			t.Fatal(err)
-		}
-		eventually(t, 15*time.Second, func() error {
-			return admin.Get(ctx, client.ObjectKey{Name: admission.ValidatingName}, v)
-		})
-	})
-	t.Run("extra webhook entry", func(t *testing.T) {
-		var v admissionregistrationv1.ValidatingWebhookConfiguration
-		if err := admin.Get(ctx, client.ObjectKey{Name: admission.ValidatingName}, &v); err != nil {
-			t.Fatal(err)
-		}
-		extra := v.Webhooks[0].DeepCopy()
-		extra.Name, extra.NamespaceSelector, extra.MatchConditions = "extra.example.com", &metav1.LabelSelector{}, nil
-		v.Webhooks = append(v.Webhooks, *extra)
-		if err := admin.Update(ctx, &v); err != nil {
-			t.Fatal(err)
-		}
-		eventually(t, 15*time.Second, func() error {
-			if err := admin.Get(ctx, client.ObjectKey{Name: admission.ValidatingName}, &v); err != nil {
-				return err
-			}
-			if len(v.Webhooks) != 2 {
-				return fmt.Errorf("%d webhooks, want 2", len(v.Webhooks))
-			}
-			return nil
-		})
-	})
-	t.Run("caBundle", func(t *testing.T) {
-		var v admissionregistrationv1.ValidatingWebhookConfiguration
-		if err := admin.Get(ctx, client.ObjectKey{Name: admission.ValidatingName}, &v); err != nil {
-			t.Fatal(err)
-		}
-		good := v.Webhooks[0].ClientConfig.CABundle
-		v.Webhooks[0].ClientConfig.CABundle = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("junk")})
-		if err := admin.Update(ctx, &v); err != nil {
-			t.Fatal(err)
-		}
-		eventually(t, 15*time.Second, func() error {
-			if err := admin.Get(ctx, client.ObjectKey{Name: admission.ValidatingName}, &v); err != nil {
-				return err
-			}
-			if !bytes.Equal(v.Webhooks[0].ClientConfig.CABundle, good) {
-				return fmt.Errorf("caBundle not repaired")
-			}
-			return nil
-		})
-	})
-	// The configurations keep both exclusions of every protected namespace.
-	for _, wh := range want.Webhooks {
-		sel := wh.NamespaceSelector.MatchExpressions
-		if len(sel) != 1 || sel[0].Operator != metav1.LabelSelectorOpNotIn || !cmp.Equal(sel[0].Values, protected) {
-			t.Errorf("namespaceSelector %+v", sel)
-		}
-		if len(wh.MatchConditions) != 2 || !strings.Contains(wh.MatchConditions[0].Expression, "'kube-system'") {
-			t.Errorf("matchConditions %+v", wh.MatchConditions)
-		}
+		return [][]byte{m.Webhooks[0].ClientConfig.CABundle, v.Webhooks[0].ClientConfig.CABundle, v.Webhooks[1].ClientConfig.CABundle}, v.Webhooks[1].MatchConditions, m.Webhooks[0].NamespaceSelector
+	}
+	before, conditions, selector := get()
+	if want := (&metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{{Key: corev1.LabelMetadataName, Operator: metav1.LabelSelectorOpNotIn, Values: protected}}}); !cmp.Equal(selector, want) {
+		t.Errorf("namespaceSelector %v, want %v", selector, want)
+	}
+	if want := "!(request.namespace in ['" + strings.Join(protected, "', '") + "'])"; len(conditions) != 2 || conditions[0].Expression != want {
+		t.Errorf("matchConditions %+v, want %s", conditions, want)
+	}
+	injectorDown.Store(true)
+	defer injectorDown.Store(false)
+	installChart(t, "--set=webhooks.sunset.failurePolicy=Fail", "--set=protectedNamespaces={linkerd}")
+	after, _, selector := get()
+	if !slices.Contains(selector.MatchExpressions[0].Values, "linkerd") {
+		t.Errorf("the upgrade did not change the selector: %v", selector)
+	}
+	if diff := cmp.Diff(before, after); diff != "" {
+		t.Errorf("the upgrade changed the injected caBundle:\n%s", diff)
 	}
 }

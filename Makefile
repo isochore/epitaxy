@@ -58,7 +58,7 @@ generate:
 	$(GO_TOOL) controller-gen crd:headerFile=hack/boilerplate.yaml.txt paths=./api/v1alpha1/... output:crd:dir=config/crd
 	$(GO_TOOL) buf generate
 	$(GO_TOOL) controller-gen rbac:roleName=valence-operator,headerFile=hack/boilerplate.yaml.txt paths=./cmd/operator/... paths=./internal/... output:rbac:dir=config/rbac
-	cp config/crd/*.yaml config/samples/csidriver.yaml config/samples/emergency-bypass.yaml charts/valence/files/
+	cp config/crd/*.yaml config/samples/csidriver.yaml config/samples/emergency-bypass.yaml config/samples/operator-limits.yaml charts/valence/files/
 	cp config/rbac/role.yaml charts/valence/files/operator-role.yaml
 	$(GO_TOOL) crd-ref-docs --source-path=api --config=hack/docs/crd-ref-docs.yaml --renderer=markdown --log-level=ERROR --output-path=docs/reference/api.md
 	go run ./hack/docs

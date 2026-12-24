@@ -166,7 +166,6 @@ spec:
         args:
         - --cbom-engine-address=
         - --tls-cert-dir=/var/run/valence/tls
-        - --sunset-failure-policy=Fail
         - --serving-ca-overlap=2m
         - --feature-gates=PodCertificateMLDSA=true
         ports:
