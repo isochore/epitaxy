@@ -940,6 +940,7 @@ fn engine_accepts_every_flow(env: &mut Env) -> T {
             owner: None,
             secrets: vec![],
             sa_token: false,
+            mirror: false,
         });
     }
     m.cluster.policies.insert(

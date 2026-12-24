@@ -39,6 +39,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/certwatcher"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
@@ -68,7 +69,9 @@ func run(m *testing.M) int {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var err error
-	if env, err = testenv.Start(ctx); err != nil {
+	if env, err = testenv.Start(ctx, func(e *envtest.Environment) {
+		e.ControlPlane.GetAPIServer().Configure().Append("enable-admission-plugins", "NodeRestriction").Set("authorization-mode", "Node,RBAC")
+	}); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}

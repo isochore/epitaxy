@@ -12,6 +12,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/rest"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -77,6 +78,10 @@ func TestSelects(t *testing.T) {
 		if got := agentsync.Selects(p, pod, "gateways"); got != tc.want {
 			t.Errorf("%s, pod in %s: %t, want %t", tc.mode, tc.namespace, got, tc.want)
 		}
+		pod.Annotations = map[string]string{corev1.MirrorPodAnnotationKey: "0"}
+		if agentsync.Selects(p, pod, "gateways") {
+			t.Errorf("%s: a mirror pod in %s is selected", tc.mode, tc.namespace)
+		}
 	}
 }
 
@@ -129,4 +134,31 @@ func TestPodWithGatewayLabelsInAnotherNamespace(t *testing.T) {
 		p.Spec.RolloutStrategy.ExecutionMode = "DownstreamListenerWeighted"
 	}, &metav1.LabelSelector{MatchLabels: labels})
 	refused(t, pod, "victim", "spiffe://cluster.local/ns/attacker/sa/default", "pay.victim.example")
+}
+
+// NodeRestriction lets the kubelet of a node create a mirror pod in every namespace.
+func TestMirrorPodOfACompromisedNode(t *testing.T) {
+	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node-a"}}
+	if err := admin.Create(t.Context(), node); err != nil {
+		t.Fatal(err)
+	}
+	cfg := rest.CopyConfig(env.Admin)
+	cfg.Impersonate = rest.ImpersonationConfig{UserName: "system:node:node-a", Groups: []string{"system:nodes", "system:authenticated"}}
+	kubelet, err := client.New(cfg, client.Options{Scheme: admin.Scheme()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace: ns, Name: "static-node-a", Labels: map[string]string{"app": "web"},
+			Annotations:     map[string]string{corev1.MirrorPodAnnotationKey: "0123456789abcdef0123456789abcdef"},
+			OwnerReferences: []metav1.OwnerReference{{APIVersion: "v1", Kind: "Node", Name: node.Name, UID: node.UID, Controller: ptr.To(true)}},
+		},
+		Spec: corev1.PodSpec{NodeName: node.Name, Containers: []corev1.Container{{Name: "c", Image: "c"}}},
+	}
+	if err := kubelet.Create(t.Context(), pod); err != nil {
+		t.Fatal(err)
+	}
+	brokerPolicy(t, "web", "ValenceCsiEphemeral", nil)
+	refused(t, pod, "web", "spiffe://cluster.local/ns/"+ns+"/sa/default", "web."+ns+".svc", "web."+ns+".svc.cluster.local")
 }

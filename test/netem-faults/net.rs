@@ -234,6 +234,7 @@ impl Node {
                 owner: None,
                 secrets: vec![],
                 sa_token: false,
+                mirror: false,
             });
         }
         for f in self.server_flows(s) {

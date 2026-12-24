@@ -314,6 +314,7 @@ fn digest_ignores_order_time_and_external_offers() {
             owner: None,
             secrets: vec![],
             sa_token: false,
+            mirror: false,
         });
     }
     let flow = |peer: &str, group: u32, offered: Vec<u32>| FlowCryptoSummary {
@@ -386,6 +387,7 @@ fn snapshot_reads_policy_certs_and_tokens() {
         owner: None,
         secrets: vec!["api-tls".into()],
         sa_token: true,
+        mirror: false,
     });
     m.cluster.policies.insert(
         ("shop".into(), "p".into()),
@@ -486,6 +488,7 @@ fn wire_certificates_are_bounded_checked_and_mapped() {
         owner: None,
         secrets: vec![],
         sa_token: false,
+        mirror: false,
     });
     let key = WorkloadKey::new("shop", "Deployment", "legacy");
     let flow = |certs| FlowCryptoSummary {
@@ -598,6 +601,7 @@ fn pod(uid: &str, node: &str, workload: &WorkloadKey) -> PodInfo {
         owner: None,
         secrets: vec![],
         sa_token: false,
+        mirror: false,
     }
 }
 
@@ -887,6 +891,7 @@ fn gateway_certificates_come_from_the_policy_namespace_only() {
         owner: None,
         secrets: vec![],
         sa_token: false,
+        mirror: false,
     });
     m.cluster.policies.insert(
         ("payments".into(), "gw".into()),

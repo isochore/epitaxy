@@ -1011,6 +1011,7 @@ mod tests {
             owner: None,
             secrets: vec![],
             sa_token: false,
+            mirror: false,
         }
     }
 

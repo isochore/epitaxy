@@ -168,6 +168,10 @@ pub fn pod_info(p: &Pod) -> Option<PodInfo> {
         owner,
         secrets,
         sa_token: projected_token || spec.automount_service_account_token != Some(false),
+        mirror: m
+            .annotations
+            .as_ref()
+            .is_some_and(|a| a.contains_key("kubernetes.io/config.mirror")),
     })
 }
 
@@ -1041,6 +1045,13 @@ mod tests {
                 .kind,
             "Pod"
         );
+        let mut mirror = pod(None, None);
+        assert!(!pod_info(&mirror).unwrap().mirror);
+        mirror.metadata.annotations = Some(std::collections::BTreeMap::from([(
+            "kubernetes.io/config.mirror".into(),
+            "0".into(),
+        )]));
+        assert!(pod_info(&mirror).unwrap().mirror);
     }
 
     #[test]

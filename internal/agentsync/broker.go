@@ -259,11 +259,18 @@ func Selects(p *v1alpha1.CryptoMigrationPolicy, pod *corev1.Pod, envoyGatewayNam
 // in envoyGatewayNamespace, where Envoy Gateway makes the proxies of all Gateways.
 func Matches(p *v1alpha1.CryptoMigrationPolicy, ls *metav1.LabelSelector, pod *corev1.Pod, envoyGatewayNamespace string) bool {
 	inGateway := p.Spec.RolloutStrategy.ExecutionMode == "DownstreamListenerWeighted" && pod.Namespace == envoyGatewayNamespace
-	if pod.Namespace != p.Namespace && !inGateway {
+	if IsMirror(pod) || (pod.Namespace != p.Namespace && !inGateway) {
 		return false
 	}
 	sel, err := metav1.LabelSelectorAsSelector(ls)
 	return err == nil && !sel.Empty() && sel.Matches(labels.Set(pod.Labels))
+}
+
+// IsMirror reports whether pod is the API object of a static pod. A kubelet can create one in every
+// namespace with every label, and can create no other pod. Nobody can remove the annotation later.
+func IsMirror(pod *corev1.Pod) bool {
+	_, ok := pod.Annotations[corev1.MirrorPodAnnotationKey]
+	return ok
 }
 
 // Identities returns the URI and DNS names that a certificate of pod must carry.

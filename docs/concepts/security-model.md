@@ -43,6 +43,9 @@ For an agent, the operator answers a signing request only when:
 A policy selects pods by their labels, but a label does not prove who made a pod. The pod must therefore also run in the namespace of the policy.
 The proxies of a Gateway are the one exception: they can also run in the namespace of the Envoy Gateway controller.
 
+A policy never selects a static pod. The kubelet of a node can create the API object of a static pod, a mirror pod, in every namespace and with every label. A compromised node would otherwise get the certificate of a workload that does not run there.
+Static pods stay in the inventory.
+
 ## The namespace of Envoy Gateway
 
 By default, Envoy Gateway runs the proxies of all Gateways in the namespace of its controller. Name it in the Helm value `envoyGatewayNamespace` when it is not `envoy-gateway-system`. Valence protects this namespace automatically.
@@ -66,7 +69,7 @@ When tenants need their own `EnvoyProxy`, set `provider.kubernetes.deploy.type: 
 | An attacker causes failures to stop a rollout | A limit for each prefix and second | One prefix can stop the rollout of a service with up to 1,000 handshakes per second. The result is the safe state: classical or hybrid service continues |
 | An attacker sends many good handshakes to hide failures | The same limit applies to good handshakes | A few prefixes can hide a small regression of a service with little traffic |
 | Webhooks or rules lock the cluster | Protected namespaces, `failurePolicy: Ignore`, a break-glass annotation, a canary endpoint before each certificate change | With `failurePolicy: Fail`, a stopped operator blocks some objects outside the protected namespaces |
-| A compromised node asks for certificates | Only for pods on this node | The attacker already controls these pods |
+| A compromised node asks for certificates | Only for pods on this node, and not for mirror pods | The attacker already controls these pods |
 | A tenant gives a pod the labels of a Gateway proxy | A policy selects only pods of its own namespace and of the Envoy Gateway namespace | A person who can create pods in the Envoy Gateway namespace |
 | A changed document in the registry | Signature, digest and binding to the workload | A stolen signing key. Rotate it |
 

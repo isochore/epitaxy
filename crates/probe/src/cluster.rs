@@ -33,6 +33,8 @@ pub const PROTECTED_NAMESPACES: [&str; 10] = [
     "envoy-gateway-system",
     "gke-managed-system",
 ];
+/// The kubelet sets it on the API object of a static pod.
+pub const MIRROR: &str = "kubernetes.io/config.mirror";
 /// Istio Ambient runs ztunnel as pods with this label in this namespace.
 pub const ZTUNNEL: (&str, &str, &str) = ("istio-system", "app", "ztunnel");
 /// The stages after `HybridEnforced` in which every cohort runs the hybrid groups.
@@ -123,11 +125,12 @@ pub struct Policy {
 
 impl Policy {
     /// The rule of `internal/agentsync.Matches`: the selector applies in the policy namespace, and
-    /// for `DownstreamListenerWeighted` also in the namespace of Envoy Gateway. An empty selector
-    /// selects nothing.
+    /// for `DownstreamListenerWeighted` also in the namespace of Envoy Gateway. A mirror pod never
+    /// matches, and an empty selector selects nothing.
     pub fn selects(&self, pod: &Pod, envoy_gateway_namespace: &str) -> bool {
-        (self.namespace == pod.namespace
-            || self.downstream && pod.namespace == envoy_gateway_namespace)
+        !pod.annotations.contains_key(MIRROR)
+            && (self.namespace == pod.namespace
+                || self.downstream && pod.namespace == envoy_gateway_namespace)
             && self
                 .selector
                 .as_ref()
@@ -797,12 +800,14 @@ mod tests {
             let mut p = policy("shop", "p", "2026-01-01T00:00:00Z", "web");
             p.downstream = downstream;
             c.put_policy(p);
-            let web = pod(ns, "web-0", &[("app", "web")], "10.0.0.5");
+            let mut web = pod(ns, "web-0", &[("app", "web")], "10.0.0.5");
             assert_eq!(
                 c.policy_for(&web).is_some(),
                 want,
                 "downstream {downstream}, namespace {ns}"
             );
+            web.annotations.insert(MIRROR.into(), "0".into());
+            assert!(c.policy_for(&web).is_none(), "mirror pod in {ns}");
         }
     }
 

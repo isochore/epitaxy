@@ -28,6 +28,7 @@ import (
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
+	"github.com/isoyuki/valence/internal/agentsync"
 	"github.com/isoyuki/valence/internal/xds"
 )
 
@@ -420,7 +421,7 @@ func (r *Reconciler) canaryPodsAndServices(ctx context.Context, target *appsv1.D
 	if err := r.Client.List(ctx, &svcs, client.InNamespace(target.Namespace)); err != nil {
 		return nil, nil, fmt.Errorf("list services: %w", err)
 	}
-	return pods.Items, svcs.Items, nil
+	return slices.DeleteFunc(pods.Items, func(pod corev1.Pod) bool { return agentsync.IsMirror(&pod) }), svcs.Items, nil
 }
 
 // serviceLabels are the label keys of pod that a Service other than a canary Service selects on.

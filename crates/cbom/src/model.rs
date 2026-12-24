@@ -523,6 +523,8 @@ pub struct PodInfo {
     pub secrets: Vec<String>,
     /// The pod gets a ServiceAccount token, so the cluster issuer signs a token of it.
     pub sa_token: bool,
+    /// The API object of a static pod.
+    pub mirror: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -545,9 +547,10 @@ impl Policy {
     }
     /// The rule of `internal/agentsync.Matches`.
     fn selects(&self, pod: &PodInfo, envoy_gateway_namespace: &str) -> bool {
-        (self.namespace == pod.namespace
-            || self.execution_mode == "DownstreamListenerWeighted"
-                && pod.namespace == envoy_gateway_namespace)
+        !pod.mirror
+            && (self.namespace == pod.namespace
+                || self.execution_mode == "DownstreamListenerWeighted"
+                    && pod.namespace == envoy_gateway_namespace)
             && self
                 .selector
                 .as_ref()
@@ -1731,6 +1734,7 @@ mod tests {
             owner: None,
             secrets: vec![],
             sa_token: true,
+            mirror: false,
         }
     }
 
@@ -2163,12 +2167,14 @@ mod tests {
                     ..Policy::default()
                 },
             );
-            let web = pod("u", ns, "web-0", "n1", "10.0.0.9", "web");
+            let mut web = pod("u", ns, "web-0", "n1", "10.0.0.9", "web");
             assert_eq!(
                 m.cluster.policy_of(&web).is_some(),
                 want,
                 "{mode}, namespace {ns}"
             );
+            web.mirror = true;
+            assert!(m.cluster.policy_of(&web).is_none(), "mirror pod in {ns}");
         }
     }
 
