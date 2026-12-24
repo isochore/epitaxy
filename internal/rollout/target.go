@@ -20,6 +20,7 @@ import (
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
+	"github.com/isoyuki/valence/internal/agentsync"
 	"github.com/isoyuki/valence/internal/xds"
 )
 
@@ -142,11 +143,12 @@ func (r *Reconciler) resolveDeployment(ctx context.Context, p *v1alpha1.CryptoMi
 		key: "Deployment/" + d.Namespace + "/" + d.Name, selector: p.Spec.WorkloadSelector, deployment: d,
 		summaryNamespace: d.Namespace, summaryName: "deployment-" + d.Name,
 	}
-	t.pods, err = r.pods(ctx, p.Namespace, p.Spec.WorkloadSelector)
+	t.pods, err = r.pods(ctx, p, p.Namespace, p.Spec.WorkloadSelector)
 	return t, err
 }
 
-func (r *Reconciler) pods(ctx context.Context, namespace string, ls *metav1.LabelSelector) ([]corev1.Pod, error) {
+// pods lists the pods in namespace, or in all namespaces, that policy p selects with ls.
+func (r *Reconciler) pods(ctx context.Context, p *v1alpha1.CryptoMigrationPolicy, namespace string, ls *metav1.LabelSelector) ([]corev1.Pod, error) {
 	sel, err := metav1.LabelSelectorAsSelector(ls)
 	if err != nil {
 		return nil, fmt.Errorf("pod selector: %w", err)
@@ -155,7 +157,9 @@ func (r *Reconciler) pods(ctx context.Context, namespace string, ls *metav1.Labe
 	if err := r.Client.List(ctx, &list, client.InNamespace(namespace), client.MatchingLabelsSelector{Selector: sel}); err != nil {
 		return nil, fmt.Errorf("list pods: %w", err)
 	}
-	return slices.DeleteFunc(list.Items, func(p corev1.Pod) bool { return p.DeletionTimestamp != nil }), nil
+	return slices.DeleteFunc(list.Items, func(pod corev1.Pod) bool {
+		return pod.DeletionTimestamp != nil || !agentsync.Matches(p, ls, &pod, r.Broker.EnvoyGatewayNamespace)
+	}), nil
 }
 
 func (r *Reconciler) resolveGateway(ctx context.Context, p *v1alpha1.CryptoMigrationPolicy) (*target, error) {
@@ -198,7 +202,7 @@ func (r *Reconciler) resolveGateway(ctx context.Context, p *v1alpha1.CryptoMigra
 		t.listeners = append(t.listeners, GeneratedListeners(&gw, l.Port, sections, quic)...)
 	}
 	t.selector = &metav1.LabelSelector{MatchLabels: map[string]string{labelGatewayName: gw.Name, labelGatewayNamespace: gw.Namespace}}
-	t.pods, err = r.pods(ctx, "", t.selector)
+	t.pods, err = r.pods(ctx, p, "", t.selector)
 	if err != nil {
 		return nil, err
 	}

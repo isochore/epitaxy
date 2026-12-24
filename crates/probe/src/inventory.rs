@@ -329,7 +329,7 @@ mod tests {
 
     #[test]
     fn reports_are_complete_deduplicated_and_bounded() {
-        let mut cl = Cluster::new("n1".into(), &[]);
+        let mut cl = Cluster::new("n1".into(), &[], "envoy-gateway-system");
         for uid in ["u1", "u2"] {
             cl.put_pod(Pod {
                 uid: uid.into(),
@@ -374,7 +374,7 @@ mod tests {
 
     #[test]
     fn large_reports_are_split() {
-        let mut cl = Cluster::new("n1".into(), &[]);
+        let mut cl = Cluster::new("n1".into(), &[], "envoy-gateway-system");
         let mut inv = Inventory::default();
         for i in 0..200 {
             let uid = format!("u{i}");

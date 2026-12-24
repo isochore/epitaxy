@@ -70,6 +70,8 @@ type Broker struct {
 	TrustDomain   string
 	ClusterDomain string
 	Protected     []string
+	// EnvoyGatewayNamespace is where the controller of Envoy Gateway runs the proxies of all Gateways.
+	EnvoyGatewayNamespace string
 	// InternalCA is the cert-manager issuer of the Valence internal CA in valence-system.
 	InternalCA *v1alpha1.ExternalIssuerReference
 }
@@ -237,7 +239,7 @@ func (b *Broker) policyOf(ctx context.Context, pod *corev1.Pod) (*v1alpha1.Crypt
 	}
 	var found []*v1alpha1.CryptoMigrationPolicy
 	for i := range list.Items {
-		if Selects(&list.Items[i], pod) {
+		if Selects(&list.Items[i], pod, b.EnvoyGatewayNamespace) {
 			found = append(found, &list.Items[i])
 		}
 	}
@@ -247,17 +249,20 @@ func (b *Broker) policyOf(ctx context.Context, pod *corev1.Pod) (*v1alpha1.Crypt
 	return found[0], nil
 }
 
-// Selects reports whether the status.targetPodSelector of policy p matches pod.
-// The selector applies in the policy namespace, except for
-// DownstreamListenerWeighted, whose Envoy pods run where Envoy Gateway puts them.
-func Selects(p *v1alpha1.CryptoMigrationPolicy, pod *corev1.Pod) bool {
-	if p.DeletionTimestamp != nil || p.Status.TargetPodSelector == nil {
+// Selects reports whether the status.targetPodSelector of policy p selects pod.
+func Selects(p *v1alpha1.CryptoMigrationPolicy, pod *corev1.Pod, envoyGatewayNamespace string) bool {
+	return p.DeletionTimestamp == nil && p.Status.TargetPodSelector != nil && Matches(p, p.Status.TargetPodSelector, pod, envoyGatewayNamespace)
+}
+
+// Matches is the rule for every pod that policy p selects with ls. Labels do not prove who made a
+// pod, so the pod must run in the policy namespace. For DownstreamListenerWeighted it can also run
+// in envoyGatewayNamespace, where Envoy Gateway makes the proxies of all Gateways.
+func Matches(p *v1alpha1.CryptoMigrationPolicy, ls *metav1.LabelSelector, pod *corev1.Pod, envoyGatewayNamespace string) bool {
+	inGateway := p.Spec.RolloutStrategy.ExecutionMode == "DownstreamListenerWeighted" && pod.Namespace == envoyGatewayNamespace
+	if pod.Namespace != p.Namespace && !inGateway {
 		return false
 	}
-	if p.Spec.RolloutStrategy.ExecutionMode != "DownstreamListenerWeighted" && p.Namespace != pod.Namespace {
-		return false
-	}
-	sel, err := metav1.LabelSelectorAsSelector(p.Status.TargetPodSelector)
+	sel, err := metav1.LabelSelectorAsSelector(ls)
 	return err == nil && !sel.Empty() && sel.Matches(labels.Set(pod.Labels))
 }
 

@@ -53,6 +53,8 @@ helm upgrade --install eg oci://docker.io/envoyproxy/gateway-helm --version v1.1
 
 `EnvoyPatchPolicy` lets Valence add the canary filter chain. The SDS secret reference lets a listener take its certificate from the credential agent. Only policies with `deliveryMode: EnvoySds` need it.
 
+When you use another namespace, set the Helm value `envoyGatewayNamespace` of Valence to it. Tenants must not have access to this namespace; the [security model](../concepts/security-model.md#the-namespace-of-envoy-gateway) gives the reason.
+
 Install Envoy Gateway before Valence. The operator looks for the Gateway API and Envoy Gateway types when it starts, and watches only the types that exist.
 When you add them later, restart it:
 
@@ -128,6 +130,7 @@ The [Helm values reference](../reference/helm-values.md) describes each value. T
 | `internalPKI.algorithm` | `ML-DSA-65` protects the connections between the components also against forged certificates. It needs the cert-manager gate, and a Kubernetes API server that accepts ML-DSA. Valence tests this before it changes a certificate. |
 | `webhooks.sunset.failurePolicy` | With `Fail`, a stopped operator blocks changes of the watched objects outside the protected namespaces. |
 | `protectedNamespaces` | Add the namespaces that your cluster needs to start, for example the one of your network plugin. |
+| `envoyGatewayNamespace` | It must be the namespace of the Envoy Gateway controller. A policy selects no proxy in another namespace, except in its own. |
 | `deepDiscovery.enabled` | Keep it off, and read [Deep discovery](../guides/deep-discovery.md) first. |
 
 ### Network policies

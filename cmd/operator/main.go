@@ -74,6 +74,7 @@ func run() error {
 	)
 	flag.Var(&o.Gates, "feature-gates", "comma-separated Name=true|false pairs of alpha gates")
 	flag.StringVar(&protected, "protected-namespaces", "", "comma-separated namespaces to protect in addition to the default list")
+	flag.StringVar(&o.EnvoyGatewayNamespace, "envoy-gateway-namespace", "envoy-gateway-system", "namespace of the Envoy Gateway controller and its proxies; it is protected too")
 	flag.IntVar(&minMSS, "preflight-min-mss", 1360, "minimum 1st percentile of the caller MSS for PreFlight check PathMss")
 	flag.Float64Var(&o.MaxRetransRatio, "preflight-max-retrans-ratio", 0.02, "maximum retransmitted segments per handshake for PreFlight check PathMss")
 	flag.DurationVar(&o.STEKRotation, "stek-rotation-interval", 24*time.Hour, "session ticket key rotation interval")
@@ -99,16 +100,9 @@ func run() error {
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&zapOpts)))
 
 	o.MinMSS = int32(minMSS)
-	o.Protected = slices.Clone(defaultProtected)
-	for ns := range strings.SplitSeq(protected, ",") {
-		if ns = strings.TrimSpace(ns); ns == "" || slices.Contains(o.Protected, ns) {
-			continue
-		}
-		// The names go into the CEL match conditions of the webhooks.
-		if errs := validation.IsDNS1123Label(ns); len(errs) > 0 {
-			return fmt.Errorf("--protected-namespaces %q: %s", ns, strings.Join(errs, "; "))
-		}
-		o.Protected = append(o.Protected, ns)
+	var err error
+	if o.Protected, err = protectedNamespaces(append(strings.Split(protected, ","), o.EnvoyGatewayNamespace)); err != nil {
+		return err
 	}
 	fp, err := admission.ParseFailurePolicy(sunsetPolicy)
 	if err != nil {
@@ -165,6 +159,22 @@ func run() error {
 		return err
 	}
 	return mgr.Start(ctrl.SetupSignalHandler())
+}
+
+// protectedNamespaces adds the namespaces in more to the default list.
+func protectedNamespaces(more []string) ([]string, error) {
+	out := slices.Clone(defaultProtected)
+	for _, ns := range more {
+		if ns = strings.TrimSpace(ns); ns == "" || slices.Contains(out, ns) {
+			continue
+		}
+		// The names go into the CEL match conditions of the webhooks.
+		if errs := validation.IsDNS1123Label(ns); len(errs) > 0 {
+			return nil, fmt.Errorf("protected namespace %q: %s", ns, strings.Join(errs, "; "))
+		}
+		out = append(out, ns)
+	}
+	return out, nil
 }
 
 // setupSigner registers the PodCertificateRequest signer when the cluster serves

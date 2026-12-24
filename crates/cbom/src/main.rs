@@ -86,6 +86,9 @@ struct Args {
     /// SPIFFE trust domain of pod identities.
     #[arg(long, default_value = "cluster.local")]
     trust_domain: String,
+    /// Namespace of the Envoy Gateway controller and its proxies.
+    #[arg(long, default_value = "envoy-gateway-system")]
+    envoy_gateway_namespace: String,
     /// The engine's own projected token, for its `alg` header.
     #[arg(
         long,
@@ -170,7 +173,9 @@ async fn run(a: Args) -> Result<(), BoxError> {
         evidence_period: secs(a.evidence_period),
         ..Limits::default()
     };
-    let engine = Engine::new(cfg, Model::new(limits, &a.trust_domain));
+    let mut model = Model::new(limits, &a.trust_domain);
+    model.cluster.envoy_gateway_namespace = a.envoy_gateway_namespace.clone();
+    let engine = Engine::new(cfg, model);
     let (shutdown_tx, shutdown) = watch::channel(false);
     let stopped = |mut rx: watch::Receiver<bool>| async move {
         let _ = rx.wait_for(|s| *s).await;

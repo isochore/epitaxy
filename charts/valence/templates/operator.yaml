@@ -101,6 +101,7 @@ spec:
         - --sunset-failure-policy={{ .Values.webhooks.sunset.failurePolicy }}
         - --serving-cert-duration={{ .Values.servingCertificates.duration }}
         - --serving-ca-overlap={{ .Values.servingCertificates.caOverlap }}
+        - --envoy-gateway-namespace={{ .Values.envoyGatewayNamespace }}
         {{- with .Values.protectedNamespaces }}
         - --protected-namespaces={{ join "," . }}
         {{- end }}

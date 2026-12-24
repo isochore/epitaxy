@@ -13,6 +13,7 @@ The chart `charts/valence` takes these values. `values.schema.json` rejects unkn
 | `trustDomain` | string | `"cluster.local"` | SPIFFE trust domain of workload identities. |
 | `clusterDomain` | string | `"cluster.local"` | DNS domain of the cluster Services. |
 | `protectedNamespaces` | array | `[]` | Namespaces that Valence never changes, in addition to the built-in list: kube-system, kube-public, kube-node-lease, valence-system, cert-manager, spire-system, spire, istio-system, envoy-gateway-system and gke-managed-system. |
+| `envoyGatewayNamespace` | string | `"envoy-gateway-system"` | Namespace of the Envoy Gateway controller. Valence trusts the proxy pods there and protects this namespace too. |
 | `featureGates` | object | `{}` | Alpha gates of the operator, for example EnvoyMLDSACertificates: true. |
 | `otlpEndpoint` | string | `""` | OTLP over gRPC endpoint for the metrics of every component, for example http://otel-collector.monitoring.svc:4317. |
 

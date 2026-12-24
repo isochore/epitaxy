@@ -122,10 +122,12 @@ pub struct Policy {
 }
 
 impl Policy {
-    /// The rule of `internal/agentsync.Selects`: the selector applies in the policy
-    /// namespace, except for `DownstreamListenerWeighted`. An empty selector selects nothing.
-    pub fn selects(&self, pod: &Pod) -> bool {
-        (self.downstream || self.namespace == pod.namespace)
+    /// The rule of `internal/agentsync.Matches`: the selector applies in the policy namespace, and
+    /// for `DownstreamListenerWeighted` also in the namespace of Envoy Gateway. An empty selector
+    /// selects nothing.
+    pub fn selects(&self, pod: &Pod, envoy_gateway_namespace: &str) -> bool {
+        (self.namespace == pod.namespace
+            || self.downstream && pod.namespace == envoy_gateway_namespace)
             && self
                 .selector
                 .as_ref()
@@ -235,19 +237,23 @@ pub struct Cluster {
     policies_synced: bool,
     policies: BTreeMap<(String, String), Policy>,
     protected: HashSet<String>,
+    envoy_gateway_namespace: String,
     /// Changes with every pod or policy change.
     pub generation: u64,
 }
 
 impl Cluster {
-    pub fn new(node: String, extra_protected: &[String]) -> Self {
+    /// The namespace of Envoy Gateway is protected too.
+    pub fn new(node: String, extra_protected: &[String], envoy_gateway_namespace: &str) -> Self {
         Self {
             node,
             protected: PROTECTED_NAMESPACES
                 .iter()
                 .map(|s| (*s).to_owned())
                 .chain(extra_protected.iter().cloned())
+                .chain([envoy_gateway_namespace.to_owned()])
                 .collect(),
+            envoy_gateway_namespace: envoy_gateway_namespace.to_owned(),
             ..Default::default()
         }
     }
@@ -419,7 +425,7 @@ impl Cluster {
     pub fn policy_for(&self, pod: &Pod) -> Option<&Policy> {
         self.policies
             .values()
-            .filter(|p| p.selects(pod))
+            .filter(|p| p.selects(pod, &self.envoy_gateway_namespace))
             .min_by_key(|p| (&p.created, format!("{}/{}", p.namespace, p.name)))
     }
 
@@ -600,7 +606,7 @@ mod tests {
 
     #[test]
     fn attribution_host_ztunnel_and_peers() {
-        let mut c = Cluster::new("node-a".into(), &[]);
+        let mut c = Cluster::new("node-a".into(), &[], "envoy-gateway-system");
         c.put_pod(pod("shop", "web-0", &[("app", "web")], "10.0.0.5"));
         let mut zt = pod(
             "istio-system",
@@ -722,7 +728,7 @@ mod tests {
 
     #[test]
     fn policy_cohort_and_conflict() {
-        let mut c = Cluster::new("n".into(), &[]);
+        let mut c = Cluster::new("n".into(), &[], "envoy-gateway-system");
         let web = pod("shop", "web-0", &[("app", "web")], "10.0.0.5");
         let canary = pod(
             "shop",
@@ -776,9 +782,33 @@ mod tests {
         );
     }
 
+    /// The cases of `TestSelects` in `internal/agentsync`.
+    #[test]
+    fn a_policy_selects_only_pods_of_its_owner_or_of_envoy_gateway() {
+        let mut c = Cluster::new("n".into(), &[], "gateways");
+        for (downstream, ns, want) in [
+            (true, "shop", true),
+            (true, "gateways", true),
+            (true, "attacker", false),
+            (true, "envoy-gateway-system", false),
+            (false, "shop", true),
+            (false, "gateways", false),
+        ] {
+            let mut p = policy("shop", "p", "2026-01-01T00:00:00Z", "web");
+            p.downstream = downstream;
+            c.put_policy(p);
+            let web = pod(ns, "web-0", &[("app", "web")], "10.0.0.5");
+            assert_eq!(
+                c.policy_for(&web).is_some(),
+                want,
+                "downstream {downstream}, namespace {ns}"
+            );
+        }
+    }
+
     #[test]
     fn floors_follow_stage_mode_label_and_protection() {
-        let mut c = Cluster::new("n".into(), &["infra".to_owned()]);
+        let mut c = Cluster::new("n".into(), &["infra".to_owned()], "gateways");
         let old = pod("shop", "web-0", &[("app", "web")], "10.0.0.5");
         let missed = pod(
             "shop",
@@ -815,7 +845,7 @@ mod tests {
             "10.0.0.9",
         );
         assert_eq!(c.floor(&strict), Some(STRICT_FLOOR));
-        for ns in ["kube-system", "istio-system", "infra"] {
+        for ns in ["kube-system", "istio-system", "infra", "gateways"] {
             let mut s = strict.clone();
             s.namespace = ns.into();
             assert_eq!(c.floor(&s), None, "{ns} is protected");

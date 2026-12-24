@@ -101,8 +101,8 @@ func startSmokeOperator(t *testing.T, k kube, cfg *rest.Config, c client.Client,
 	}
 	clock := clocktesting.NewFakeClock(time.Now())
 	op, err := operator.New(mgr, operator.Options{
-		Protected: []string{"kube-system", "valence-system", "envoy-gateway-system", "cert-manager"},
-		MinMSS:    1360, MaxRetransRatio: 0.02, STEKRotation: 24 * time.Hour,
+		Protected:             []string{"kube-system", "valence-system", "envoy-gateway-system", "cert-manager"},
+		EnvoyGatewayNamespace: "envoy-gateway-system", MinMSS: 1360, MaxRetransRatio: 0.02, STEKRotation: 24 * time.Hour,
 		TrustDomain: "cluster.local", ClusterDomain: "cluster.local",
 		GRPCAddr: fmt.Sprintf("0.0.0.0:%d", port), TLSDir: dir, EngineAddr: engine.Addr, EngineTokenFile: tokenFile,
 		Clock: clock, InternalCAIssuer: "valence-internal-ca",

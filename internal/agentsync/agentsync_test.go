@@ -180,7 +180,7 @@ func setup(ctx context.Context) error {
 		Auth: channel.Authenticator{Client: mgr.GetClient(), Audience: agentsync.Audience},
 		Broker: &agentsync.Broker{
 			Client: mgr.GetClient(), Watcher: watcher, TrustDomain: "cluster.local", ClusterDomain: "cluster.local",
-			Protected: []string{"valence-system", "envoy-gateway-system"}, InternalCA: &v1alpha1.ExternalIssuerReference{Name: "valence-internal-ca", Kind: "Issuer"},
+			Protected: []string{"valence-system", "envoy-gateway-system"}, EnvoyGatewayNamespace: "envoy-gateway-system", InternalCA: &v1alpha1.ExternalIssuerReference{Name: "valence-internal-ca", Kind: "Issuer"},
 		},
 	}
 	if err := mgr.Add(server); err != nil {

@@ -9,6 +9,7 @@ The example has the Gateway `edge` with the listener `https` in the namespace `e
 ## Requirements
 
 - Envoy Gateway v1.10 with the setting `enableEnvoyPatchPolicy`. See [Installation](../getting-started/installation.md#2-install-envoy-gateway).
+- The Helm value `envoyGatewayNamespace` of Valence names the namespace of the Envoy Gateway controller. The default is `envoy-gateway-system`.
 - A listener with the protocol HTTPS and `mode: Terminate`.
 - Real client addresses. Set `externalTrafficPolicy: Local`, or use a load balancer that keeps the source address.
 - No PROXY protocol on the listener. Envoy then sees an address that the probe cannot see, and the two cohorts would be mixed. The policy stops in `PreFlight` with the reason `ProxyProtocolListener`.

@@ -20,6 +20,10 @@ clusterDomain: cluster.local
 # istio-system, envoy-gateway-system and gke-managed-system.
 protectedNamespaces: []
 
+# Namespace of the Envoy Gateway controller. Valence trusts the proxy pods there and
+# protects this namespace too.
+envoyGatewayNamespace: envoy-gateway-system
+
 # Alpha gates of the operator, for example EnvoyMLDSACertificates: true.
 featureGates: {}
 

@@ -55,6 +55,9 @@ struct Args {
     /// Namespaces in addition to the built-in list whose pods never get a guard floor.
     #[arg(long, value_delimiter = ',')]
     protected_namespaces: Vec<String>,
+    /// Namespace of the Envoy Gateway controller and its proxies. It is protected too.
+    #[arg(long, default_value = "envoy-gateway-system")]
+    envoy_gateway_namespace: String,
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -125,6 +128,7 @@ mod linux {
         let cluster = Arc::new(RwLock::new(Cluster::new(
             a.node_name.clone(),
             &a.protected_namespaces,
+            &a.envoy_gateway_namespace,
         )));
         let tls = Arc::new(channel::client_config(&a.ca_file)?);
         let (batch_tx, batch_rx) = mpsc::channel(4);

@@ -147,10 +147,14 @@ func TestPodChangeKeepsGeneration(t *testing.T) {
 		t.Fatalf("bindings %v", b)
 	}
 
-	extra := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: envoyNamespace, Name: "envoy-" + ns + "-extra", Labels: map[string]string{
-		"gateway.envoyproxy.io/owning-gateway-name": "edge", "gateway.envoyproxy.io/owning-gateway-namespace": ns,
-	}}, Spec: corev1.PodSpec{NodeName: "node-a", Containers: container()}}
-	create(t, extra)
+	labels := map[string]string{"gateway.envoyproxy.io/owning-gateway-name": "edge", "gateway.envoyproxy.io/owning-gateway-namespace": ns}
+	spec := corev1.PodSpec{NodeName: "node-a", Containers: container()}
+	namespace(t, ns+"-attacker")
+	extra := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: envoyNamespace, Name: "envoy-" + ns + "-extra", Labels: labels}, Spec: spec}
+	create(t,
+		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: ns + "-attacker", Name: "not-envoy", Labels: labels}, Spec: spec},
+		extra,
+	)
 	if !waitUntil(t, 20*time.Second, func() bool { return len(agents["node-a"].Bindings(key).GetPods()) == 2 }) {
 		t.Fatal("the new pod got no binding")
 	}

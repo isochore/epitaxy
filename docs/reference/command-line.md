@@ -23,6 +23,8 @@ Usage of valence-operator:
     	projected token with audience valence-cbom-engine (default "/var/run/secrets/valence/cbom-engine/token")
   -cluster-domain string
     	cluster DNS domain of Service names (default "cluster.local")
+  -envoy-gateway-namespace string
+    	namespace of the Envoy Gateway controller and its proxies; it is protected too (default "envoy-gateway-system")
   -feature-gates value
     	comma-separated Name=true|false pairs of alpha gates
   -grpc-bind-address string
@@ -167,6 +169,8 @@ Options:
           Further OIDC issuers whose JWKS algorithms the engine records
       --trust-domain <TRUST_DOMAIN>
           SPIFFE trust domain of pod identities [default: cluster.local]
+      --envoy-gateway-namespace <ENVOY_GATEWAY_NAMESPACE>
+          Namespace of the Envoy Gateway controller and its proxies [default: envoy-gateway-system]
       --token-file <TOKEN_FILE>
           The engine's own projected token, for its `alg` header [default: /var/run/secrets/kubernetes.io/serviceaccount/token]
       --probe-service-account <PROBE_SERVICE_ACCOUNT>
@@ -267,6 +271,8 @@ Options:
           Prefixes per policy and cohort in the quota table. Further prefixes share one bucket [default: 4096]
       --protected-namespaces <PROTECTED_NAMESPACES>
           Namespaces in addition to the built-in list whose pods never get a guard floor
+      --envoy-gateway-namespace <ENVOY_GATEWAY_NAMESPACE>
+          Namespace of the Envoy Gateway controller and its proxies. It is protected too [default: envoy-gateway-system]
   -h, --help
           Print help
   -V, --version

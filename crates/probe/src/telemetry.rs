@@ -255,7 +255,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     fn cluster() -> Cluster {
-        let mut c = Cluster::new("node-a".into(), &[]);
+        let mut c = Cluster::new("node-a".into(), &[], "envoy-gateway-system");
         let labels = |kv: &[(&str, &str)]| -> BTreeMap<String, String> {
             kv.iter().map(|(k, v)| ((*k).into(), (*v).into())).collect()
         };

@@ -138,7 +138,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .nth(1)
         .ok_or("usage: attack-traffic <scenario>")?;
     let s: Scenario = serde_json::from_str(&arg)?;
-    let mut cluster = Cluster::new("node".into(), &[]);
+    let mut cluster = Cluster::new("node".into(), &[], "envoy-gateway-system");
     cluster.put_pod(Pod {
         uid: "u".into(),
         namespace: "shop".into(),

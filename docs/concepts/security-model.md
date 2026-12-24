@@ -9,6 +9,7 @@ Give it to the person who approves the installation.
 - A node is trusted for its own pods only. The probe and the agent of a node can report and request only for pods that run there. The receiver checks this against the node name in the service account token.
 - The registry is not trusted. The API server verifies each document before it returns one.
 - The Kubernetes API and cert-manager are trusted. A person who can create a `CryptoMigrationPolicy` can change how the workload in that namespace serves TLS. Treat this permission like the permission to edit the Deployment.
+- The namespace of the Envoy Gateway controller is trusted for every Gateway that this controller serves. See [The namespace of Envoy Gateway](#the-namespace-of-envoy-gateway).
 
 ## Privileges of each component
 
@@ -39,6 +40,19 @@ For an agent, the operator answers a signing request only when:
 2. the target pod runs on this node, and
 3. exactly one policy selects the target pod.
 
+A policy selects pods by their labels, but a label does not prove who made a pod. The pod must therefore also run in the namespace of the policy.
+The proxies of a Gateway are the one exception: they can also run in the namespace of the Envoy Gateway controller.
+
+## The namespace of Envoy Gateway
+
+By default, Envoy Gateway runs the proxies of all Gateways in the namespace of its controller. Name it in the Helm value `envoyGatewayNamespace` when it is not `envoy-gateway-system`. Valence protects this namespace automatically.
+
+A person who can create a pod there can get the certificate of each listener that a policy with `deliveryMode: EnvoySds` moves. This is also true without Valence: a pod there can use the client certificate of the proxies and read the TLS keys of all its Gateways.
+Do not give tenants access to this namespace.
+
+An `EnvoyProxy` object gives a similar power. With it, a person selects the image and the labels of the proxy pods and can patch their Deployment. Permit tenants to create a Gateway, but not to write an `EnvoyProxy`.
+When tenants need their own `EnvoyProxy`, set `provider.kubernetes.deploy.type: GatewayNamespace` in the configuration of Envoy Gateway. Each proxy then runs in the namespace of its Gateway, with an identity of its own.
+
 ## Threats
 
 | Threat | What Valence does | What remains |
@@ -53,6 +67,7 @@ For an agent, the operator answers a signing request only when:
 | An attacker sends many good handshakes to hide failures | The same limit applies to good handshakes | A few prefixes can hide a small regression of a service with little traffic |
 | Webhooks or rules lock the cluster | Protected namespaces, `failurePolicy: Ignore`, a break-glass annotation, a canary endpoint before each certificate change | With `failurePolicy: Fail`, a stopped operator blocks some objects outside the protected namespaces |
 | A compromised node asks for certificates | Only for pods on this node | The attacker already controls these pods |
+| A tenant gives a pod the labels of a Gateway proxy | A policy selects only pods of its own namespace and of the Envoy Gateway namespace | A person who can create pods in the Envoy Gateway namespace |
 | A changed document in the registry | Signature, digest and binding to the workload | A stolen signing key. Rotate it |
 
 ## Protected namespaces
@@ -61,7 +76,7 @@ Valence never changes, selects or guards workloads in these namespaces:
 
 `kube-system`, `kube-public`, `kube-node-lease`, `valence-system`, `cert-manager`, `spire-system`, `spire`, `istio-system`, `envoy-gateway-system`, `gke-managed-system`
 
-Add your own with the Helm value `protectedNamespaces`. The webhooks exclude these namespaces twice, in the selector and in a match condition, so one wrong edit does not include them. The operator restores a changed webhook configuration within 30 seconds.
+Add your own with the Helm value `protectedNamespaces`. The namespace in `envoyGatewayNamespace` is protected too. The webhooks exclude these namespaces twice, in the selector and in a match condition, so one wrong edit does not include them. The operator restores a changed webhook configuration within 30 seconds.
 
 The list also protects the way back: when Valence itself fails, you can still change cert-manager, the network plugin and Valence.
 

@@ -4,6 +4,7 @@ image: {registry: registry.example.com/mirror, tag: 1.2.3}
 imagePullSecrets: [{name: mirror}]
 clusterName: prod-1
 protectedNamespaces: [linkerd, rook-ceph]
+envoyGatewayNamespace: gateways
 featureGates: {EnvoyMLDSACertificates: true, PodCertificateMLDSA: true}
 internalPKI: {algorithm: ML-DSA-65}
 cbom: {ociRepository: registry.example.com:5000/team/valence, registryCAConfigMap: registry-ca}

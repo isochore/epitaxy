@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/pem"
+	"slices"
 	"strings"
 	"testing"
 
@@ -96,5 +97,15 @@ func TestCheckUninstall(t *testing.T) {
 				t.Fatalf("got %v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestProtectedNamespaces(t *testing.T) {
+	got, err := protectedNamespaces([]string{"", " linkerd", "gateways"})
+	if want := append(slices.Clone(defaultProtected), "linkerd", "gateways"); err != nil || !slices.Equal(got, want) {
+		t.Errorf("got %v %v, want %v", got, err, want)
+	}
+	if _, err := protectedNamespaces([]string{"a,b"}); err == nil {
+		t.Error("a list as one namespace is accepted")
 	}
 }

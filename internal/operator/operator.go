@@ -49,7 +49,9 @@ const (
 type Options struct {
 	Gates     featuregate.Gates
 	Protected []string
-	MinMSS    int32
+	// EnvoyGatewayNamespace must also be in Protected.
+	EnvoyGatewayNamespace string
+	MinMSS                int32
 	// MaxRetransRatio is the PreFlight limit of retransmitted segments per handshake.
 	MaxRetransRatio float64
 	STEKRotation    time.Duration
@@ -119,7 +121,7 @@ func New(mgr ctrl.Manager, o Options) (*Operator, error) {
 	}
 	events := make(chan event.GenericEvent, 1024)
 	op := &Operator{}
-	op.Broker = &agentsync.Broker{Client: mgr.GetClient(), Watcher: watcher, TrustDomain: o.TrustDomain, ClusterDomain: o.ClusterDomain, Protected: o.Protected}
+	op.Broker = &agentsync.Broker{Client: mgr.GetClient(), Watcher: watcher, TrustDomain: o.TrustDomain, ClusterDomain: o.ClusterDomain, Protected: o.Protected, EnvoyGatewayNamespace: o.EnvoyGatewayNamespace}
 	if o.InternalCAIssuer != "" {
 		op.Broker.InternalCA = &v1alpha1.ExternalIssuerReference{Name: o.InternalCAIssuer, Kind: "Issuer", Group: "cert-manager.io"}
 	}

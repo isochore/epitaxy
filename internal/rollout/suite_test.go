@@ -202,7 +202,7 @@ func startOperator(t *testing.T, gates featuregate.Gates) *op {
 		t.Fatal(err)
 	}
 	o, err := operator.New(mgr, operator.Options{
-		Gates: gates, Protected: []string{"kube-system", "valence-system", "envoy-gateway-system"}, MinMSS: 1360, MaxRetransRatio: 0.02, STEKRotation: 24 * time.Hour,
+		Gates: gates, Protected: []string{"kube-system", "valence-system", "envoy-gateway-system"}, EnvoyGatewayNamespace: "envoy-gateway-system", MinMSS: 1360, MaxRetransRatio: 0.02, STEKRotation: 24 * time.Hour,
 		TrustDomain: "cluster.local", ClusterDomain: "cluster.local", GRPCAddr: addr, TLSDir: tlsDir,
 		EngineAddr: engine.Addr, EngineTokenFile: tokenFile, Clock: fakeClock,
 	})

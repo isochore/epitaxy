@@ -177,7 +177,7 @@ func (r *Reconciler) policiesFor(ctx context.Context, o client.Object) []reconci
 	}
 	var out []reconcile.Request
 	for i := range list.Items {
-		if !isPod || agentsync.Selects(&list.Items[i], pod) {
+		if !isPod || agentsync.Selects(&list.Items[i], pod, r.Broker.EnvoyGatewayNamespace) {
 			out = append(out, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&list.Items[i])})
 		}
 	}

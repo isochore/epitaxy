@@ -543,8 +543,11 @@ impl Policy {
     pub fn enforced(&self) -> bool {
         matches!(self.stage.as_str(), "HybridEnforced" | "PurePQCEnforced")
     }
-    fn selects(&self, pod: &PodInfo) -> bool {
-        (self.namespace == pod.namespace || self.execution_mode == "DownstreamListenerWeighted")
+    /// The rule of `internal/agentsync.Matches`.
+    fn selects(&self, pod: &PodInfo, envoy_gateway_namespace: &str) -> bool {
+        (self.namespace == pod.namespace
+            || self.execution_mode == "DownstreamListenerWeighted"
+                && pod.namespace == envoy_gateway_namespace)
             && self
                 .selector
                 .as_ref()
@@ -632,6 +635,8 @@ pub struct Cluster {
     /// only the metrics.
     pub issuer_tokens: Vec<TokenAlg>,
     pub trust_domain: String,
+    /// Where the controller of Envoy Gateway runs the proxies of all Gateways.
+    pub envoy_gateway_namespace: String,
     /// The address ranges of the Services, by the name of their `ServiceCIDR`.
     pub service_ranges: HashMap<String, Vec<(IpAddr, u8)>>,
     /// Addresses of the nodes that run pods.
@@ -808,7 +813,7 @@ impl Cluster {
     pub fn policy_of(&self, p: &PodInfo) -> Option<&Policy> {
         self.policies
             .values()
-            .filter(|pol| pol.selects(p))
+            .filter(|pol| pol.selects(p, &self.envoy_gateway_namespace))
             .min_by_key(|pol| (&pol.created, format!("{}/{}", pol.namespace, pol.name)))
     }
 
@@ -819,7 +824,7 @@ impl Cluster {
             .get(&(namespace.to_owned(), name.to_owned()))
             .is_some_and(|pol| {
                 self.workload_pods(w)
-                    .any(|p| p.node == node && pol.selects(p))
+                    .any(|p| p.node == node && pol.selects(p, &self.envoy_gateway_namespace))
             })
     }
 
@@ -1028,6 +1033,7 @@ impl Model {
             edges: 0,
             cluster: Cluster {
                 trust_domain: trust_domain.into(),
+                envoy_gateway_namespace: "envoy-gateway-system".into(),
                 ..Cluster::default()
             },
         }
@@ -1279,7 +1285,9 @@ impl Model {
                 self.cluster
                     .policies
                     .values()
-                    .find(|p| p.name == name && p.selects(envoy))
+                    .find(|p| {
+                        p.name == name && p.selects(envoy, &self.cluster.envoy_gateway_namespace)
+                    })
                     .map(|p| (p.namespace.clone(), p.name.clone(), p.generation))
             });
         let limits = self.limits;
@@ -2127,6 +2135,41 @@ mod tests {
             .unwrap();
         m.ingest_flow("n1", &lost, 60).unwrap();
         assert_eq!(m.evidence(&key, 60).retrans, 1);
+    }
+
+    /// The cases of `TestSelects` in `internal/agentsync`.
+    #[test]
+    fn a_policy_selects_only_pods_of_its_owner_or_of_envoy_gateway() {
+        let mut m = model();
+        m.cluster.envoy_gateway_namespace = "gateways".into();
+        for (mode, ns, want) in [
+            ("DownstreamListenerWeighted", "shop", true),
+            ("DownstreamListenerWeighted", "gateways", true),
+            ("DownstreamListenerWeighted", "attacker", false),
+            ("DownstreamListenerWeighted", "envoy-gateway-system", false),
+            ("ReplicaCanary", "shop", true),
+            ("ReplicaCanary", "gateways", false),
+        ] {
+            m.cluster.policies.insert(
+                ("shop".into(), "p".into()),
+                Policy {
+                    namespace: "shop".into(),
+                    name: "p".into(),
+                    execution_mode: mode.into(),
+                    selector: Some(Selector {
+                        labels: BTreeMap::from([("app".into(), "web".into())]),
+                        ..Selector::default()
+                    }),
+                    ..Policy::default()
+                },
+            );
+            let web = pod("u", ns, "web-0", "n1", "10.0.0.9", "web");
+            assert_eq!(
+                m.cluster.policy_of(&web).is_some(),
+                want,
+                "{mode}, namespace {ns}"
+            );
+        }
     }
 
     #[test]

@@ -69,6 +69,10 @@
         "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
       }
     },
+    "envoyGatewayNamespace": {
+      "type": "string",
+      "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+    },
     "featureGates": {
       "type": "object",
       "additionalProperties": false,

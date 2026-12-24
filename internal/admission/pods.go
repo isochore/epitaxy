@@ -119,7 +119,8 @@ func SelectingPolicy(ctx context.Context, r client.Reader, pod *corev1.Pod) (*v1
 	}
 	var found *v1alpha1.CryptoMigrationPolicy
 	for i := range list.Items {
-		if agentsync.Selects(&list.Items[i], pod) {
+		// The callers refuse the protected namespaces, and the one of Envoy Gateway is protected.
+		if agentsync.Selects(&list.Items[i], pod, "") {
 			if found != nil {
 				return nil, nil
 			}

@@ -55,14 +55,13 @@ spec:
       - name: probe
         image: {{ include "valence.image" (list . .Values.probe) }}
         imagePullPolicy: {{ .Values.image.pullPolicy }}
-        {{- if or .Values.protectedNamespaces .Values.probe.extraArgs }}
         args:
+        - --envoy-gateway-namespace={{ .Values.envoyGatewayNamespace }}
         {{- with .Values.protectedNamespaces }}
         - --protected-namespaces={{ join "," . }}
         {{- end }}
         {{- with .Values.probe.extraArgs }}
         {{- toYaml . | nindent 8 }}
-        {{- end }}
         {{- end }}
         env:
         - name: NODE_NAME
@@ -155,6 +154,7 @@ spec:
         imagePullPolicy: {{ .Values.image.pullPolicy }}
         args:
         - --deep-discovery
+        - --envoy-gateway-namespace={{ .Values.envoyGatewayNamespace }}
         {{- with .Values.protectedNamespaces }}
         - --protected-namespaces={{ join "," . }}
         {{- end }}

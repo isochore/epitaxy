@@ -238,7 +238,10 @@ At a connection, the agent reports its fences in the hello. A stored fence with 
 - The bindings are a full state and replace the previous ones. A removed binding stops the renewal, and the volume keeps its credentials until the pod stops.
 - An agent that loses the stream keeps its bindings and continues to serve.
 
-A node can request certificates only for its own pods, selected by exactly one policy, outside the protected namespaces. The operator compares each name in the request with the expected names. A compromised node therefore gets no identity of a workload on another node.
+A node can request certificates only for its own pods, selected by exactly one policy, outside the protected namespaces.
+One rule, `agentsync.Matches`, decides which pods a policy selects: the pods with the labels in the namespace of the policy, and for `DownstreamListenerWeighted` also in the namespace of the Envoy Gateway controller. That namespace is protected, so its proxies are the exception.
+The probe and the engine have a copy of this rule, with the same test cases.
+The operator compares each name in the request with the expected names. A compromised node therefore gets no identity of a workload on another node.
 
 The private key stays on the node. A request outside the namespace of its pod cannot have an owner reference. The operator deletes such a request when the pod is gone.
 

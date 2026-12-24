@@ -158,7 +158,7 @@ impl Rig {
         self.rt.block_on(self.engine.serve(&self.pki, engine_addr));
         let sock = self.dir.path().join("agent.sock");
         self.rt.block_on(self.agent.serve(&self.pki, &sock));
-        let mut cl = Cluster::new("node-a".into(), &[]);
+        let mut cl = Cluster::new("node-a".into(), &[], "envoy-gateway-system");
         cl.set_pods(pods, Instant::now());
         cl.set_policies(policies);
         let (batches, batch_rx) = mpsc::channel(4);

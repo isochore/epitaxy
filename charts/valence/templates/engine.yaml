@@ -151,6 +151,7 @@ spec:
         - --oci-repository={{ .Values.cbom.ociRepository }}
         - --cluster-name={{ .Values.clusterName }}
         - --trust-domain={{ .Values.trustDomain }}
+        - --envoy-gateway-namespace={{ .Values.envoyGatewayNamespace }}
         - --cbom-debounce={{ .Values.cbom.debounce }}
         - --ca-file=/etc/valence/tls/ca.crt
         {{- if .Values.cbom.registryCAConfigMap }}

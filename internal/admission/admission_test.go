@@ -566,7 +566,10 @@ func testDeliveryVolumes(t *testing.T, op client.Client) {
 	})
 	t.Run("Envoy pod of a target Gateway", func(t *testing.T) {
 		labels := map[string]string{"gateway.envoyproxy.io/owning-gateway-name": "gw", "gateway.envoyproxy.io/owning-gateway-namespace": appNS}
-		pod := mkPod(t, "gateways", "envoy", labels, nil, corev1.Container{Name: "envoy", Image: "envoy"}, corev1.Container{Name: "shutdown-manager", Image: "envoy"})
+		if other := mkPod(t, "gateways", "envoy", labels, nil); len(other.Spec.Volumes) != 0 {
+			t.Errorf("a pod outside the namespace of the policy got volumes: %+v", other.Spec.Volumes)
+		}
+		pod := mkPod(t, appNS, "envoy", labels, nil, corev1.Container{Name: "envoy", Image: "envoy"}, corev1.Container{Name: "shutdown-manager", Image: "envoy"})
 		csi(t, pod, "sds", appNS+"/edge", admission.SDSMountPath)
 		if pod.Labels[rollout.LabelCohort] != "" || len(pod.Spec.Containers[0].Env) != 0 {
 			t.Fatal("an Envoy pod gets no cohort label and no runtime variables; its cohort is the client address hash")

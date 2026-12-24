@@ -138,6 +138,26 @@ func TestExternalIssuers(t *testing.T) {
 	}
 }
 
+// Every component that selects the pods of a policy must use the same namespace.
+func TestEnvoyGatewayNamespace(t *testing.T) {
+	for name, want := range map[string]string{"minimal": "envoy-gateway-system", "every option": "gateways"} {
+		var got []string
+		for pod, s := range podTemplates(t, render(t, configs[name]...)) {
+			if slices.Contains(s.Containers[0].Args, "--envoy-gateway-namespace="+want) {
+				got = append(got, pod)
+			}
+		}
+		slices.Sort(got)
+		pods := []string{"valence-cbom-engine", "valence-operator", "valence-probe"}
+		if name == "every option" {
+			pods = append(pods, "valence-probe-deep")
+		}
+		if !slices.Equal(got, pods) {
+			t.Errorf("%s: %v have the namespace %s, want %v", name, got, want, pods)
+		}
+	}
+}
+
 func podPrivileges(s corev1.PodSpec) []string {
 	var out []string
 	add := func(on bool, format string, a ...any) {
@@ -331,6 +351,7 @@ func TestRejectedValues(t *testing.T) {
 		"latest":            {[]string{repo, "--set=image.tag=latest"}, "/image/tag"},
 		"unknown value":     {[]string{repo, "--set=operator.replica=3"}, "replica"},
 		"unknown gate":      {[]string{repo, "--set=featureGates.Nope=true"}, "Nope"},
+		"namespace list":    {[]string{repo, `--set=envoyGatewayNamespace=a\,b`}, "/envoyGatewayNamespace"},
 		"bad digest":        {[]string{repo, "--set=probe.digest=sha256:12"}, "/probe/digest"},
 		"another namespace": {[]string{repo, "--namespace=default"}, "valence-system"},
 	} {
