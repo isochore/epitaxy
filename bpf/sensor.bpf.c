@@ -109,6 +109,28 @@ struct {
 	__type(value, struct valence_quic_flow);
 } quic_flows SEC(".maps");
 
+/* The ports are one word: before kernel 6.9 a store of 2 bytes into a stack slot that held a pointer
+ * is an error without CAP_PERFMON. */
+struct vl_tuple { __u8 local_addr[16], remote_addr[16]; __u64 ports; };
+
+/* Connections whose ClientHello arrived on the listener, until a packet of the new socket takes the
+ * state. The server defers its accept, the client uses TCP Fast Open, or the last packet of the
+ * TCP handshake was lost. */
+struct {
+	__uint(type, BPF_MAP_TYPE_LRU_HASH);
+	__uint(max_entries, 8192);
+	__type(key, struct vl_tuple);
+	__type(value, struct valence_conn);
+} early_conns SEC(".maps");
+
+/* Always zero: the first value of an entry in early_conns is too large for the stack. */
+struct {
+	__uint(type, BPF_MAP_TYPE_ARRAY);
+	__uint(max_entries, 1);
+	__type(key, __u32);
+	__type(value, struct valence_conn);
+} zero_conn SEC(".maps");
+
 typedef struct __sk_buff *vl_ctx_t;
 #define VL_GLOBAL __attribute__((noinline))
 #define vl_load(ctx, off, to, n) bpf_skb_load_bytes(ctx, off, to, n)
@@ -214,6 +236,14 @@ static __always_inline __u32 vl_dir_bytes(const struct valence_dir_cursor *c)
 	return c->flags & VALENCE_CUR_SYNCED ? c->next_seq - c->isn : 0;
 }
 
+/* The identity of a connection in the records. On a listener, the cookie is not the one of the
+ * socket that the kernel makes later, so such a connection has one from its first segment. */
+static __always_inline __u64 vl_cookie(const struct valence_conn *conn, const struct vl_pkt *p)
+{
+	return conn->early ? 1ULL << 63 | (__u64)p->remote_port << 32 | conn->dir[VALENCE_DIR_C2S].isn
+			   : p->cookie;
+}
+
 /* Writes the pending summary. Returns 0 when it is in the ring buffer. */
 VL_GLOBAL int vl_emit(struct valence_conn *conn, struct vl_pkt *p)
 {
@@ -234,7 +264,7 @@ VL_GLOBAL int vl_emit(struct valence_conn *conn, struct vl_pkt *p)
 		return 1;
 	}
 	vl_hdr(&s->hdr, VALENCE_EV_CONN_SUMMARY, sizeof(*s));
-	s->sock_cookie = p->cookie;
+	s->sock_cookie = vl_cookie(conn, p);
 	s->cgroup_id = conn->cgroup_id;
 	s->start_ns = conn->start_ns;
 	s->outcome_ns = conn->outcome_ns;
@@ -286,7 +316,7 @@ VL_GLOBAL int vl_chunk(vl_ctx_t ctx, struct valence_conn *conn, struct vl_pkt *p
 		return 0;
 	}
 	vl_hdr(&ch->hdr, VALENCE_EV_CAPTURE_CHUNK, sizeof(*ch));
-	ch->sock_cookie = p->cookie;
+	ch->sock_cookie = vl_cookie(conn, p);
 	ch->stream_off = cur - vl_dir(conn, p->dir & 1)->isn;
 	ch->data_len = (__u16)n;
 	ch->dir = vl_swapped(conn) ? !(p->dir & 1) : p->dir & 1;
@@ -562,7 +592,8 @@ static __always_inline int vl_parse(struct __sk_buff *skb, struct vl_pkt *p, __u
 			return -1;
 		p->l4 = l4;
 		p->poff = l4 + (b[12] >> 4) * 4;
-		p->seq = bpf_ntohl(*(__u32 *)&b[4]);
+		/* A SYN takes one sequence number before its data. */
+		p->seq = bpf_ntohl(*(__u32 *)&b[4]) + (b[13] >> 1 & 1);
 	} else if (*proto == IPPROTO_UDP) {
 		if (bpf_skb_load_bytes(skb, l4, b, 8))
 			return -1;
@@ -581,7 +612,8 @@ static __always_inline int vl_parse(struct __sk_buff *skb, struct vl_pkt *p, __u
 	return 0;
 }
 
-enum { VL_MATCH_NONE, VL_MATCH_TLS, VL_MATCH_SSH };
+/* The kinds from VL_MATCH_TLS on start a connection. */
+enum { VL_MATCH_NONE, VL_MATCH_SERVER_HELLO, VL_MATCH_TLS, VL_MATCH_SSH };
 
 static __always_inline int vl_match(struct __sk_buff *skb, const struct vl_pkt *p)
 {
@@ -594,10 +626,12 @@ static __always_inline int vl_match(struct __sk_buff *skb, const struct vl_pkt *
 	} else if (plen < 6 || bpf_skb_load_bytes(skb, p->poff, b, 6)) {
 		return VL_MATCH_NONE;
 	}
-	if (b[0] == 0x16 && b[1] == 3 && b[2] <= 4 && b[5] == 1) {
+	if (b[0] == 0x16 && b[1] == 3 && b[2] <= 4 && (b[5] == 1 || b[5] == 2)) {
 		__u16 rlen = (__u16)(b[3] << 8 | b[4]);
 
-		return rlen >= 1 && rlen <= 16384 ? VL_MATCH_TLS : VL_MATCH_NONE;
+		if (rlen < 1 || rlen > 16384)
+			return VL_MATCH_NONE;
+		return b[5] == 1 ? VL_MATCH_TLS : VL_MATCH_SERVER_HELLO;
 	}
 	if (b[0] == 'S' && b[1] == 'S' && b[2] == 'H' && b[3] == '-' && b[4] == '2' && b[5] == '.' &&
 	    b[6] == '0' && b[7] == '-')
@@ -676,7 +710,7 @@ VL_GLOBAL int vl_guard_skb(vl_ctx_t skb, struct valence_conn *conn, struct vl_pk
 	if (conn->dir[VALENCE_DIR_C2S].flags & VALENCE_CUR_SYNCED)
 		return 1;
 	kind = vl_match(skb, p);
-	if (kind == VL_MATCH_NONE)
+	if (kind < VL_MATCH_TLS)
 		return 0;
 	if (kind == VL_MATCH_SSH && conn->guard == VALENCE_GUARD_SEARCH)
 		conn->transport = VALENCE_TR_SSH;
@@ -754,6 +788,61 @@ static __always_inline int vl_joins_multipath(struct __sk_buff *skb, struct vl_p
 	return r == 2;
 }
 
+static __always_inline void vl_tuple(struct vl_tuple *t, const struct vl_pkt *p)
+{
+	__builtin_memcpy(t->local_addr, p->local_addr, 16);
+	__builtin_memcpy(t->remote_addr, p->remote_addr, 16);
+	t->ports = (__u64)p->local_port << 16 | p->remote_port;
+}
+
+/* Starts the tracking of a ClientHello on a listener. The sockets of a strict cgroup have their
+ * state from sock_ops. */
+static __always_inline void vl_early(struct __sk_buff *skb, struct vl_pkt *p)
+{
+	__u64 cg = bpf_skb_cgroup_id(skb);
+	struct valence_conn *conn;
+	struct vl_tuple t;
+	__u32 zero = 0;
+
+	if (bpf_map_lookup_elem(&cgroup_skip, &cg) || bpf_map_lookup_elem(&strict_cgroups, &cg))
+		return;
+	conn = bpf_map_lookup_elem(&zero_conn, &zero);
+	if (!conn)
+		return;
+	vl_tuple(&t, p);
+	bpf_map_update_elem(&early_conns, &t, conn, BPF_ANY);
+	conn = bpf_map_lookup_elem(&early_conns, &t);
+	if (!conn)
+		return;
+	conn->cgroup_id = cg;
+	conn->start_ns = bpf_ktime_get_ns();
+	conn->sh.need = 4;
+	conn->transport = VALENCE_TR_TCP_TLS;
+	conn->role = VALENCE_ROLE_SERVER;
+	conn->early = 1;
+	conn->state = VALENCE_ST_HANDSHAKE;
+	vl_conn_skb(skb, conn, p);
+}
+
+/* Moves the state of vl_early() to the new socket. */
+static __always_inline struct valence_conn *vl_adopt(struct bpf_sock *sk, const struct vl_pkt *p)
+{
+	struct valence_conn *early, *conn;
+	struct vl_tuple t;
+
+	vl_tuple(&t, p);
+	early = bpf_map_lookup_elem(&early_conns, &t);
+	if (!early)
+		return 0;
+	conn = bpf_sk_storage_get(&conn_store, sk, early, BPF_SK_STORAGE_GET_F_CREATE);
+	if (!conn)
+		conn = bpf_sk_storage_get(&conn_store, sk, 0, 0);
+	if (!conn)
+		vl_cnt(VALENCE_CNT_STORAGE_CREATE_FAILED);
+	bpf_map_delete_elem(&early_conns, &t);
+	return conn;
+}
+
 /* A packet on a listener. Returns the cgroup_skb verdict. The last packet of the TCP handshake
  * arrives here before the kernel creates the new socket, so the new socket gets the present value. */
 static __always_inline int vl_listener(struct __sk_buff *skb, struct bpf_sock *sk, struct vl_pkt *p)
@@ -821,9 +910,11 @@ static __always_inline int vl_skb(struct __sk_buff *skb, __u8 egress)
 		int kind;
 
 		if (sk->state == BPF_TCP_LISTEN) {
+			if (egress)
+				return 1;
 			if (p.poff < p.len && vl_match(skb, &p) == VL_MATCH_TLS)
-				vl_cnt(VALENCE_CNT_MISSED_ON_LISTENER);
-			return egress || vl_listener(skb, sk, &p);
+				vl_early(skb, &p);
+			return vl_listener(skb, sk, &p);
 		}
 		if (p.poff >= p.len)
 			return 1;
@@ -836,8 +927,17 @@ static __always_inline int vl_skb(struct __sk_buff *skb, __u8 egress)
 			return 1;
 		lost = vl_head_lost(tp, &p);
 		kind = vl_match(skb, &p);
-		if (!lost && kind == VL_MATCH_NONE)
+		if (!lost && kind < VL_MATCH_TLS) {
+			conn = vl_adopt(sk, &p);
+			if (conn)
+				goto tracked;
+			/* early_conns lost the entry. After a FIN of the client, the state is gone
+			 * because the connection has its report. */
+			if (egress && kind == VL_MATCH_SERVER_HELLO &&
+			    (sk->state == BPF_TCP_ESTABLISHED || sk->state == BPF_TCP_SYN_RECV))
+				vl_cnt(VALENCE_CNT_MISSED_ON_LISTENER);
 			return 1;
+		}
 		conn = bpf_sk_storage_get(&conn_store, sk, 0, BPF_SK_STORAGE_GET_F_CREATE);
 		/* The create fails when the hook of the other direction was faster. */
 		if (!conn)
@@ -857,6 +957,7 @@ static __always_inline int vl_skb(struct __sk_buff *skb, __u8 egress)
 		}
 		vl_init(conn, &p, kind, cg, tp->snd_nxt);
 	}
+tracked:
 	p.mss = tp->mss_cache;
 	if (conn->guard && vl_head_lost(tp, &p)) {
 		vl_emit_head_lost(conn, &p);

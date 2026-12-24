@@ -10,6 +10,7 @@
 
 #![allow(unsafe_code)]
 
+use libbpf_rs::{MapCore, MapHandle};
 use probe::abi::{self, ConnSummary, Counter, Flag, Outcome};
 use probe::{Counters, Event, Events, Options, Probe};
 use rustls::crypto::{CryptoProvider, SupportedKxGroup, aws_lc_rs as aws};
@@ -1791,60 +1792,115 @@ fn guard_self_test(env: &mut Env) -> T {
     Ok(())
 }
 
-fn missed_on_listener(env: &mut Env) -> T {
+/// The ClientHello arrives on the listener when the server defers its accept, and when the client
+/// uses TCP Fast Open. A later segment of it arrives on the new socket.
+fn hello_on_listener(env: &mut Env) -> T {
     let before = env.counters();
-    let p = port();
-    let srv = in_ns(NS_S, move || {
-        let l = TcpListener::bind(sa(ADDR_S, p)).expect("bind");
-        let q: libc::c_int = 8;
-        // SAFETY: setsockopt with an int value.
-        unsafe {
-            libc::setsockopt(
-                l.as_raw_fd(),
-                libc::IPPROTO_TCP,
-                libc::TCP_FASTOPEN,
-                (&q as *const libc::c_int).cast(),
-                4,
-            )
-        };
-        l
-    })
-    .join()
-    .expect("listen");
-    let acc = in_ns(NS_S, move || {
-        let (mut s, _) = srv.accept().expect("accept");
-        let mut b = [0u8; 400];
-        let _ = s.read(&mut b);
-    });
-    in_ns(NS_C, move || {
-        let hello = [&[0x16u8, 3, 1, 1, 0x2c, 1, 0, 1, 0x28][..], &[0xab; 0x128]].concat();
-        // SAFETY: a plain socket and sendto with MSG_FASTOPEN; every pointer is valid for the call.
-        unsafe {
-            let fd = libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0);
-            let mut a: libc::sockaddr_in = std::mem::zeroed();
-            a.sin_family = libc::AF_INET as u16;
-            a.sin_port = p.to_be();
-            a.sin_addr.s_addr = u32::from_ne_bytes([10, 231, 0, 1]);
-            libc::sendto(
-                fd,
-                hello.as_ptr().cast(),
-                hello.len(),
-                libc::MSG_FASTOPEN,
-                (&a as *const libc::sockaddr_in).cast(),
-                size_of::<libc::sockaddr_in>() as u32,
-            );
-            libc::close(fd);
+    for fast_open in [false, true] {
+        for cuts in [&[][..], &[300]] {
+            let p = port();
+            let l = listen(NS_S, ADDR_S, p);
+            let (option, value) = if fast_open {
+                (libc::TCP_FASTOPEN, 8)
+            } else {
+                (libc::TCP_DEFER_ACCEPT, 5)
+            };
+            tcp_option(l.as_raw_fd(), option, value);
+            let scfg = server_cfg(env, &[], false);
+            let ccfg = client_cfg(env, &[], "ca.pem", None);
+            let srv = in_ns(NS_S, move || serve_tls(l.accept().expect("accept").0, scfg));
+            let cli = in_ns(NS_C, move || {
+                let s = if fast_open {
+                    connect_with_data(p)
+                } else {
+                    TcpStream::connect(sa(ADDR_S, p)).expect("connect")
+                };
+                client_tls(s, ccfg, cuts)
+            });
+            let (c, s) = (cli.join().expect("client"), srv.join().expect("server"));
+            check!(c.err.is_none() && s.err.is_none());
+            expect_pair(env, p, &OK13)?;
+            let (c, s) = env.pair(p)?;
+            // The first segment was on the listener.
+            check!(s.sock_cookie >> 63 == 1);
+            for dir in [0, 1] {
+                eq!(
+                    env.chunks(s.sock_cookie, dir),
+                    env.chunks(c.sock_cookie, dir)
+                );
+            }
         }
-    })
-    .join()
-    .expect("tfo client");
-    acc.join().expect("accept thread");
-    env.poll();
+    }
+    eq!(
+        env.counters().get(Counter::VALENCE_CNT_MISSED_ON_LISTENER),
+        before.get(Counter::VALENCE_CNT_MISSED_ON_LISTENER)
+    );
+
+    // Too many connections at the same time push the state out of the map.
+    let p = port();
+    let l = listen(NS_S, ADDR_S, p);
+    tcp_option(l.as_raw_fd(), libc::TCP_DEFER_ACCEPT, 5);
+    let (scfg, ccfg) = (
+        server_cfg(env, &[], false),
+        client_cfg(env, &[], "ca.pem", None),
+    );
+    let map = format!("{PINS}/maps/abi-{}/early_conns", abi::VERSION);
+    let map = MapHandle::from_pinned_path(map).expect("early_conns");
+    let srv = in_ns(NS_S, move || {
+        let s = l.accept().expect("accept").0;
+        for k in map.keys().collect::<Vec<_>>() {
+            map.delete(&k).expect("delete");
+        }
+        serve_tls(s, scfg)
+    });
+    let cli = in_ns(NS_C, move || {
+        client_tls(
+            TcpStream::connect(sa(ADDR_S, p)).expect("connect"),
+            ccfg,
+            &[],
+        )
+    });
+    let (c, s) = (cli.join().expect("client"), srv.join().expect("server"));
+    check!(c.err.is_none() && s.err.is_none());
     eq!(
         env.counters().get(Counter::VALENCE_CNT_MISSED_ON_LISTENER),
         before.get(Counter::VALENCE_CNT_MISSED_ON_LISTENER) + 1
     );
     Ok(())
+}
+
+fn tcp_option(fd: i32, option: libc::c_int, value: libc::c_int) {
+    // SAFETY: setsockopt with an int value.
+    let r = unsafe {
+        libc::setsockopt(
+            fd,
+            libc::IPPROTO_TCP,
+            option,
+            (&raw const value).cast(),
+            size_of::<libc::c_int>() as u32,
+        )
+    };
+    assert_eq!(r, 0, "setsockopt: {}", io::Error::last_os_error());
+}
+
+/// A socket that sends its SYN with the first data.
+fn connect_with_data(p: u16) -> TcpStream {
+    // SAFETY: a new socket, and connect with a valid address.
+    unsafe {
+        let s = TcpStream::from_raw_fd(libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0));
+        tcp_option(s.as_raw_fd(), libc::TCP_FASTOPEN_CONNECT, 1);
+        let mut a: libc::sockaddr_in = std::mem::zeroed();
+        a.sin_family = libc::AF_INET as u16;
+        a.sin_port = p.to_be();
+        a.sin_addr.s_addr = u32::from_ne_bytes([10, 231, 0, 1]);
+        let r = libc::connect(
+            s.as_raw_fd(),
+            (&raw const a).cast(),
+            size_of::<libc::sockaddr_in>() as u32,
+        );
+        assert_eq!(r, 0, "connect: {}", io::Error::last_os_error());
+        s
+    }
 }
 
 /// A plaintext exchange, then TLS on the same connection. `c` and `s` are the
@@ -2210,7 +2266,7 @@ fn main() {
         ("guard/half_closed", guard_half_closed),
         ("guard/multipath", guard_multipath),
         ("guard/plaintext", guard_plaintext),
-        ("counters/missed_on_listener", missed_on_listener),
+        ("tcp/hello_on_listener", hello_on_listener),
         ("tls13/starttls_preamble", starttls_preamble),
         ("ssh/capture", ssh_capture),
         ("quic/sampling", quic_sampling),

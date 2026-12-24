@@ -345,18 +345,9 @@ fn netem_tls(n: &Node, s: &Server) -> T {
         fail += f;
     }
     check!(fail == 0, "{fail} of {} handshakes failed", ok + fail);
-    // A ClientHello that completes the TCP handshake reaches only the listener. The probe counts
-    // it as lost, once per copy.
-    let missed = || -> u64 {
-        let b = n.rig.batches();
-        b.iter()
-            .filter_map(|b| b.counters)
-            .map(|c| c.lost_handshakes)
-            .sum()
-    };
     let seen = |f: &[FlowCryptoSummary]| sum(f, |f| handshakes(f) + f.outcome_unknown_count);
     until("every connection", rig::WAIT, || {
-        (seen(&n.server_flows(s)) + missed() >= ok).then_some(())
+        (seen(&n.server_flows(s)) >= ok).then_some(())
     })?;
     let f = n.server_flows(s);
     let good = sum(&f, |f| f.handshake_success_count);
