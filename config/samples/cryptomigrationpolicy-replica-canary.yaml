@@ -18,11 +18,11 @@ spec:
     # The signer valence.yukiku.me/workload issues the pod certificates from these issuers.
     pqcIssuerRef:
       name: mldsa44-ca
-      kind: Issuer
+      kind: ClusterIssuer
       group: cert-manager.io
     classicalFallbackIssuerRef:
       name: ecdsa-p256-ca
-      kind: Issuer
+      kind: ClusterIssuer
       group: cert-manager.io
   rolloutStrategy:
     executionMode: ReplicaCanary
