@@ -53,6 +53,7 @@ struct vl_pkt {
 	__u64 cookie;
 	__u8 local_addr[16], remote_addr[16];
 	__u32 seq VL_SLOT, end VL_SLOT;  /* TCP sequence range of the payload */
+	__u32 l4 VL_SLOT;                /* offset of the TCP header */
 	__u32 poff VL_SLOT, len VL_SLOT; /* payload offset and skb->len */
 	__u32 off VL_SLOT;               /* cursor offset in the skb */
 	__u32 stop_seq VL_SLOT;          /* start of the record that stops the capture */

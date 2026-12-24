@@ -154,6 +154,8 @@ A socket from before the minimum has no entry. It gets its storage from a Client
 | `OFF` | The guard accepted the ServerHello, or the first bytes were an SSH banner | The usual rules apply |
 
 - A HelloRetryRequest keeps the state `TLS`. A fatal alert from the server ends the guard.
+- A Multipath TCP server can send one stream in parts over several TCP connections, and each has its own `sock`. Ingress therefore drops each SYN with the option `MP_JOIN` on a strict listener. With the default `ip mptcp` limits, a server does not open such a connection itself.
+- The user timeout of a blocked Multipath TCP connection ends only the TCP connection below it. The socket of the application waits for its own timeout and receives no data.
 - The search has no byte limit. A client can request as much text as it wants before STARTTLS.
 - The search tests the start of a segment and not each byte. A test of each byte costs too much for plaintext servers. This is the reason for the limit of STARTTLS.
 - A strict connection without a ClientHello and without a ServerHello gives no event at its end. Otherwise each health check would be a failed handshake.

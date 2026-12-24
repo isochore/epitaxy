@@ -1409,10 +1409,14 @@ fn setopt(s: &impl AsRawFd, level: libc::c_int, name: libc::c_int, v: libc::c_in
 }
 
 /// A client socket with options that must be set before connect.
-fn connect_with(port: u16, opts: &[(libc::c_int, libc::c_int, libc::c_int)]) -> TcpStream {
+fn connect_with(
+    protocol: libc::c_int,
+    port: u16,
+    opts: &[(libc::c_int, libc::c_int, libc::c_int)],
+) -> TcpStream {
     // SAFETY: a new socket, and connect with a valid address.
     unsafe {
-        let s = TcpStream::from_raw_fd(libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0));
+        let s = TcpStream::from_raw_fd(libc::socket(libc::AF_INET, libc::SOCK_STREAM, protocol));
         for &(level, name, v) in opts {
             setopt(&s, level, name, v);
         }
@@ -1520,7 +1524,7 @@ fn shaped_pair(
         serve_tls(s, scfg)
     });
     let cli = in_ns(NS_C, move || {
-        let mut s = connect_with(p, &shape.opts);
+        let mut s = connect_with(0, p, &shape.opts);
         s.read_exact(&mut vec![0; 11 * text]).expect("read text");
         client_tls(s, ccfg, &shape.cuts)
     });
@@ -1640,6 +1644,104 @@ fn guard_half_closed(env: &mut Env) -> T {
         );
         Ok(())
     })
+}
+
+fn listen_mptcp(p: u16) -> Option<TcpListener> {
+    in_ns(NS_S, move || {
+        // SAFETY: a new socket, and bind with a valid address.
+        unsafe {
+            let fd = libc::socket(libc::AF_INET, libc::SOCK_STREAM, libc::IPPROTO_MPTCP);
+            if fd < 0 {
+                return None;
+            }
+            let l = TcpListener::from_raw_fd(fd);
+            let mut a: libc::sockaddr_in = std::mem::zeroed();
+            a.sin_family = libc::AF_INET as u16;
+            a.sin_port = p.to_be();
+            let r = libc::bind(
+                fd,
+                (&raw const a).cast(),
+                size_of::<libc::sockaddr_in>() as u32,
+            );
+            assert_eq!(r, 0, "bind: {}", io::Error::last_os_error());
+            assert_eq!(libc::listen(fd, 8), 0);
+            Some(l)
+        }
+    })
+    .join()
+    .expect("listen thread")
+}
+
+/// Multipath TCP can send parts of one TLS stream over several TCP connections. The guard follows one,
+/// so a strict server gets no second one.
+fn guard_multipath(env: &mut Env) -> T {
+    for cmd in [
+        format!("ip -n {NS_C} addr add 10.231.0.3/24 dev {IF_C}"),
+        format!("ip -n {NS_S} mptcp limits set subflow 2"),
+        format!("ip -n {NS_C} mptcp limits set subflow 2"),
+        format!("ip -n {NS_C} mptcp endpoint add 10.231.0.2 dev {IF_C} subflow backup"),
+        format!("ip -n {NS_C} mptcp endpoint add 10.231.0.3 dev {IF_C} subflow"),
+    ] {
+        if let Err(e) = sh(&cmd) {
+            println!("     skipped: {e}");
+            return Ok(());
+        }
+    }
+    let mut run = |env: &mut Env, groups: &[&'static dyn SupportedKxGroup]| {
+        let p = port();
+        let l = listen_mptcp(p).ok_or("no MPTCP listener")?;
+        let (scfg, ccfg) = (
+            server_cfg(env, &[], false),
+            client_cfg(env, groups, "ca.pem", None),
+        );
+        let srv = in_ns(NS_S, move || {
+            let (mut s, _) = l.accept().expect("accept");
+            s.read_exact(&mut [0; 2]).expect("read text");
+            s.write_all(b"ok").expect("write text");
+            serve_tls(s, scfg)
+        });
+        let cli = in_ns(NS_C, move || {
+            let mut s = connect_with(libc::IPPROTO_MPTCP, p, &[]);
+            // The client adds TCP connections after the first data.
+            s.write_all(b"go").expect("write text");
+            s.read_exact(&mut [0; 2]).expect("read text");
+            thread::sleep(Duration::from_millis(500));
+            let o = Command::new("ss")
+                .args([
+                    "-Htn",
+                    "state",
+                    "established",
+                    "dport",
+                    "=",
+                    &format!(":{p}"),
+                ])
+                .output()
+                .expect("ss");
+            let subflows = String::from_utf8_lossy(&o.stdout).lines().count();
+            (client_tls(s, ccfg, &[]), subflows)
+        });
+        let (c, subflows) = cli.join().expect("client");
+        let s = srv.join().expect("server");
+        println!(
+            "     {subflows} subflows, client {:?}, server {:?}, server read {} bytes",
+            c.err, s.err, s.app_bytes
+        );
+        Ok::<_, String>((subflows, c.err.is_none(), s.app_bytes))
+    };
+    let res = (|| {
+        eq!(run(env, &[])?.0, 2);
+        strict(env, |env| {
+            let (subflows, ok, bytes) = run(env, &[aws::kx_group::X25519])?;
+            eq!((subflows, ok, bytes), (1, false, 0));
+            let (subflows, ok, _) = run(env, &[])?;
+            eq!((subflows, ok), (1, true));
+            Ok(())
+        })
+    })();
+    let _ = sh(&format!(
+        "ip -n {NS_C} mptcp endpoint flush; ip -n {NS_C} addr del 10.231.0.3/24 dev {IF_C}"
+    ));
+    res
 }
 
 /// A strict server that does not speak TLS is not affected and causes no event.
@@ -2101,6 +2203,7 @@ fn main() {
         ("guard/client_shapes", guard_client_shapes),
         ("guard/reordered", guard_reordered),
         ("guard/half_closed", guard_half_closed),
+        ("guard/multipath", guard_multipath),
         ("guard/plaintext", guard_plaintext),
         ("counters/missed_on_listener", missed_on_listener),
         ("tls13/starttls_preamble", starttls_preamble),

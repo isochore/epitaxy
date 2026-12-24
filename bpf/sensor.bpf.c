@@ -554,6 +554,7 @@ static __always_inline int vl_parse(struct __sk_buff *skb, struct vl_pkt *p, __u
 	if (*proto == IPPROTO_TCP) {
 		if (bpf_skb_load_bytes(skb, l4, b, 20) || (b[12] >> 4) < 5)
 			return -1;
+		p->l4 = l4;
 		p->poff = l4 + (b[12] >> 4) * 4;
 		p->seq = bpf_ntohl(*(__u32 *)&b[4]);
 	} else if (*proto == IPPROTO_UDP) {
@@ -712,9 +713,44 @@ static __always_inline void vl_emit_head_lost(struct valence_conn *conn, struct 
 	conn->head_lost = 0;
 }
 
-/* A packet on a listener. The last packet of the TCP handshake arrives here before the kernel
- * creates the new socket, so the new socket gets the present value. */
-static __always_inline void vl_listener(struct __sk_buff *skb, struct bpf_sock *sk)
+/* Reads the TCP option at p->off, or the first one. Returns 0 when options follow, 1 at the end and
+ * 2 for a request to add this connection to a Multipath TCP connection (RFC 8684, section 3.2). */
+VL_GLOBAL int vl_tcp_option(vl_ctx_t ctx, struct vl_pkt *p)
+{
+	__u8 b[4] = {};
+	__u32 off;
+
+	if (!p)
+		return 1;
+	off = p->off ? p->off : p->l4 + 20;
+	if (off >= p->poff || bpf_skb_load_bytes(ctx, off, b, 1) || !b[0])
+		return 1;
+	if (b[0] == 1) {
+		p->off = off + 1;
+		return 0;
+	}
+	if (p->poff - off < 3 || bpf_skb_load_bytes(ctx, off, b, 3) || b[1] < 2)
+		return 1;
+	p->off = off + b[1];
+	return b[0] == 30 && b[2] >> 4 == 1 ? 2 : 0;
+}
+
+static __always_inline int vl_joins_multipath(struct __sk_buff *skb, struct vl_pkt *p)
+{
+	int i, r = 0;
+
+#pragma unroll
+	for (i = 0; i < 40; i++) {
+		r = vl_tcp_option(skb, p);
+		if (r)
+			break;
+	}
+	return r == 2;
+}
+
+/* A packet on a listener. Returns the cgroup_skb verdict. The last packet of the TCP handshake
+ * arrives here before the kernel creates the new socket, so the new socket gets the present value. */
+static __always_inline int vl_listener(struct __sk_buff *skb, struct bpf_sock *sk, struct vl_pkt *p)
 {
 	__u64 cg = bpf_skb_cgroup_id(skb);
 	struct valence_strict *min = bpf_map_lookup_elem(&strict_cgroups, &cg);
@@ -722,15 +758,18 @@ static __always_inline void vl_listener(struct __sk_buff *skb, struct bpf_sock *
 
 	if (!min || bpf_map_lookup_elem(&cgroup_skip, &cg)) {
 		bpf_sk_storage_delete(&strict_socks, sk);
-		return;
+		return 1;
 	}
 	ss = bpf_sk_storage_get(&strict_socks, sk, 0, BPF_SK_STORAGE_GET_F_CREATE);
 	if (!ss) {
 		vl_cnt(VALENCE_CNT_STORAGE_CREATE_FAILED);
-		return;
+		return 1;
 	}
 	ss->min = *min;
 	ss->cgroup_id = cg;
+	/* The server could send its ServerHello in parts over several connections, and the guard
+	 * reads one. The first connection continues alone. */
+	return !vl_joins_multipath(skb, p);
 }
 
 static __always_inline int vl_skb(struct __sk_buff *skb, __u8 egress)
@@ -776,11 +815,9 @@ static __always_inline int vl_skb(struct __sk_buff *skb, __u8 egress)
 		int kind;
 
 		if (sk->state == BPF_TCP_LISTEN) {
-			if (!egress)
-				vl_listener(skb, sk);
 			if (p.poff < p.len)
 				vl_cnt(VALENCE_CNT_MISSED_ON_LISTENER);
-			return 1;
+			return egress || vl_listener(skb, sk, &p);
 		}
 		if (p.poff >= p.len)
 			return 1;
