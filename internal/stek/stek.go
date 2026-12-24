@@ -115,12 +115,12 @@ func Load(ctx context.Context, c client.Reader, namespace, name string) (*agilit
 }
 
 // Store writes the ring with server-side apply.
-func Store(ctx context.Context, c client.Client, namespace, name string, ring *agilityv1.EpochStekRing, labels map[string]string) error {
+func Store(ctx context.Context, c client.Client, namespace, name string, ring *agilityv1.EpochStekRing) error {
 	b, err := protojson.Marshal(ring)
 	if err != nil {
 		return fmt.Errorf("encode STEK ring: %w", err)
 	}
-	s := corev1ac.Secret(name, namespace).WithLabels(labels).WithType(corev1.SecretTypeOpaque).WithData(map[string][]byte{dataKey: b})
+	s := corev1ac.Secret(name, namespace).WithType(corev1.SecretTypeOpaque).WithData(map[string][]byte{dataKey: b})
 	if err := c.Apply(ctx, s, client.FieldOwner("valence-operator"), client.ForceOwnership); err != nil {
 		return fmt.Errorf("store STEK Secret %s/%s: %w", namespace, name, err)
 	}

@@ -501,7 +501,7 @@ func (r *Reconciler) stekRing(ctx context.Context, p *v1alpha1.CryptoMigrationPo
 		}
 	}
 	if next != ring {
-		if err := stek.Store(ctx, r.Client, systemNamespace, name, next, map[string]string{"valence.yukiku.me/policy": p.Namespace + "." + p.Name}); err != nil {
+		if err := stek.Store(ctx, r.Client, systemNamespace, name, next); err != nil {
 			return nil, err
 		}
 	}

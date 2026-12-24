@@ -24,7 +24,6 @@ Do not change these keys.
 | `valence.yukiku.me/canary-of` | label | operator | canary Deployment pods | The name of the target Deployment. |
 | `valence.yukiku.me/replica-move` | annotation | operator | canary Deployment | `<from>/<total>`: the replicas of the target before the last move, and the sum of both Deployments. |
 | `valence.yukiku.me/restartedAt` | annotation | operator | pod template | A key that changes when the operator restarts the pods. |
-| `valence.yukiku.me/policy` | label | operator | session ticket key Secret | `<namespace>.<name>` of the policy. |
 | `valence.yukiku.me/policy` | annotation | operator | `CertificateRequest` | `<namespace>/<name>` of the policy. |
 | `valence.yukiku.me/slot` | annotation | operator | `CertificateRequest` | The credential slot. |
 | `valence.yukiku.me/slot` | label | operator | `ClusterTrustBundle` | The credential slot. |
