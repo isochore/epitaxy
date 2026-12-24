@@ -11,23 +11,49 @@ Two consequences follow, and they have different deadlines.
 - **Signatures** have more time. A forged certificate needs a quantum computer at the time of the connection.
 
 The standard answers exist. TLS 1.3 has hybrid groups such as `X25519MLKEM768`, which combine an elliptic curve with ML-KEM.
-Certificates can use ML-DSA. The difficult part is the migration of a running cluster:
+Certificates can use ML-DSA.
 
-- You do not know which workloads negotiate which algorithms, because libraries, proxies and clients decide it at run time.
-- A larger ClientHello or an ML-DSA certificate can fail in a middlebox, with an old client, or on a path with a small MTU.
-- A client that supports no post-quantum group loses its connection when a server requires one.
-- After the migration, a changed image or configuration can go back to a classical group, and nothing reports it.
+Upgrades do most of the work for the key exchange. Current releases of Go, OpenSSL, rustls, nginx, HAProxy, Envoy and the JDK negotiate the hybrid group with their default settings. The [interoperability tables](reference/interoperability.md) show the result of each pair. When your clients and servers are current and nobody set a group list, you need no canary for this step.
+
+These parts stay open after the upgrades:
+
+- Old clients and explicit group lists keep connections classical. The server accepts them without an error, so you do not know which ones they are.
+- No default refuses a classical client. A client that supports no post-quantum group loses its connection when a server requires one, so you must find these clients first.
+- No default changes a certificate. An ML-DSA certificate is larger, and an old client cannot verify it.
+- A changed image or configuration can go back to a classical group, and nothing reports it.
 
 ## What Valence does
 
-Valence works in four steps on each workload. You decide how far each workload goes.
+Valence shows who still needs classical TLS, and enforces post-quantum TLS when the observed traffic permits it.
+It works in four steps on each workload. You decide how far each workload goes.
 
-1. **Observe.** An eBPF sensor on each node reads the plaintext part of TLS, QUIC and SSH handshakes. It does not terminate or change a connection. See [Sensor](concepts/sensor.md).
+1. **Observe.** An eBPF sensor on each node reads the plaintext part of TLS, QUIC and SSH handshakes, and names the callers of each workload. It does not terminate or change a connection. See [Sensor](concepts/sensor.md).
 2. **Record.** An inventory service writes a cryptography bill of materials (CBOM) in CycloneDX 1.7 format for each workload. It signs the document and stores it in your OCI registry. See [Live CBOM](concepts/live-cbom.md).
 3. **Migrate.** A `CryptoMigrationPolicy` moves a Gateway listener, a Gateway backend or a Deployment to hybrid key exchange, and optionally to ML-DSA certificates, in canary steps. A circuit breaker compares the canary with the baseline and rolls back. See [Rollout](concepts/rollout.md) and [Circuit breaker](concepts/circuit-breaker.md).
-4. **Hold.** Valence reports a connection that becomes weaker than before, and can reject classical handshakes. It denies new uses of an algorithm after a date that you set. See [Sunset rules](guides/sunset-rules.md).
+4. **Enforce.** A policy can reject classical handshakes, in Envoy or in the kernel. Before that, it waits for 24 hours in which each caller offered a hybrid group. See [Callers that cannot use a hybrid group](concepts/rollout.md#callers-that-cannot-use-a-hybrid-group). Valence also reports a connection that becomes weaker than before, and denies new uses of an algorithm after a date that you set. See [Sunset rules](guides/sunset-rules.md).
 
 You can use steps 1 and 2 without a policy. They change nothing in your workloads.
+
+## Service meshes
+
+Valence needs no service mesh. The sensor reads the handshakes in the kernel, and a policy changes an Envoy Gateway listener or a Deployment.
+
+| Your cluster has | Inventory | Policies |
+| :--- | :--- | :--- |
+| No mesh | All TLS, QUIC and SSH handshakes of the pods | Envoy Gateway v1.10 and Deployments |
+| Istio Ambient | The tunnel of ztunnel appears at the pod that it carries, with the type `HBONE`. TLS inside the tunnel is a separate connection | The same. A policy does not configure ztunnel, so its handshakes are no evidence for a rollout |
+| A sidecar mesh, for example Istio sidecars or Linkerd | The handshakes of the sidecar appear as those of its pod | Do not select pods whose sidecar terminates TLS. A policy configures the application and not the sidecar, so it would measure the wrong process |
+| Cilium with WireGuard | The edge between two nodes has the tunnel type `WireGuard` | The same as without a mesh |
+
+The end-to-end tests cover Istio Ambient. Sidecar meshes are not tested.
+To change the groups of a mesh, use the settings of the mesh. The inventory shows you the callers first.
+
+## Security level of the groups
+
+`X25519MLKEM768` and `SecP256r1MLKEM768`, the default of `preferredTlsGroups`, use ML-KEM-768. This is NIST category 3.
+CNSA 2.0, the algorithm suite for US national security systems, requires ML-KEM-1024 and ML-DSA-87. The defaults do not meet it.
+For this level, set `preferredTlsGroups` to `SecP384r1MLKEM1024` or `MLKEM1024`, and `targetSignatureAlgorithm` to `ML-DSA-87`. Envoy offers only `MLKEM1024` of the two groups. Fewer clients support these groups, and the [interoperability tables](reference/interoperability.md#features-as-a-client) show which ones.
+The connections between the components of Valence always use `X25519MLKEM768`.
 
 ## What Valence does not do
 

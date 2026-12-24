@@ -3,8 +3,8 @@
 [![CI](https://github.com/isoyuki/valence/actions/workflows/ci.yaml/badge.svg?branch=main)](https://github.com/isoyuki/valence/actions/workflows/ci.yaml)
 [![e2e](https://github.com/isoyuki/valence/actions/workflows/e2e.yaml/badge.svg?branch=main)](https://github.com/isoyuki/valence/actions/workflows/e2e.yaml)
 
-**Post-quantum migration for the TLS of Kubernetes workloads.**
-Valence shows which cryptography your workloads use now, moves them to post-quantum algorithms in canary steps, and rolls back when clients fail.
+**Find the clients that still need classical TLS, and enforce post-quantum TLS on Kubernetes when none is left.**
+Valence shows which clients of each workload still use classical key exchange. A policy can then refuse classical handshakes, after 24 hours in which every client offered a post-quantum group. Valence also moves servers to ML-DSA certificates in canary steps, and rolls back when clients fail.
 
 [Quickstart](docs/getting-started/quickstart.md) · [Documentation](docs/README.md) · [Architecture](docs/concepts/architecture.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
@@ -13,27 +13,50 @@ Valence shows which cryptography your workloads use now, moves them to post-quan
 
 ## Why Valence
 
-While TLS 1.3 has support for quantum-safe key exchange, such as the hybrid group `X25519MLKEM768`, the migration of a running cluster is still difficult:
+While TLS 1.3 has support for quantum-safe key exchange, and current releases of Go, OpenSSL, Envoy and the JDK [negotiate the hybrid group `X25519MLKEM768` by default](docs/reference/interoperability.md), an upgrade doesn't finish the migration:
 
-- You don't know which algorithms your workloads negotiate, because libraries, proxies and clients decide it at run time.
-- A larger handshake can fail in a middlebox, with an old client or on a path with a small MTU.
-- After the migration, a new image or configuration can go back to a classical algorithm, and nothing reports it.
+- Old clients and explicit group lists keep connections classical. The server falls back without an error, so you don't see which connection it is or who opened it.
+- No default refuses a classical client. Before you turn classical groups off, you must know who still needs them.
+- No default changes a certificate. Many clients can't verify ML-DSA yet, so a server needs a gradual change and a fast way back.
+- A new image or configuration can select a classical group again, and nothing reports it.
 
-The [overview](docs/overview.md) describes the problem and the limits of Valence in more detail.
+Valence starts where the defaults stop. The [overview](docs/overview.md) describes the problem and the limits of Valence in more detail.
 
 ## Features
 
-- **Inventory without changes to workloads.** An eBPF sensor on each node reads TLS, QUIC and SSH handshakes. It doesn't terminate connections or decrypt application data.
-- **Signed CBOM for each workload.** Valence writes a CycloneDX 1.7 cryptography bill of materials, signs it and stores it in your OCI registry. You read it with `kubectl get livecboms`.
-- **Canary rollout.** A `CryptoMigrationPolicy` moves an Envoy Gateway listener, a Gateway backend or a Deployment to hybrid key exchange, and optionally to ML-DSA certificates.
-- **Automatic rollback.** A circuit breaker compares the canary with the baseline. A local fuse on each node replaces a failing ML-DSA certificate without the control plane.
-- **Protection after the migration.** Valence reports downgrades, can reject classical handshakes in the kernel, and denies new uses of an old algorithm after a date that you set.
+| Feature | What it does |
+| :--- | :--- |
+| Classical callers by name | An eBPF sensor on each node reads TLS, QUIC and SSH handshakes, and names the callers of each workload by service account or network. It doesn't terminate connections or decrypt application data. |
+| Evidence before enforcement | A policy that refuses classical clients waits until each caller offered a hybrid group for 24 hours. A client that connects less often isn't in this evidence, and you can set a longer period. |
+| Refusal in the proxy or in the kernel | Envoy Gateway rejects the handshake, or the sensor drops the connection to a pod. The application doesn't take part. |
+| ML-DSA certificates with a way back | A canary gets the new certificate first, and a circuit breaker compares it with the baseline. A local fuse on each node replaces a failing certificate without the control plane. |
+| Hybrid groups where defaults don't reach | The same canary moves an Envoy Gateway listener, a Gateway backend or a Deployment that has a fixed list of classical groups. |
+| Signed CBOM for each workload | Valence writes a CycloneDX 1.7 cryptography bill of materials, signs it and stores it in your OCI registry. You read it with `kubectl get livecboms`. |
+| Protection after the migration | Valence reports downgrades, and denies new uses of an old algorithm after a date that you set. |
 
-You can use the inventory alone. The [feature status](docs/overview.md#feature-status) shows what is on by default and what is behind an alpha gate.
+Valence doesn't need a service mesh. See [Service meshes](docs/overview.md#service-meshes) for what it does in a cluster with one.
+The [feature status](docs/overview.md#feature-status) shows what is on by default and what is behind an alpha gate.
 
 ## See it work
 
-This policy from the [quickstart](docs/getting-started/quickstart.md) moves a Deployment to `X25519MLKEM768`, first on half of the pods:
+The summary of each workload names the callers that got a classical key exchange. This output is from the [quickstart](docs/getting-started/quickstart.md):
+
+```sh
+kubectl -n shop get workloadcryptosummary deployment-shop -o json | jq '.status.topBlockingLegacyCallers'
+```
+
+```json
+[
+  {
+    "handshakes": 1574,
+    "identity": "spiffe://cluster.local/ns/shop/sa/callers",
+    "namedGroup": 29,
+    "tlsVersion": 772
+  }
+]
+```
+
+This policy moves the Deployment to `X25519MLKEM768`, first on half of the pods, and then refuses classical handshakes:
 
 ```yaml
 apiVersion: valence.yukiku.me/v1alpha1
@@ -46,21 +69,14 @@ spec:
     preferredTlsGroups: [X25519MLKEM768]
   credentialBindings:
     deliveryMode: ExistingCertificate
+  downgradeProtection:
+    mode: SocketReset
   rolloutStrategy:
     executionMode: ReplicaCanary
     canaryStepsPercent: [50]
-    stepSoakDuration: 30s
-    breakerWindow: 30s
-    minCanarySampleHandshakes: 50
-    minBaselineSampleHandshakes: 50
 ```
 
-The log of a client shows one second of connections before and after the rollout (shortened):
-
-```text
-{"time":"2026-12-22T23:30:58Z","ok":15,"failed":0,"groups":{"X25519":15}}
-{"time":"2026-12-22T23:33:15Z","ok":15,"failed":0,"groups":{"X25519MLKEM768":15}}
-```
+When a caller offers no hybrid group, the policy doesn't enforce anything. It waits with the reason `ClassicalCallersBlockEnforcement`, and its message names the caller.
 
 ## Quick start
 
