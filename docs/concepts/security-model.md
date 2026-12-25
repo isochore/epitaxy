@@ -103,7 +103,7 @@ When tenants need their own `EnvoyProxy`, set `provider.kubernetes.deploy.type: 
 | A compromised node asks for certificates | Only for pods on this node, and not for mirror pods | The attacker already controls these pods |
 | A tenant gives a pod the labels of a Gateway proxy | A policy selects only pods of its own namespace and of the Envoy Gateway namespace | A person who can create pods in the Envoy Gateway namespace |
 | A changed document in the registry | Signature, digest and binding to the workload | A stolen signing key. Rotate it |
-| A person who can write the status of a summary names a false document | A new engine leader accepts a document only from the repository of the workload and with a signature of a CBOM key. It signs no other document | The pending ratchet marks and the caller evidence in this status have no signature. An older document of the same workload is also accepted |
+| A person who can write the status of a summary names a false document | A new engine leader accepts a document only from the repository of the workload and with a signature of a CBOM key. It signs no other document. A summary counts only for the workload of its own namespace and name, and for a node only in `epitaxy-system` | The pending ratchet marks and the caller evidence in this status have no signature. An older document of the same workload is also accepted |
 
 ## Protected namespaces
 

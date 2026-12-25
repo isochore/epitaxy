@@ -724,8 +724,14 @@ impl Engine {
             return;
         };
         let ns = o.metadata.namespace.as_deref().unwrap_or_default();
-        let ns = if kind == "Host" { "" } else { ns };
-        let key = WorkloadKey::new(ns, kind, name);
+        let key = WorkloadKey::new(if kind == "Host" { "" } else { ns }, kind, name);
+        if !crate::model::WORKLOAD_KINDS.contains(&kind)
+            || ns != self.summary_namespace(&key)
+            || o.metadata.name.as_deref() != Some(&key.summary_name())
+        {
+            tracing::warn!(namespace = %ns, name = ?o.metadata.name, workload = ?key, "ignore a summary that is not the one of its workload");
+            return;
+        }
         let st = &o.data["status"];
         let marks = status::pending_marks(st);
         if !marks.is_empty()
@@ -1582,6 +1588,40 @@ pub(crate) mod tests {
             log(&e, "spiffe://c/ns/a/sa/b", "X25519MLKEM768");
             assert!(e.due(101, false).is_empty());
             assert_eq!(e.due(200, false), std::slice::from_ref(&k), "{uri}");
+        }
+    }
+
+    /// A person who can write summaries in one namespace has no authority over a node.
+    #[test]
+    fn a_summary_restores_only_its_own_workload() {
+        let e = engine();
+        log(&e, "spiffe://c/ns/a/sa/b", "X25519MLKEM768");
+        let status = summary(&e).data["status"].take();
+        let restored = |namespace: &str, name: &str, kind: &str, workload: &str| {
+            let k = WorkloadKey::new(namespace, kind, workload);
+            let mut o = status::object(&k, namespace, None);
+            o["metadata"]["name"] = name.into();
+            o["status"] = status.clone();
+            let e = engine();
+            e.restore_status(&serde_json::from_value(o).unwrap(), true);
+            let m = lock(&e.model);
+            m.workloads.keys().cloned().collect::<Vec<_>>()
+        };
+        let host = WorkloadKey::new("", "Host", "n1");
+        assert_eq!(restored("epitaxy-system", "host-n1", "Host", "n1"), [host]);
+        let api = WorkloadKey::new("shop", "Deployment", "api");
+        assert_eq!(
+            restored("shop", "deployment-api", "Deployment", "api"),
+            [api]
+        );
+        for (namespace, name, kind, workload) in [
+            ("shop", "host-n1", "Host", "n1"),
+            ("epitaxy-system", "host-n2", "Host", "n1"),
+            ("shop", "deployment-other", "Deployment", "api"),
+            ("shop", "secret-api", "Secret", "api"),
+        ] {
+            let restored = restored(namespace, name, kind, workload);
+            assert_eq!(restored, [], "{namespace}/{name} for {kind} {workload}");
         }
     }
 

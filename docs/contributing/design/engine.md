@@ -129,6 +129,7 @@ cosign 3.1.7 verifies only the ECDSA key. An ML-DSA key works in the API server 
 One replica holds the Lease. Followers do not listen on the gRPC port, so a client gets a refused connection and tries the next address.
 
 A new leader restores the model before it listens: first the pending marks and the caller evidence, then the published documents. It renews the Lease during the restore.
+A summary counts only for the workload of its own namespace and name, and the summary of a node only in the namespace of the engine. Write access in one namespace thus gives no authority over a node.
 If it cannot read the summaries, it exits, because its next status write would remove the pending marks. For the documents it waits at most 30 seconds. Then it serves, and a task loads the rest.
 The document has no times, so the summary holds the time of the last handshake of each posture in `postureLastSeen`. Without it, each change of the leader would extend an old posture by 24 hours.
 The times have steps of 45 minutes, so the status of an idle workload does not change, and a posture can end up to 45 minutes early after a change of the leader. When a posture changed after the last publication, the times do not fit the document, and its postures count from now.
