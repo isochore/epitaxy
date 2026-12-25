@@ -165,9 +165,10 @@ pub struct Totals(HashMap<Vec<(&'static str, String)>, i64>);
 impl Totals {
     fn set(&mut self, c: &UpDownCounter<i64>, next: BTreeMap<Vec<(&'static str, String)>, i64>) {
         for (attrs, v) in &next {
-            let old = self.0.get(attrs).copied().unwrap_or(0);
-            if *v != old {
-                c.add(v - old, &kv(attrs));
+            let old = self.0.get(attrs);
+            // Also a first 0: a reader waits for `attestations` of the other keys to be 0.
+            if old != Some(v) {
+                c.add(v - old.unwrap_or(&0), &kv(attrs));
             }
         }
         for (attrs, old) in &self.0 {
@@ -435,5 +436,12 @@ mod tests {
         t.sunset(BTreeMap::new());
         let text = m.prometheus();
         assert!(violations(&text, " 0"), "{text}");
+        let zero = vec![("rule", "metrics-zero".to_owned())];
+        t.sunset(BTreeMap::from([(zero, 0)]));
+        let text = m.prometheus();
+        assert!(
+            text.contains(r#"epitaxy_cbom_sunset_violations{rule="metrics-zero"} 0"#),
+            "{text}"
+        );
     }
 }
