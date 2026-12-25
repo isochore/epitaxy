@@ -115,6 +115,7 @@ The cookie is not usable, because a server such as HAProxy moves a connection fr
 - The type bits of a long header differ between QUIC versions 1 and 2.
 - One skb can hold several datagrams through GSO or GRO. The program splits it by `gso_size`.
 - The program copies the first eight datagrams of each direction. Envoy sends separate ACK datagrams first, so its ServerHello can end in the fifth one. A short header marks the direction as complete.
+- The first short header packet can follow a Handshake packet in the same datagram. A client that closes directly after the handshake sends its only one there, so the program also examines the packet after a Handshake packet.
 
 User space joins the datagrams by the cgroup and the two addresses. The mark of the kernel ends the earlier connection on the same addresses, and a packet that arrives after the result starts no new one.
 It derives the Initial keys from the connection ID of the client and decrypts. It finds the client direction by a trial decryption, because the probe can be on either side.

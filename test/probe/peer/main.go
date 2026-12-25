@@ -48,7 +48,7 @@ func main() {
 	flag.StringVar(&o.ca, "ca", "", "client trust (PEM)")
 	flag.StringVar(&o.alpn, "alpn", "epitaxy-test", "application protocol")
 	flag.IntVar(&o.n, "n", 1, "QUIC server: connections to serve before exit")
-	flag.IntVar(&o.count, "count", 1, "client: handshakes; hold: connections")
+	flag.IntVar(&o.count, "count", 1, "client: handshakes, 0 for a QUIC client that closes directly after the handshake; hold: connections")
 	flag.IntVar(&o.rate, "rate", 0, "tls-client: handshakes per second, 0 for one after the other")
 	flag.DurationVar(&o.duration, "duration", 0, "tls-client with -rate: run this long; hold: keep the connections this long")
 	flag.IntVar(&o.workers, "workers", 0, "tls-client: handshakes at the same time; prints the rate and the latency of a handshake")
@@ -350,6 +350,9 @@ func quicDial(o opts) error {
 	c, err := quic.Dial(ctx, uc, to, cfg, quicConfig(o))
 	if err != nil {
 		return err
+	}
+	if o.count == 0 {
+		return c.CloseWithError(0, "")
 	}
 	s, err := c.OpenStreamSync(ctx)
 	if err != nil {

@@ -624,9 +624,10 @@ fn aborts(env: &mut Env) -> T {
 }
 
 fn quic(env: &mut Env) -> T {
-    // The second connection to each server comes from the same port as the first one.
-    let servers = [(env.ports.quic_v1, "1"), (env.ports.quic_v2, "2")];
-    for (port, version) in servers.into_iter().chain(servers) {
+    // The second connection to each server comes from the same port as the first one, and the client
+    // closes it directly after the handshake.
+    let (v1, v2) = ((env.ports.quic_v1, "1"), (env.ports.quic_v2, "2"));
+    for ((port, version), count) in [(v1, "1"), (v2, "1"), (v1, "0"), (v2, "0")] {
         env.run(
             CLIENT_UID,
             "c",
@@ -640,6 +641,8 @@ fn quic(env: &mut Env) -> T {
                 &format!("{ADDR_C}:{QUIC_CLIENT_PORT}"),
                 "-version",
                 version,
+                "-count",
+                count,
                 "-ca",
                 &env.pki.ca.display().to_string(),
             ],

@@ -1949,6 +1949,56 @@ fn quic_port_reuse(r: &mut Rig) -> T {
     Ok(())
 }
 
+/// The first short header packet can follow a Handshake packet in its datagram.
+fn quic_coalesced_short(r: &mut Rig) -> T {
+    const SHORT: u8 = abi::QuicPkt::EPITAXY_QUIC_SHORT.0 as u8;
+    let v2 = 0x6b3343cfu32;
+    // A Handshake packet of 60 bytes after its length field, then `rest`.
+    let handshake = |version: u32, length: &[u8], rest: &[u8]| {
+        let first = if version == 1 { 0xe0 } else { 0xf0 };
+        let mut v = vec![first];
+        v.extend_from_slice(&version.to_be_bytes());
+        v.extend_from_slice(&[4, 1, 2, 3, 4, 0]);
+        v.extend_from_slice(length);
+        v.resize(v.len() + 60, 0xff);
+        v.extend_from_slice(rest);
+        v
+    };
+    let short = [0x41; 30];
+    let two = [0x40, 60];
+    for (version, initial) in [(1, 0), (v2, 1)] {
+        for length in [
+            &[60][..],
+            &two,
+            &[0x80, 0, 0, 60],
+            &[0xc0, 0, 0, 0, 0, 0, 0, 60],
+        ] {
+            r.reset(true);
+            udp(r, true, &long(version, initial, 1200), None);
+            udp(r, true, &handshake(version, length, &[]), None);
+            udp(r, true, &handshake(version, length, &[0; 30]), None);
+            eq!(dgrams(r).len(), 1);
+            for _ in 0..2 {
+                udp(r, true, &handshake(version, length, &short), None);
+            }
+            udp(r, true, &short, None);
+            let t: Vec<u8> = dgrams(r).iter().map(|q| q.pkt_type).collect();
+            eq!(t, vec![SHORT]);
+        }
+    }
+    // A length after the end of the datagram, and a datagram that ends in the length.
+    r.reset(true);
+    udp(r, true, &long(1, 0, 1200), None);
+    udp(r, true, &handshake(1, &[0xff; 8], &short), None);
+    udp(r, true, &handshake(1, &two, &short)[..12], None);
+    eq!(dgrams(r).len(), 1);
+    // A Handshake packet creates no flow.
+    r.reset(true);
+    udp(r, true, &handshake(1, &two, &short), None);
+    eq!(dgrams(r).len(), 0);
+    Ok(())
+}
+
 /// The capabilities of the probe DaemonSet: CAP_NET_ADMIN and CAP_BPF. Without CAP_PERFMON the
 /// verifier has stricter rules and explores more states.
 const PROBE_CAPS: u64 = 1 << 12 | 1 << 39;
@@ -2526,6 +2576,7 @@ fn main() {
         ("capture/ssh", ssh_capture),
         ("quic/sampling", quic_sampling),
         ("quic/port_reuse", quic_port_reuse),
+        ("quic/coalesced_short", quic_coalesced_short),
     ];
     let filter = std::env::args().nth(1).filter(|a| !a.starts_with('-'));
     let mut rig = Rig::new();
