@@ -175,6 +175,7 @@ impl Telemetry {
         if o.role != Role::Server || o.outcome != Outcome::Ok {
             o.server_chain.clear();
         }
+        let mut chain = None;
         if let Some(leaf) = o.server_chain.first() {
             let key = (
                 local.namespace.clone(),
@@ -186,10 +187,7 @@ impl Telemetry {
                 .get(&key)
                 .is_none_or(|t| now.duration_since(*t).unwrap_or_default() >= CHAIN_RESEND);
             if due {
-                if self.chains.len() >= MAX_CHAIN_MEMO {
-                    self.chains.clear();
-                }
-                self.chains.insert(key, now);
+                chain = Some(key);
             } else {
                 o.server_chain.clear();
             }
@@ -207,7 +205,15 @@ impl Telemetry {
             policy_name,
             rollout_generation: generation,
         };
-        self.window.add(&flow, admitted);
+        // A chain that the window left out goes with a later handshake.
+        if self.window.add(&flow, admitted)
+            && let Some(key) = chain
+        {
+            if self.chains.len() >= MAX_CHAIN_MEMO {
+                self.chains.clear();
+            }
+            self.chains.insert(key, now);
+        }
         Some(flow)
     }
 
@@ -228,9 +234,11 @@ impl Telemetry {
         }
     }
 
-    /// Observations of this window that the key bound dropped, and those that lost their peer.
-    pub fn window_bounds(&self) -> (u64, u64) {
-        (self.window.dropped, self.window.peers_folded)
+    /// Observations of this window that the key bound dropped, those that lost their peer, and
+    /// those that lost their server chain.
+    pub fn window_bounds(&self) -> (u64, u64, u64) {
+        let w = &self.window;
+        (w.dropped, w.peers_folded, w.chains_left_out)
     }
 }
 
@@ -566,6 +574,56 @@ mod tests {
         }
         let b = t.close(t0, ProbeCounters::default());
         assert!(b.flows.iter().any(|f| f.server_certificates.len() == 1));
+    }
+
+    /// A server can send another chain in each handshake.
+    #[test]
+    fn a_workload_with_many_chains_does_not_stop_the_batch_or_another_workload() {
+        use prost::Message;
+        let mut c = cluster();
+        c.put_pod(Pod {
+            uid: "u2".into(),
+            namespace: "victim".into(),
+            workload_kind: "Deployment",
+            workload_name: "api".into(),
+            ..Default::default()
+        });
+        let t0 = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1000);
+        let mut t = Telemetry::new("n".into(), 4096, t0);
+        let observe = |t: &mut Telemetry, uid: &str, suite: u16, serial: usize| {
+            let mut o = crate::window::tests::obs(Outcome::Ok);
+            o.cipher_suite = suite;
+            o.server_chain = crate::window::tests::largest_chain(serial);
+            t.observe(o, &c, &owner_of(uid), t0, &mut Effects::default());
+        };
+        let certified = |b: &CryptoTelemetryBatch, namespace: &str| {
+            let flows = b.flows.iter().filter(|f| f.workload_namespace == namespace);
+            flows.filter(|f| !f.server_certificates.is_empty()).count()
+        };
+        for i in 0..2_000 {
+            observe(&mut t, "u1", i, i.into());
+        }
+        observe(&mut t, "u2", 0, 9_000);
+        let b = t.close(t0, ProbeCounters::default());
+        assert!(b.encoded_len() < cbom::grpc::MAX_MESSAGE_BYTES);
+        assert_eq!(b.flows.len(), 2_001, "only chains are left out");
+        assert_eq!(certified(&b, "victim"), 1);
+        let first = certified(&b, "shop");
+        assert!(first > 0);
+
+        // The next window has the chain that was left out, and not the one that was sent.
+        observe(&mut t, "u1", 0, 0);
+        observe(&mut t, "u1", 1, 1_999);
+        let b = t.close(t0, ProbeCounters::default());
+        let sent = b.flows.iter().filter(|f| !f.server_certificates.is_empty());
+        assert_eq!(sent.map(|f| f.cipher_suite).collect::<Vec<_>>(), [1]);
+
+        // One flow carries one chain, so the second chain of a server goes later too.
+        observe(&mut t, "u1", 7, 5_000);
+        observe(&mut t, "u1", 7, 5_001);
+        assert_eq!(certified(&t.close(t0, ProbeCounters::default()), "shop"), 1);
+        observe(&mut t, "u1", 7, 5_001);
+        assert_eq!(certified(&t.close(t0, ProbeCounters::default()), "shop"), 1);
     }
 
     #[test]

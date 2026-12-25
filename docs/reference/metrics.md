@@ -40,7 +40,7 @@ The `reason` values of `epitaxy.probe.dropped` are:
 
 - connection state: `tcp_evicted`, `tcp_expired`, `quic_evicted`
 - queues and buffers: `telemetry_buffer`, `telemetry_queue`, `outcome_buffer`, `outcome_queue`, `held_observations`
-- aggregation limits: `late_flows`, `flow_keys`, `flow_peers`
+- aggregation limits: `late_flows`, `flow_keys`, `flow_peers`, `flow_chains`
 - attribution: `owner_unknown`
 - deep discovery: `uprobe_ring`, `uprobe_invalid`, `uprobe_too_long`, `uprobe_rate`, `uprobe_records`, `uprobe_chains`, `uprobe_processes`
 

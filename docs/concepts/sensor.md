@@ -120,6 +120,7 @@ An attacker can send handshakes to a public listener. Fixed limits keep the sens
 - Each prefix contributes at most 50 handshakes and 5 failures per second to the statistics of a cohort on a node (`callerPrefixHandshakeCap`, `callerPrefixAlertCap`).
 - The QUIC handshakes of a server count as one prefix, because their source address can be forged. After a Retry the address is real, and the handshake counts for its own prefix.
 - A node tracks 4,096 prefixes for each second. Further prefixes share one bucket.
+- A node sends at most 512 KiB of server certificate chains for each second, and at most 32 KiB for one workload. A chain above a limit goes with a later handshake, and `epitaxy.probe.dropped` counts it with the reason `flow_chains`.
 - The ring buffers have a fixed size. A lost event increments `epitaxy_probe_ringbuf_dropped_events_total`.
 - While the engine is away, the probe keeps a limited number of batches and drops the oldest ones.
 

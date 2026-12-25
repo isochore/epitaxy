@@ -10,6 +10,9 @@ use k8s_openapi::api::core::v1::Pod;
 /// `report-20261224` a Job.
 const MAX_START_DELAY_MINUTES: i64 = 30 * 24 * 60;
 
+/// The longest name of an API object. The API server does not check it in an owner reference.
+const MAX_OWNER_NAME: usize = 253;
+
 /// Kind and name of the workload: the Deployment of the ReplicaSet (by the `pod-template-hash`
 /// label), the CronJob of the Job, the StatefulSet, DaemonSet or Job, or the pod itself.
 pub fn of_pod(p: &Pod) -> (&'static str, String) {
@@ -18,7 +21,8 @@ pub fn of_pod(p: &Pod) -> (&'static str, String) {
         .owner_references
         .iter()
         .flatten()
-        .find(|o| o.controller == Some(true));
+        .find(|o| o.controller == Some(true))
+        .filter(|o| o.name.len() <= MAX_OWNER_NAME);
     let found = owner.and_then(|o| match o.kind.as_str() {
         "ReplicaSet" => {
             let hash = m.labels.as_ref()?.get("pod-template-hash")?;
@@ -82,5 +86,9 @@ mod tests {
             assert_eq!((k, n.as_str()), want, "{kind} {owner}");
         }
         assert_eq!(of_pod(&Pod::default()), ("Pod", String::new()));
+        // The API server does not limit the name in an owner reference.
+        let (max, long) = ("d".repeat(253), "d".repeat(254));
+        assert_eq!(of("StatefulSet", &max), ("StatefulSet", max.clone()));
+        assert_eq!(of("StatefulSet", &long).0, "Pod");
     }
 }

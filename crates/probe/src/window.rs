@@ -6,6 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 
+use prost::Message;
 use proto::agility::v1::{FlowCryptoSummary, TrafficCohort, Tunnel};
 
 use crate::flow::{Observation, Outcome};
@@ -21,6 +22,16 @@ pub const MAX_PEER_KEYS: usize = MAX_FLOW_KEYS - 512;
 pub const MAX_PREFIX_ADDRESSES: usize = 256;
 /// `offered_groups` and `key_share_groups` keep at most this many values.
 pub const MAX_GROUPS: usize = 64;
+/// Alert descriptions that one flow counts apart. The peer picks the value, so the others count
+/// under [`UNKNOWN_ALERT`].
+pub const MAX_ALERTS: usize = 8;
+/// The key of an alert without a known description.
+pub const UNKNOWN_ALERT: u32 = 255;
+/// Encoded server chains of one window. The server picks its chain, so without a limit the chains
+/// make the message too large for the engine and the flows are lost with them.
+pub const MAX_CHAIN_BYTES: usize = 512 << 10;
+/// The share of one workload in [`MAX_CHAIN_BYTES`]. It holds two of the largest chains.
+pub const MAX_WORKLOAD_CHAIN_BYTES: usize = 32 << 10;
 
 /// An observation with its attribution.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,10 +81,15 @@ struct Key {
 pub struct Window {
     flows: HashMap<Key, FlowCryptoSummary>,
     addresses: HashMap<String, HashSet<IpAddr>>,
+    chain_bytes: usize,
+    /// By namespace and name of the workload.
+    workload_chain_bytes: HashMap<(String, String), usize>,
     /// Observations dropped in this window because [`MAX_FLOW_KEYS`] was reached.
     pub dropped: u64,
     /// Observations of this window that lost their peer.
     pub peers_folded: u64,
+    /// Server chains that the byte limits kept out of this window. Their flows are in it.
+    pub chains_left_out: u64,
 }
 
 fn union(into: &mut Vec<u32>, from: impl IntoIterator<Item = u16>) {
@@ -96,7 +112,8 @@ pub fn octets(ip: IpAddr) -> Vec<u8> {
 }
 
 impl Window {
-    pub fn add(&mut self, f: &Flow, admitted: Admitted) {
+    /// Returns whether the window took the server chain of the flow.
+    pub fn add(&mut self, f: &Flow, admitted: Admitted) -> bool {
         let o = &f.obs;
         let mut key = Key {
             namespace: f.namespace.clone(),
@@ -137,7 +154,7 @@ impl Window {
         }
         if self.flows.len() >= MAX_FLOW_KEYS && !self.flows.contains_key(&key) {
             self.dropped += 1;
-            return;
+            return false;
         }
         let (peer, address) = (key.peer.clone(), key.address);
         let s = self.flows.entry(key).or_insert_with(|| FlowCryptoSummary {
@@ -163,8 +180,21 @@ impl Window {
             quic_version: o.quic_version,
             ..Default::default()
         });
-        if s.server_certificates.is_empty() {
-            s.server_certificates.clone_from(&o.server_chain);
+        let mut took_chain = false;
+        if s.server_certificates.is_empty() && !o.server_chain.is_empty() {
+            // The tag and the length of a certificate take at most 5 bytes.
+            let size: usize = o.server_chain.iter().map(|c| c.encoded_len() + 5).sum();
+            let workload = (f.namespace.clone(), f.name.clone());
+            let used = self.workload_chain_bytes.entry(workload).or_default();
+            took_chain = *used + size <= MAX_WORKLOAD_CHAIN_BYTES
+                && self.chain_bytes + size <= MAX_CHAIN_BYTES;
+            if took_chain {
+                *used += size;
+                self.chain_bytes += size;
+                s.server_certificates.clone_from(&o.server_chain);
+            } else {
+                self.chains_left_out += 1;
+            }
         }
         let n = |b: bool| u64::from(b);
         let handshake = o.outcome.is_handshake();
@@ -184,7 +214,10 @@ impl Window {
         s.guard_blocked_count += n(o.outcome == Outcome::Blocked);
         s.capture_truncated_count += n(o.capture_truncated);
         if let Some(d) = o.alert_desc {
-            *s.alert_counts_by_desc.entry(d.into()).or_default() += 1;
+            let known = &mut s.alert_counts_by_desc;
+            let full = known.len() >= MAX_ALERTS && !known.contains_key(&d.into());
+            let d = if full { UNKNOWN_ALERT } else { d.into() };
+            *known.entry(d).or_default() += 1;
         }
         s.downgrade_sentinel |= o.downgrade_sentinel;
         s.is_quic_listener |= o.quic_answered;
@@ -200,13 +233,17 @@ impl Window {
                 .copied()
                 .filter(|g| registry::group(*g).is_some_and(|g| g.class as u8 >= 1)),
         );
+        took_chain
     }
 
     /// The summaries of the window; the window starts empty again.
     pub fn take(&mut self) -> Vec<FlowCryptoSummary> {
         self.dropped = 0;
         self.peers_folded = 0;
+        self.chains_left_out = 0;
         self.addresses.clear();
+        self.chain_bytes = 0;
+        self.workload_chain_bytes.clear();
         self.flows.drain().map(|(_, v)| v).collect()
     }
 }
@@ -214,7 +251,7 @@ impl Window {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use proto::agility::v1::{Role, Transport};
+    use proto::agility::v1::{CertificateSummary, Role, Transport};
 
     pub(crate) fn obs(outcome: Outcome) -> Observation {
         Observation {
@@ -406,26 +443,126 @@ pub(crate) mod tests {
         assert!(w.addresses.is_empty());
     }
 
+    /// The largest chain that the parser gives.
+    pub(crate) fn largest_chain(serial: usize) -> Vec<CertificateSummary> {
+        use crate::flow::{MAX_CHAIN, MAX_NAME_BYTES, MAX_OID_BYTES};
+        let year_9999 = Some(prost_types::Timestamp {
+            seconds: 253_402_300_799,
+            nanos: 0,
+        });
+        let c = CertificateSummary {
+            signature_algorithm_oid: "1".repeat(MAX_OID_BYTES),
+            public_key_algorithm_oid: "1".repeat(MAX_OID_BYTES),
+            public_key_curve_oid: "1".repeat(MAX_OID_BYTES),
+            public_key_bits: u32::MAX,
+            not_before: year_9999,
+            not_after: year_9999,
+            subject: "s".repeat(MAX_NAME_BYTES),
+            issuer: "i".repeat(MAX_NAME_BYTES),
+            sha256_fingerprint: format!("{serial:032}").into_bytes(),
+            is_ca: true,
+            key_usage: 0x1ff,
+            subject_alt_names: vec![
+                format!("DNS:{}", "a".repeat(wire::x509::MAX_ALT_NAME_BYTES));
+                wire::x509::MAX_ALT_NAMES
+            ],
+        };
+        vec![c; MAX_CHAIN]
+    }
+
     #[test]
     fn full_window_fits_one_message() {
-        use prost::Message;
-        let groups: Vec<u32> = (0..MAX_GROUPS as u32).map(|g| 0x11ec + g).collect();
-        let long = FlowCryptoSummary {
-            workload_namespace: "n".repeat(63),
-            workload_name: "w".repeat(253),
-            workload_kind: "StatefulSet".into(),
-            peer_identity: "p".repeat(317),
-            peer_address: vec![0xff; 16],
-            policy_namespace: "n".repeat(63),
-            policy_name: "p".repeat(253),
-            cert_sig_oid: "1".repeat(crate::flow::MAX_OID_BYTES),
-            offered_groups: groups.clone(),
-            caller_offered_groups: groups.clone(),
-            key_share_groups: groups,
-            handshake_success_count: u64::MAX,
-            alert_counts_by_desc: (0..8).map(|d| (d, 1 << 20)).collect(),
-            ..Default::default()
-        };
-        assert!(long.encoded_len() * MAX_FLOW_KEYS < 8 << 20);
+        use crate::flow::{MAX_OID_BYTES, MAX_SSH_NAME};
+        use proto::agility::v1::{CryptoTelemetryBatch, ProbeCounters};
+        let pq = (0..=u16::MAX).filter(|g| registry::group(*g).is_some_and(|g| g.class as u8 >= 1));
+        let groups: Vec<u16> = pq.chain(0xff00..=0xffff).collect();
+        // More than a node can count in one window.
+        let n = 1u64 << 34;
+        // An SSH connection has no certificate and no groups.
+        for ssh in [false, true] {
+            let mut w = Window::default();
+            for i in 0..MAX_FLOW_KEYS {
+                let mut o = obs(Outcome::AbortClientAlert);
+                (o.tls_version, o.cipher_suite, o.named_group) = (0xffff, 0xffff, 0xffff);
+                (o.quic_version, o.mss) = (u32::MAX, u32::MAX);
+                (o.downgrade_sentinel, o.quic_answered) = (true, true);
+                if ssh {
+                    o.ssh_kex = "k".repeat(MAX_SSH_NAME);
+                    o.ssh_host_key_alg = "h".repeat(MAX_SSH_NAME);
+                    (o.offered_groups, o.key_share_groups) = (vec![], vec![]);
+                } else {
+                    o.cert_sig_oid = "1".repeat(MAX_OID_BYTES);
+                    o.offered_groups.clone_from(&groups);
+                    o.key_share_groups.clone_from(&groups);
+                    o.server_chain = largest_chain(i);
+                }
+                let mut f = flow(o);
+                f.namespace = "n".repeat(63);
+                f.kind = "StatefulSet";
+                f.name = format!("{:0253}", i / 2);
+                f.peer = format!("{i:0317}");
+                f.address = Some(std::net::Ipv6Addr::from(u128::MAX).into());
+                f.tunnel = Tunnel::Hbone;
+                f.policy_namespace = "n".repeat(63);
+                f.policy_name = "p".repeat(253);
+                f.rollout_generation = u64::MAX;
+                // The peer tells the first flows apart; without it, the generation does.
+                f.rollout_generation -= i as u64 % 2;
+                for desc in 240..=255 {
+                    f.obs.alert_desc = Some(desc);
+                    w.add(&f, Admitted::default());
+                    f.obs.server_chain.clear();
+                }
+            }
+            let mut flows = w.take();
+            assert_eq!(flows.len(), MAX_FLOW_KEYS);
+            let chains = flows.iter().filter(|f| !f.server_certificates.is_empty());
+            assert_eq!(chains.count() > 0, !ssh);
+            for s in &mut flows {
+                assert_eq!(s.alert_counts_by_desc.values().sum::<u64>(), 16);
+                s.alert_counts_by_desc.values_mut().for_each(|c| *c = n);
+                for c in [
+                    &mut s.handshake_success_count,
+                    &mut s.prefix_capped_handshake_count,
+                    &mut s.prefix_capped_failure_count,
+                    &mut s.psk_resumed_count,
+                    &mut s.psk_ke_count,
+                    &mut s.hello_retry_count,
+                    &mut s.quic_retry_count,
+                    &mut s.post_sh_abort_count,
+                    &mut s.handshake_retrans_count,
+                    &mut s.abort_client_alert_count,
+                    &mut s.abort_server_alert_count,
+                    &mut s.abort_close_count,
+                    &mut s.outcome_unknown_count,
+                    &mut s.guard_blocked_count,
+                    &mut s.capture_truncated_count,
+                ] {
+                    *c = n;
+                }
+            }
+            let time = Some(prost_types::Timestamp {
+                seconds: i64::MAX,
+                nanos: 999_999_999,
+            });
+            let batch = CryptoTelemetryBatch {
+                node_name: "n".repeat(253),
+                window_start: time,
+                window_end: time,
+                flows,
+                counters: Some(ProbeCounters {
+                    lost_handshakes: u64::MAX,
+                    ringbuf_dropped_events: u64::MAX,
+                    capture_truncated: u64::MAX,
+                    cursor_desync: u64::MAX,
+                    missed_on_listener: u64::MAX,
+                    quic_flows_evicted: u64::MAX,
+                }),
+                kernel_guard_self_test: 2,
+                certificates: Vec::new(),
+            };
+            let size = batch.encoded_len();
+            assert!(size < cbom::grpc::MAX_MESSAGE_BYTES, "ssh {ssh}: {size}");
+        }
     }
 }

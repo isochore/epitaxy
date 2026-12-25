@@ -348,9 +348,10 @@ fn close(
     metrics.dropped("telemetry_buffer", b.engine_dropped - a.engine_dropped);
     metrics.dropped("late_flows", b.engine_late - a.engine_late);
     metrics.dropped("outcome_buffer", b.agent_dropped - a.agent_dropped);
-    let (keys, peers) = tel.window_bounds();
+    let (keys, peers, chains) = tel.window_bounds();
     metrics.dropped("flow_keys", keys);
     metrics.dropped("flow_peers", peers);
+    metrics.dropped("flow_chains", chains);
     metrics.dropped("owner_unknown", tel.pod_unknown);
     // Not here: a lost capture chunk, because its connection then counts as one without a hybrid
     // offer, and a cursor that stops, because its connection has the outcome `Unknown`.
