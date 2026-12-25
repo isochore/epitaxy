@@ -29,7 +29,7 @@ spec:
     - {sourceLabels: [__meta_kubernetes_pod_label_app_kubernetes_io_name], targetLabel: component}
 ```
 
-To send the same metrics with OTLP over gRPC, set the Helm value `otlpEndpoint`. All components use it.
+To send the same metrics with OTLP over gRPC, set the Helm value `otlpEndpoint`. All components use it. Use an `http://` address: the probe, the engine and the agent do not support `https://` yet, and then write an error to their log.
 
 Only the leader of the engine and of the operator has current values for its workloads. Use `sum` or `max` over the pods, not an average.
 

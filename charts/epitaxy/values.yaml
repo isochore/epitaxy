@@ -70,6 +70,7 @@ servingCertificates:
   caOverlap: 1h
 
 # OTLP over gRPC endpoint for the metrics of every component, for example http://otel-collector.monitoring.svc:4317.
+# With https://, only the operator and the API server send metrics.
 otlpEndpoint: ""
 
 networkPolicy:

@@ -16,7 +16,7 @@ The chart `charts/epitaxy` takes these values. `values.schema.json` rejects unkn
 | `protectedNamespaces` | array | `[]` | Namespaces that Epitaxy never changes, in addition to the built-in list: kube-system, kube-public, kube-node-lease, epitaxy-system, cert-manager, spire-system, spire, istio-system, envoy-gateway-system and gke-managed-system. |
 | `envoyGatewayNamespace` | string | `"envoy-gateway-system"` | Namespace of the Envoy Gateway controller. Epitaxy trusts the proxy pods there and protects this namespace too. |
 | `featureGates` | object | `{}` | Alpha gates of the operator, for example EnvoyMLDSACertificates: true. |
-| `otlpEndpoint` | string | `""` | OTLP over gRPC endpoint for the metrics of every component, for example http://otel-collector.monitoring.svc:4317. |
+| `otlpEndpoint` | string | `""` | OTLP over gRPC endpoint for the metrics of every component, for example http://otel-collector.monitoring.svc:4317. With https://, only the operator and the API server send metrics. |
 
 ## image
 

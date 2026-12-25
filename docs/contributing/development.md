@@ -37,7 +37,7 @@ cargo-audit 0.23.0 is a Rust binary. The Makefile pins it in `CARGO_AUDIT_VERSIO
 cargo-fuzz 0.13.2 is pinned in `CARGO_FUZZ_VERSION` and installs into `bin/` at the first `make fuzz`, in a directory per OS because the VM shares `bin/`.
 
 To change a version, run `go get -tool <package>@<version>` in `hack/tools`.
-Keep protoc-gen-go at the version of `google.golang.org/protobuf` in the root `go.mod`, because generated code must not be newer than the runtime.
+buf selects the version of protoc-gen-go, because both are in one module. It is now newer than `google.golang.org/protobuf` in the root `go.mod`. The compiler reports an error when the generated code needs a newer runtime; then update the runtime too.
 
 ## Make targets
 

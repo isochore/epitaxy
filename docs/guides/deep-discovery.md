@@ -94,7 +94,7 @@ helm upgrade epitaxy charts/epitaxy --namespace epitaxy-system --reuse-values --
   --set deepDiscovery.enabled=false
 ```
 
-The kernel removes the uprobes when the process ends. The certificates stay in the CBOM for up to 24 hours.
+The kernel removes the uprobes when the process ends. The certificates that only deep discovery found leave the CBOM after about 10 minutes.
 
 ## Next steps
 

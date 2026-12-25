@@ -248,7 +248,7 @@ You can change a policy in the stage `HybridEnforced`, or start with this mode. 
 
 When you add a listener to such a policy later, restart the Envoy pods before you change its `certificateRefs`. A running pod gets the new hostname in its certificate only at the next renewal.
 
-In this mode, the policy also drains the old session ticket keys in `HybridEnforced` for `stekDrainDuration` (20 minutes) before it is `Complete`.
+In this mode, the operator also manages the session ticket keys. When the policy enters `HybridEnforced` for the first time, older tickets stop, and their clients do a full handshake. See [Session tickets](../concepts/credentials.md#session-tickets).
 
 To go back, set `certificateRefs` to your certificate Secret first, and then delete the policy. Without the policy, the agent does not renew the certificate of the SDS Secret.
 

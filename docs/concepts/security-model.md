@@ -68,7 +68,8 @@ The gRPC connections between the components and the access log stream of Envoy u
 The other connections have no such minimum:
 
 - The kube-apiserver and the servers for webhooks and `LiveCBOM` use the group that both sides support.
-- The registry and the OTLP collector select from the groups that Epitaxy offers. With an `http://` endpoint, the metrics go to the collector without encryption.
+- The registry selects from the groups that Epitaxy offers.
+- The probe, the engine and the agent send their metrics and the downgrade events to the OTLP collector without encryption, because they support only an `http://` endpoint.
 - The `/metrics` endpoints use HTTP without encryption.
 
 With `inventoryOnly`, a hook Job of the chart creates this CA and the certificate of the engine, and then discards the key of the CA. The key of the engine is in the Secret `epitaxy-cbom-engine-tls`, and not in the Helm release. The probe mounts a ConfigMap with the CA only.

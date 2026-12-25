@@ -93,7 +93,7 @@ The [feature gates reference](reference/feature-gates.md) lists the names and th
 | Term | Meaning |
 | :--- | :--- |
 | Hybrid group | A TLS key exchange that combines a classical curve with ML-KEM. It is secure when one of the two is secure. |
-| KEM level | The NIST security category (0, 1, 3 or 5) of the key exchange. 0 means that a quantum computer breaks it, or that Epitaxy knows nothing. |
+| KEM level | The NIST security category (0, 1, 3 or 5) of the key exchange. 0 means that a quantum computer breaks it, that no standard gives it a category (the Kyber drafts), or that Epitaxy does not know it. |
 | Signature level | The same scale for certificates and signatures. ML-DSA-44 has level 2. |
 | Posture | The set of algorithms that a workload was seen to use as a server. |
 | Baseline and canary | The two cohorts of a rollout: the old and the new configuration. |
