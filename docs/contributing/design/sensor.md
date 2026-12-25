@@ -53,7 +53,7 @@ The cursor follows TLS records across segments. `cgroup_skb` on ingress runs bef
 | Overlap | Continue at the first new byte |
 | After a gap | Stop this direction and set the desynchronized flag |
 
-The client direction starts at the first ClientHello byte. The server direction starts at the first payload packet whose first byte is a handshake or an alert.
+The client direction starts at the first ClientHello byte. The first payload packet of the server must start with a handshake or an alert. If not, the direction stops with the desynchronized flag. For a guarded server, the search continues in later segments.
 
 The cursor consumes malformed fields and then stops. Its stop position therefore depends only on the byte stream and not on the segments. The replay test checks this property at each byte position.
 
@@ -163,7 +163,7 @@ A socket from before the minimum has no entry. It gets its storage from a Client
 
 ### Self-test and strict map
 
-The probe tests this path at start with a loopback connection. Without a passed test, the check `KernelGuard` fails, and no policy with `SocketReset` starts.
+The probe tests this path at start with a loopback connection. Without a passed test, the check `KernelGuard` fails. A policy with `SocketReset` then stays in `PreFlight`, unless it has `requirePreFlightChecks: false`.
 
 Three rules protect other traffic:
 

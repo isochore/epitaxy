@@ -65,7 +65,7 @@ Do not write a second test for a behaviour in these tables. Extend the test that
 | Rollbacks of a healthy canary | `TestFalseTrips` | `make faults FAULT=attacks:TestFalseTrips` |
 | Expiry of the moving average in an enforced stage | `TestEvaluate` in `internal/breaker` | `make test` |
 | A trip in each stage | `TestBreakerTripsInEveryStage` | `make test` |
-| Stale directive after a trip, and equal generation with a different digest | `trip_binds_to_its_evidence_and_needs_the_exact_acknowledgement`, `equal_generation_is_idempotent_only_with_equal_digest`, `TestDirectivesAndFences` | `make test` |
+| Stale directive after a trip, and equal generation with a different digest | `trip_binds_to_its_evidence_and_needs_an_acknowledgement_that_covers_it`, `equal_generation_is_idempotent_only_with_equal_digest`, `TestDirectivesAndFences` | `make test` |
 | Agent restart with a persisted trip | `restart_restores_a_persisted_trip`; with tmpfs volumes, `sds_fence_fuse_and_restart` | `make test`, `make test-agent-root` |
 | A classical client against a strict server: reset within 3 s, no application byte | `guard/strict_server`; with a policy, `kernel_guard` | `make test-bpf`, `make test-probe` |
 | Expired sunset rules against each protected namespace | `TestLockout` | `make test` |

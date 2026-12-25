@@ -39,7 +39,7 @@ The soak starts at the transition time of the condition `Progressing`, so it als
 - `RollbackHeld` follows the last verdict of the breaker and needs no acknowledgement. The stage does not advance while it is `True`.
 - A trip in a canary stage keeps the stage and sets the weight to 0. The operator also puts the classical certificate under the canary name. Canary pods keep connections until their endpoints are gone.
 - A trip in a later stage enters `RolledBack`. After `PurePQCEnforced`, the configuration is that of `HybridEnforced`. After the other stages, it is that of `Observe`.
-- The PreFlight checks always run, and the status shows each result. `requirePreFlightChecks: false` ignores a failure except for a policy that cannot work: `ClientAddress`, `FeatureGates`, `CredentialDelivery`, and `KernelGuard` when the mode is `SocketReset` on Envoy.
+- The PreFlight checks always run, and the status shows each result. `requirePreFlightChecks: false` ignores a failure except for a policy that cannot work: `ClientAddress`, `FeatureGates`, `CredentialDelivery` except its reasons `TelemetryVolumeMissing` and `NoPods`, and `KernelGuard` when the mode is `SocketReset` on Envoy.
 - `TrustSync` evaluates the certificate checks again, because an issuer can change after PreFlight.
 
 Pods get a new configuration only at a start. In the pod modes, the entry to `HybridEnforced`, `PurePQCCanary`, `PurePQCEnforced` and `RolledBack` restarts the target. The restart key is the entry time of the stage, so a repeated reconcile does not restart the pods again.
@@ -252,7 +252,7 @@ The private key stays on the node. A request outside the namespace of its pod ca
 
 ## Session ticket keys
 
-A ticket from before the enforcement continues a session that had no post-quantum key exchange or no new certificate. The key ring ends such sessions without a burst of full handshakes.
+A ticket from before the enforcement continues a session that had no post-quantum key exchange or no new certificate. The first key ring has one new key. Envoy rejects all earlier tickets when it loads this ring, and their clients do a full handshake. The drain applies to each later rotation.
 
 Envoy uses the first key for new tickets and accepts all keys. It has no option to reject a part of the tickets. The drain therefore uses the number of proxy pods: a pod drops a draining key when
 
@@ -264,7 +264,7 @@ Each agent computes this without coordination, and the share of proxies that rej
 
 The canary chain has other keys, derived with HKDF-SHA256 from the ring. A client that moves to the canary must not resume with a baseline ticket. The handshake would succeed without the canary certificate, and the breaker would count a success that proves nothing. Each node derives the same keys, so a ticket works on all proxies of the canary.
 
-`HybridEnforced` ends only after the drain.
+`HybridEnforced` does not end while a drain runs.
 
 ## TrustSync
 

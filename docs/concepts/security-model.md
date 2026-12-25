@@ -15,13 +15,13 @@ Give it to the person who approves the installation.
 
 | Component | Linux privileges | Kubernetes privileges | A compromise gives |
 | :--- | :--- | :--- | :--- |
-| Probe | `CAP_BPF`, `CAP_NET_ADMIN`; read-only root; seccomp profile; no host PID, no host network; AppArmor `Unconfined`, SELinux type `spc_t` | Reads pods and policies. No Secrets | Metadata of the traffic on the node. With these capabilities, also the power to read and drop packets of the node |
+| Probe | `CAP_BPF`, `CAP_NET_ADMIN`; read-only root; seccomp profile; no host PID, no host network; AppArmor `Unconfined`, SELinux type `spc_t` | Reads pods and policies. No Secrets | Metadata of the traffic on the node. With these capabilities, also the power to read, redirect and drop packets of the node. False telemetry for the pods of the node |
 | Probe with `inventoryOnly` | The same as the probe, but with the seccomp profile of the container runtime (`RuntimeDefault`) | The same | The same |
 | Probe with deep discovery | Adds host PID, `CAP_PERFMON`, `CAP_SYS_PTRACE` to the probe | The same | All private keys and service account tokens on the node |
-| Credential agent | Privileged container, because it mounts volumes into pods | Reads pods. No Secrets, cannot sign | All pods on the node, with their Secrets. Not other nodes |
-| CBOM engine | None | Reads workloads and certificates. Two Secrets by name: signing key, registry password. One ConfigMap by name: the public keys | Forged CBOM documents |
+| Credential agent | Privileged container, because it mounts volumes into pods | Reads pods. No Secrets, cannot sign | The node: all its pods, with their Secrets and service account tokens. This includes the powers of each Epitaxy component that runs there |
+| CBOM engine | None | Reads workloads and certificates. Writes all `WorkloadCryptoSummary` objects. Two Secrets by name: signing key, registry password. One ConfigMap by name: the public keys | Forged CBOM documents and summaries, and false evidence for each rollout |
 | Operator | None | Changes Deployments, Services, HTTPRoutes, EnvoyPatchPolicies, pods. Creates `CertificateRequest`. Reads EndpointSlices and webhook configurations. Secrets in `epitaxy-system` only | The cluster. With the Helm value `operator.namespaces`, the listed namespaces and the powers in [A compromised operator](#a-compromised-operator) |
-| API server | None | Token and access reviews. No Secrets | False answers for `LiveCBOM` |
+| API server | None | Reads summaries. Token and access reviews. No Secrets | False answers for `LiveCBOM`, which the stage `TrustSync` also reads |
 
 The probe runs without an AppArmor profile, because the default profile denies writes to the BPF file system. It has the SELinux type `spc_t`, because the usual type `container_t` may not load BPF programs. The two capabilities, the seccomp profile and the read-only root file system confine the probe. With `container_t`, SELinux denies `map_create` and `prog_load`, and the probe stops. After an uninstall, the DaemonSet `epitaxy-probe-cleanup` runs with the same two profiles and as root, but without a capability and without a token.
 
@@ -31,7 +31,7 @@ The kubelet sets this label only on a volume without `readOnly: true`. The volum
 A pod can change the content of its own `csi.epitaxy.isochore.github.io` volume. The agent follows no link in the volume and does not read the files back. A pod can damage its own credentials or delay their renewal, but not those of another pod.
 The agent gives certificates and session ticket keys only to a pod that the operator bound to the policy. A volume that names a policy is not sufficient.
 
-With the Helm value `inventoryOnly: true`, only the probe and the CBOM engine run. No component is privileged, and none can change a workload.
+With the Helm value `inventoryOnly: true`, only the probe and the CBOM engine run. No container is privileged, and no component has a permission to change a workload. The probe keeps its two capabilities.
 
 The chart tests compare the rendered privileges with lists: [`privileges.txt`](../../charts/epitaxy/testdata/privileges.txt) for the default installation, [`privileges-inventory-only.txt`](../../charts/epitaxy/testdata/privileges-inventory-only.txt) with `inventoryOnly` and [`privileges-deep-discovery.txt`](../../charts/epitaxy/testdata/privileges-deep-discovery.txt) with deep discovery.
 [`privileges-operator-cluster.txt`](../../charts/epitaxy/testdata/privileges-operator-cluster.txt) and [`privileges-operator-namespaces.txt`](../../charts/epitaxy/testdata/privileges-operator-namespaces.txt) have the permissions that `operator.namespaces` limits, without and with a list.
@@ -64,7 +64,7 @@ A policy in a namespace without an entry gets `TargetResolved=False` with the re
 
 All connections use TLS 1.3 with `X25519MLKEM768`, and certificates from a CA that the chart creates for this purpose.
 With `inventoryOnly`, a hook Job of the chart creates this CA and the certificate of the engine, and then discards the key of the CA. The key of the engine is in the Secret `epitaxy-cbom-engine-tls`, and not in the Helm release. The probe mounts a ConfigMap with the CA only.
-A caller authenticates with a service account token of 1 hour lifetime. The audience names one receiver, so a stolen token does not work elsewhere.
+A caller authenticates with a service account token of 1 hour lifetime. The audience names one receiver, so a stolen token does not work at another receiver. Envoy uses a client certificate in place of a token.
 For an agent, the operator answers a signing request only when:
 
 1. the token belongs to the service account of the agent and to a pod on the same node,
@@ -107,7 +107,7 @@ When tenants need their own `EnvoyProxy`, set `provider.kubernetes.deploy.type: 
 
 ## Protected namespaces
 
-Epitaxy never changes, selects or guards workloads in these namespaces:
+Epitaxy does not change, select or guard workloads in these namespaces. The one exception is the proxies of a Gateway in the namespace of the Envoy Gateway controller: a policy can select them and give them certificates. The probe also observes the workloads in these namespaces.
 
 `kube-system`, `kube-public`, `kube-node-lease`, `epitaxy-system`, `cert-manager`, `spire-system`, `spire`, `istio-system`, `envoy-gateway-system`, `gke-managed-system`
 
@@ -121,12 +121,13 @@ The list also protects the way back: when Epitaxy itself fails, you can still ch
 
 A person in the group `epitaxy:break-glass` or `system:masters` can set the annotation `epitaxy.isochore.github.io/emergency-bypass: "true"` on an object. The sunset webhook then permits the object.
 A `ValidatingAdmissionPolicy` rejects the annotation from everyone else. It runs in the kube-apiserver and works when the operator is down.
-Each use increments `epitaxy_admission_emergency_bypass_total`.
+Each use that the operator receives increments `epitaxy_admission_emergency_bypass_total`. While the operator is down, nothing counts a use.
 
 On a pod, the annotation only prevents the injection. The policy does not guard it there, because a rejection would block the ReplicaSet controller.
 
 ## Data that leaves the cluster
 
-Epitaxy sends CBOM documents to the registry that you configure, if any, and metrics to the OTLP endpoint that you configure. It contacts nothing else.
+Epitaxy sends CBOM documents to the registry that you configure, if any, and metrics and downgrade events to the OTLP endpoint that you configure.
+The engine and the API server also contact the token server that the registry names, and send it the credentials of the registry. With the engine flag `--oidc-issuer`, which the chart does not set, the engine reads the public keys of these issuers. Epitaxy contacts no other server outside the cluster.
 A document describes the internal structure of your cluster: workload names, peers and algorithms. Give the registry the access rules of an internal inventory.
-Client addresses appear in it only as `/24` or `/48` prefixes. The probes send complete addresses to the engine, which does not store them.
+A document contains no client address. The summaries and the metrics have only `/24` or `/48` prefixes. The probes and the access logs of Envoy send complete addresses to the engine, which does not store them.

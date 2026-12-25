@@ -7,7 +7,7 @@
 | `epitaxy.isochore.github.io/acknowledge-trip` | annotation | `CryptoMigrationPolicy` | The value of `status.breaker.trippedGeneration`. It releases a breaker in state `HoldForReview`. |
 | `epitaxy.isochore.github.io/accept-classical-callers` | annotation | `CryptoMigrationPolicy` | The value of `status.stageGeneration`. It accepts callers without a hybrid group for that stage. |
 | `epitaxy.isochore.github.io/trust-synced` | annotation | caller pod | `sha256:<hex>`, the digest of the trust anchor bundle. It states that the pod trusts that bundle. |
-| `epitaxy.isochore.github.io/emergency-bypass` | annotation | pods and policed objects | `true`. The pod webhook and the sunset webhook skip the object. The operator counts each use. |
+| `epitaxy.isochore.github.io/emergency-bypass` | annotation | pods and policed objects | `true`. The pod webhook and the sunset webhook skip the object. The operator counts each use that it receives. |
 | `epitaxy.isochore.github.io/openssl-conf-include` | annotation | pod | The absolute path of the OpenSSL configuration that the generated file includes. |
 | `epitaxy.isochore.github.io/ratchet-strict` | label or annotation | pod | `true`. The probe uses the strict floor for the pod. It has no effect on static pods and in protected namespaces. |
 

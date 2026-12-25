@@ -32,7 +32,7 @@ stateDiagram-v2
 | `Observe` | The old configuration. Epitaxy measures the baseline. | `stepSoakDuration`, and `minBaselineSampleHandshakes` handshakes in the breaker window |
 | `PreFlight` | The old configuration. Epitaxy checks the path, the issuers, the data plane and the nodes. | All checks pass |
 | `HybridCanary` | A part of the traffic uses hybrid groups with the classical certificate. | The evidence gate of the last step |
-| `HybridEnforced` | All traffic can use hybrid groups. The downgrade mode acts. | A soak, and the drain of old session ticket keys |
+| `HybridEnforced` | All traffic can use hybrid groups. The downgrade mode acts. | A soak. When a session ticket key drains at that time, also the end of the drain |
 | `TrustSync` | As before. Epitaxy publishes the post-quantum CA and waits for the callers. | No caller in `status.unsyncedTrustCallers`, and valid test certificates |
 | `PurePQCCanary` | A part of the traffic gets the post-quantum certificate. | The evidence gate of the last step |
 | `PurePQCEnforced` | All traffic gets the post-quantum certificate. | It is the last stage |
@@ -121,7 +121,7 @@ The checks find failures that a canary would show to real clients. The operator 
 | Check | Question |
 | :--- | :--- |
 | `PathMss` | Is the path MTU large enough for the larger handshake, and are retransmissions rare? |
-| `DataPlaneGroups` | Can Envoy or the runtime offer one of the preferred groups? |
+| `DataPlaneGroups` | Can Envoy offer one of the preferred groups? |
 | `ClientAddress` | Does the listener see real client addresses? |
 | `CredentialDelivery` | Can the delivery mode carry this certificate type? With `ExistingCertificate`: does each Envoy pod have the telemetry volume? |
 | `CertificateIssuance` | Does each issuer sign a test request? |
@@ -175,7 +175,7 @@ This has six limits:
 - The time in which the workload has no pods counts as a part of the period, although no caller can connect.
 - The list has 10 callers. When a caller does not fit, the policy waits as if the list named it, also when an exemption covers it.
 - The gate acts when the policy enters the stage. When you change `mode` in an enforced stage, the change is active at once and passes no gate.
-- After `classicalSunsetDeadline`, the operator removes the classical groups and the exemptions from all chains of the policy.
+- After `classicalSunsetDeadline`, the operator removes the classical groups and the exemptions. In `HybridCanary`, only the canary loses them. A pod loses them at its next start.
 
 ## Who owns which field
 

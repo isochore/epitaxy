@@ -60,7 +60,8 @@ type WorkloadCryptoSummaryStatus struct {
 	// +optional
 	// +kubebuilder:validation:Minimum=0
 	MinOutboundKemQuantumLevel *int32 `json:"minOutboundKemQuantumLevel,omitempty"`
-	// Lowest NIST quantum level of the certificate signature of any connection inside the cluster.
+	// Lowest NIST quantum level of the certificates, the SSH host keys and the tokens of the workload.
+	// 0 means classical or unknown.
 	MinObservedSignatureQuantumLevel int32 `json:"minObservedSignatureQuantumLevel"`
 	// Smallest maximum segment size of the caller connections.
 	MinObservedPathMssBytes int32 `json:"minObservedPathMssBytes,omitempty"`

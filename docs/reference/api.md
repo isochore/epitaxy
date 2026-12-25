@@ -209,7 +209,7 @@ _Appears in:_
 | `classicalFallbackIssuerRef` _[ExternalIssuerReference](#externalissuerreference)_ | Issuer of the classical certificate (ECDSA P-256). |  | Optional: \{\} <br /> |
 | `podCertificateSignerName` _string_ | Signer of pod certificates. The Epitaxy signer only issues for the default, epitaxy.isochore.github.io/workload. | epitaxy.isochore.github.io/workload | Optional: \{\} <br /> |
 | `trustBundleSelector` _[LabelSelector](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#labelselector-v1-meta)_ | Labels of the bundles of other publishers, for example SPIRE. TrustSync accepts a caller of such a bundle when<br />it contains the post-quantum CA. The operator also copies matchLabels to the ClusterTrustBundle of the policy.<br />Callers must select that bundle by the label epitaxy.isochore.github.io/policy-namespace, which only the operator sets. |  | Optional: \{\} <br /> |
-| `rotateSessionTicketsOnEnforce` _boolean_ | Rotates the session ticket keys when enforcement starts, for EnvoySds only. The default is true. | true | Optional: \{\} <br /> |
+| `rotateSessionTicketsOnEnforce` _boolean_ | Manages the session ticket keys from the start of enforcement, for EnvoySds only. All proxies share one<br />key ring, and a new key comes every 24 hours. The default is true. | true | Optional: \{\} <br /> |
 | `stekDrainDuration` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#duration-v1-meta)_ | Time over which the proxies drop the old session ticket keys. The default is 20m. | 20m | Optional: \{\} <br /> |
 
 
@@ -603,7 +603,7 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `minObservedKemQuantumLevel` _integer_ | Lowest NIST quantum level of the key exchanges inside the cluster and of the accepted ones. For a verified caller, only its newest connection counts. 0 means classical or unknown. |  |  |
 | `minOutboundKemQuantumLevel` _integer_ | Lowest NIST quantum level of the key exchanges of connections that the workload opened to a<br />destination outside the cluster. Unset when the engine knows no such connection. |  | Minimum: 0 <br />Optional: \{\} <br /> |
-| `minObservedSignatureQuantumLevel` _integer_ | Lowest NIST quantum level of the certificate signature of any connection inside the cluster. |  |  |
+| `minObservedSignatureQuantumLevel` _integer_ | Lowest NIST quantum level of the certificates, the SSH host keys and the tokens of the workload.<br />0 means classical or unknown. |  |  |
 | `minObservedPathMssBytes` _integer_ | Smallest maximum segment size of the caller connections. |  |  |
 | `pskResumptionRatioBps` _integer_ | Share of resumed handshakes, in basis points. |  |  |
 | `pskKeResumptionRatioBps` _integer_ | Share of resumed handshakes without a new key exchange (psk_ke), in basis points. |  |  |

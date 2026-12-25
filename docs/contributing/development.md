@@ -26,8 +26,8 @@ The Makefile uses them, so you do not install them.
 | crd-ref-docs | v0.3.0 |
 | setup-envtest | v0.25.3 |
 | golangci-lint | v2.16.0 |
-| buf | v1.74.0 |
-| protoc-gen-go | v1.36.12 |
+| buf | v1.76.0 |
+| protoc-gen-go | v1.37.0-rc.1 |
 | protoc-gen-go-grpc | v1.6.2 |
 | govulncheck | v1.11.0 |
 | kubeconform | v0.8.0 |
@@ -73,7 +73,7 @@ Keep protoc-gen-go at the version of `google.golang.org/protobuf` in the root `g
 | `make agent-image` | Build the `epitaxy-credential-agent` image in the VM. |
 | `make cbom-schema` | Check the golden CycloneDX documents of `epitaxy-cbom-engine` and validate them against the CycloneDX 1.7.2 JSON schema in `crates/cbom/schema/`, which the test pins by SHA-256. `UPDATE_GOLDEN=1 cargo test -p cbom golden` rewrites the documents. |
 | `make test-cbom-registry` | In the VM: publish a signed CBOM to zot (referrers API) and to distribution (referrers tag schema) and verify both with cosign. |
-| `make test-cbom-memory` | In the VM: fill the engine model to its default caps in a release build and print the resident memory. |
+| `make test-cbom-memory` | In the VM: fill the engine model to its default caps in a release build and print the resident memory. It also measures the largest effect of one hostile node. |
 | `make cbom-image` | Build the `epitaxy-cbom-engine` image `CBOM_IMAGE` in the VM. |
 | `make test-cbom-kind` | In the VM: create kind cluster `epitaxy-cbom-e2e` with cert-manager, a registry, `epitaxy-apiserver` and two engine replicas, run the probe, Envoy access log and CohortFeed peers, check the summaries, `kubectl get livecboms`, a graceful failover, a crash of the leader, a late CRD, a signing key rotation from ECDSA to ML-DSA and the hostile senders, and delete the cluster. `EPITAXY_KEEP_KIND=1` keeps the cluster. |
 | `make test-agent-root` | Run the agent tests that mount tmpfs volumes and use fanotify, as root in the VM. |
@@ -95,7 +95,7 @@ Keep protoc-gen-go at the version of `google.golang.org/protobuf` in the root `g
 
 `website/` makes the site <https://isochore.github.io/epitaxy/> from `docs/` with Astro Starlight. The sidebar comes from `docs/README.md`, so add each new page to a table there.
 
-`make test` downloads kube-apiserver and etcd 1.37.0 into `bin/` for envtest.
+`make test` downloads kube-apiserver and etcd 1.37.0 into `bin/` for envtest. It also downloads 1.38.0 for the admission tests with ML-DSA.
 The operator suites need 1.37, because `certificates.k8s.io/v1` ClusterTrustBundle is GA there.
 They also download the released Gateway API, Envoy Gateway and cert-manager CRDs, pinned by SHA-256 in `internal/testenv`, into the user cache directory.
 The ABI header check compiles for `-target bpf` only when clang has a BPF backend. Apple clang does not, so on macOS the VM and CI run that check.

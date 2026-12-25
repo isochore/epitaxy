@@ -10,7 +10,7 @@ This page explains the inventory of Epitaxy: what a cryptography bill of materia
 | `LiveCBOM` | The complete CycloneDX 1.7 document: each algorithm, protocol, certificate and connection. | Audits, evidence, tools that read CycloneDX |
 
 Both have the same name, `<kind>-<name>` in lowercase, for example `deployment-shop`.
-Epitaxy creates them for each workload that has traffic or a known certificate. A policy is not necessary.
+Epitaxy creates them for each workload that has traffic. A policy is not necessary.
 
 A workload is a Deployment, StatefulSet, DaemonSet, CronJob or Job, a pod without one of these controllers, or a node (`Host`).
 All runs of a CronJob are one workload, for example `cronjob-backup`. A Job that a person creates from a CronJob with another name is a workload of its own.
@@ -52,11 +52,13 @@ Offers that the server refused appear only as counters.
 | Longest delay of a changed posture that does not become stable | 10 minutes |
 | Lifetime of a connection without new traffic | 24 hours |
 | Workloads and connections in the model | 10,000 and 200,000 |
-| Connections, postures and certificates for each workload | 1,024, 64 and 16 |
+| Connections and postures for each workload | 1,024 and 64 |
+| Certificates that the probes find for each workload | 16 of its own and 16 of its peers |
+| Own certificates for each workload, with the issued ones | 32 |
 | Postures of outbound connections for each workload | 14 |
 | Size of a document | 4 MiB |
 
-The engine rejects data above a limit and counts it in `epitaxy_cbom_ingest_rejected_total`.
+The engine rejects data above a limit. It counts rejected workloads, connections and postures in `epitaxy_cbom_ingest_rejected_total`, but not rejected certificates.
 
 ## Publication and signatures
 
@@ -153,14 +155,14 @@ Epitaxy adds facts that CycloneDX has no field for as properties with the prefix
 | `epitaxy:hybrid:secretOrder` | Order of the two secrets in a hybrid group |
 | `epitaxy:tunnel` | The tunnel that carries the connection |
 | `epitaxy:certificate:source` | How Epitaxy found the certificate: `issued`, `caBundle`, `wire`, `uprobe` or `mount` |
-| `epitaxy:token:alg` | Signature algorithm of tokens that the workload accepts |
+| `epitaxy:token:alg` | Signature algorithm of the tokens of the workload |
 | `epitaxy:fips:mode`, `epitaxy:fips:pqStrengthClaimed` | The FIPS class, see below |
 | `epitaxy:ratchet:kemLevel`, `epitaxy:ratchet:signatureLevel`, `epitaxy:ratchet:tlsVersion` | The highest values that a connection reached |
 
 ## Downgrade detection
 
-When a policy reaches `HybridEnforced`, the engine starts a ratchet for its workloads. For each authenticated connection in the Envoy access logs, it keeps the highest level that it saw.
-A later connection with a lower level is a downgrade. The engine then sends the log event `epitaxy.security.quantum_downgrade` and increments `epitaxy_security_downgrade_anomalies_total`.
+For each authenticated caller in the Envoy access logs, the engine keeps the highest level that it saw. It does this in each stage of the policy.
+A later connection with a lower level is a downgrade. While the policy is in `HybridEnforced` or `PurePQCEnforced`, the engine then sends the log event `epitaxy.security.quantum_downgrade` and increments `epitaxy_security_downgrade_anomalies_total`.
 
 The marks are part of the document and of the summary, so they survive a new engine leader.
 The ratchet needs an authenticated caller. For traffic that no Envoy listener of a policy terminates, use `epitaxy_tls_handshakes_total` with `group_class="classical"`.
@@ -175,4 +177,4 @@ Epitaxy does not make a module compliant. It records what the configuration can 
 | `StrictSp80056C` | For a module that validates only the elliptic curve. The approved derivation of NIST SP 800-56C puts the secret of the curve first. `SecP256r1MLKEM768` and `SecP384r1MLKEM1024` do that, and `X25519MLKEM768` does not. |
 
 In the strict mode, the document records `epitaxy:fips:pqStrengthClaimed` as `false`, because such a validation claims no post-quantum strength.
-Envoy offers `X25519MLKEM768` and `MLKEM1024` only. A strict policy for an Envoy listener therefore always stops in `PreFlight` with the reason `FipsGroupUnavailable`.
+Envoy offers `X25519MLKEM768` and `MLKEM1024` only. A strict policy for an Envoy listener therefore stops in `PreFlight` with the reason `FipsGroupUnavailable`, unless it has `requirePreFlightChecks: false`.

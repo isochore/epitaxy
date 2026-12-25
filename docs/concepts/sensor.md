@@ -37,7 +37,7 @@ A handshake has one outcome. The circuit breakers count outcomes, so their defin
 TLS 1.3 encrypts alerts after the ServerHello. The sensor recognizes such an alert by its size and its position, and reports the description 255.
 A first response of two bytes in its own record has the same size as an alert, and the sensor then reports a server alert. HTTP servers do not send such a response.
 
-For QUIC, the sensor reads at most 8 datagrams with Initial packets for each connection.
+For QUIC, the sensor reads at most 8 datagrams with Initial packets in each direction of a connection.
 It reports `ok` when both sides send packets with a short header within 10 seconds, and `abort_close` when that does not occur.
 QUIC encrypts the failure reason, so an alert description is available only when it is in an Initial packet.
 
@@ -91,7 +91,8 @@ Read [Deep discovery](../guides/deep-discovery.md) before you turn it on.
 ## The kernel guard
 
 A policy with `downgradeProtection.mode: SocketReset` lets the sensor act. An installation with `inventoryOnly: true` has no policies, so its sensor only observes.
-For a protected pod, the programs read each ServerHello. When the selected group is not hybrid, or the version is below TLS 1.3, they drop the packets from the client after that point. The client waits, and then receives a reset.
+For a protected pod, the programs read each ServerHello. They drop the packets from the client after that point when the selected group has no ML-KEM part, when a session resumes without a key exchange, or when the version is below TLS 1.3. The client waits, and then receives a reset.
+The guard does not compare the level of the group with the policy. With `minKeyExchangeQuantumLevel: 0`, it checks only the version.
 This takes about 0.8 seconds in a local network, and up to about 3 seconds on slow paths.
 
 The guard reads only what the server sends. A client cannot avoid it with split, reordered or invalid segments.
@@ -101,9 +102,9 @@ A connection without TLS passes, for example an HTTP health check on a different
 
 A client cannot add a second TCP connection to a Multipath TCP connection of a protected pod. The first connection continues alone.
 
-The guard covers TCP servers only. It covers pods with the injected groups in an enforced or canary cohort, and pods with the label `epitaxy.isochore.github.io/ratchet-strict: "true"`.
-It never covers a pod in a protected namespace or a static pod. The label has no effect on them.
-At its start, each probe tests the guard on its own sockets. A node that fails this test blocks the policy in the stage `PreFlight`.
+The guard covers TCP servers only. From the stage `HybridEnforced`, it covers the pods with the injected groups in the canary cohort. In each stage, it covers the pods with the label or annotation `epitaxy.isochore.github.io/ratchet-strict: "true"`.
+It never covers a pod in a protected namespace or a static pod. The label and the annotation have no effect on them.
+At its start, each probe tests the guard on its own sockets. A node that fails this test blocks the policy in the stage `PreFlight`, unless the policy has `requirePreFlightChecks: false`.
 
 The guard has these limits:
 
@@ -124,7 +125,7 @@ An attacker can send handshakes to a public listener. Fixed limits keep the sens
 - The ring buffers have a fixed size. A lost event increments `epitaxy_probe_ringbuf_dropped_events_total`.
 - While the engine is away, the probe keeps a limited number of batches and drops the oldest ones.
 
-The metric `epitaxy_tls_handshakes_total` counts all handshakes and has no limit per prefix.
+The metric `epitaxy_tls_handshakes_total` counts each handshake that the probe assigns to a workload and whose outcome is known. It has no limit per prefix.
 [Monitoring](../operations/monitoring.md#blind-spots) gives alerts for lost data.
 
 ## Limits

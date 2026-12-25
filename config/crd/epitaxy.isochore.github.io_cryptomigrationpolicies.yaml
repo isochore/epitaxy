@@ -112,8 +112,9 @@ spec:
                     type: object
                   rotateSessionTicketsOnEnforce:
                     default: true
-                    description: Rotates the session ticket keys when enforcement
-                      starts, for EnvoySds only. The default is true.
+                    description: |-
+                      Manages the session ticket keys from the start of enforcement, for EnvoySds only. All proxies share one
+                      key ring, and a new key comes every 24 hours. The default is true.
                     type: boolean
                   stekDrainDuration:
                     default: 20m

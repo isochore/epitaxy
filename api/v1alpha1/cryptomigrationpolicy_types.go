@@ -154,7 +154,8 @@ type CredentialBindingsSpec struct {
 	TrustBundleSelector *metav1.LabelSelector `json:"trustBundleSelector,omitempty"`
 	// A pointer, because false is valid and differs from the default.
 
-	// Rotates the session ticket keys when enforcement starts, for EnvoySds only. The default is true.
+	// Manages the session ticket keys from the start of enforcement, for EnvoySds only. All proxies share one
+	// key ring, and a new key comes every 24 hours. The default is true.
 	// +optional
 	// +kubebuilder:default=true
 	RotateSessionTicketsOnEnforce *bool `json:"rotateSessionTicketsOnEnforce,omitempty"`

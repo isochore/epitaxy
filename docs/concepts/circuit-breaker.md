@@ -95,7 +95,7 @@ A trip races with other messages. The operator can send the next step at the mom
 A fence on each node decides. It works like a fencing token of a distributed lock.
 
 - Each rollout state has a generation. An agent accepts a higher generation and rejects a lower one.
-- After a trip, the agent rejects every state until one carries an acknowledgement of the generation that tripped.
+- After a trip, the agent rejects every state until one carries an acknowledgement of the generation that tripped, or of a later one.
 - The agent writes the fence to disk before it reports a result, so a restart does not forget a trip that the operator knows.
 
 When the agent cannot write the file, it stops. A node without a reliable fence must not serve canary credentials.
@@ -109,7 +109,7 @@ When the agent cannot write the file, it stops. A node without a reliable fence 
 | `HybridEnforced` after `Complete`; `HybridEnforced` and `TrustSync` after `classicalSunsetDeadline` | None. The condition `RollbackHeld` reports the failures. | Not necessary |
 | `PurePQCEnforced` | Stage `RolledBack`: hybrid groups with the classical certificate | `PurePQCCanary`, step 1 |
 
-The breaker state is first `Tripped`, and then `HoldForReview` when all nodes applied the rollback. Epitaxy never resumes by itself, because the cause is still there.
+The breaker state is first `Tripped`, and then `HoldForReview` when the data plane has the rollback and each connected agent confirmed it. Epitaxy never resumes by itself, because the cause is still there.
 You resume with the annotation `epitaxy.isochore.github.io/acknowledge-trip` and the exact generation of the trip. A wrong number has no effect. The [runbook](../operations/runbooks.md#a-breaker-tripped) has the commands.
 
 A trip report that arrives after the stage changed belongs to an old generation. The operator ignores it, and no condition or metric shows it.

@@ -211,7 +211,7 @@ func algorithms() error {
 	}
 	var b strings.Builder
 	b.WriteString("# Algorithms\n\nThe codepoints, OIDs and security levels that all components share. " +
-		"The quantum level is the NIST security category; 0 means that a quantum computer breaks the algorithm.\n")
+		"The quantum level is the NIST security category; 0 means that a quantum computer breaks the algorithm, or that no standard gives it a category.\n")
 	used := 0
 	for _, s := range []struct {
 		key, title string

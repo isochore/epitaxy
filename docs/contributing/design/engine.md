@@ -55,14 +55,14 @@ Rules of the document that the CycloneDX schema does not explain:
 - A protocol component with the role `client` and without `epitaxy:edge:peer` is an outbound posture. It has no effect on the two levels of the workload, because the external server decides.
 - A hybrid group is a `combiner` that depends on its two parts. The property for the secret order records which shared secret comes first, because an SP 800-56C evaluation needs it.
 - A certificate of a server that the workload called has the role `peer`. It has no effect on the levels, because the workload does not control it.
-- Email addresses in a certificate stay out of the document.
+- Email addresses in the alternative names of a certificate stay out of the document. An email address in the subject or issuer name stays in it.
 - Draft Kyber groups have the level 0, because no standard gives them a claim. A composite signature has the classical level of its weakest part and the quantum level of its ML-DSA part.
 
 Levels come from `api/registry/registry.json` and never from code.
 
 ## Ratchet marks
 
-For each authenticated caller, the engine keeps the highest KEM level, signature level and TLS version. Each value moves only up. A later handshake below a mark is a downgrade, and it gives an event when the policy of the workload is in an enforced stage.
+For each authenticated caller, the engine keeps the highest KEM level, signature level and TLS version. Each value moves only up. A later handshake below a mark is a downgrade, and it gives an event when the policy of the workload is in `HybridEnforced` or `PurePQCEnforced`.
 
 Only proxy access logs raise a mark, because only they contain an identity that mutual TLS verified. A probe sees an address.
 

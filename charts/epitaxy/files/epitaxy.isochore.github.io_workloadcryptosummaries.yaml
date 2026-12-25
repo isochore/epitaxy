@@ -300,8 +300,9 @@ spec:
                 format: int32
                 type: integer
               minObservedSignatureQuantumLevel:
-                description: Lowest NIST quantum level of the certificate signature
-                  of any connection inside the cluster.
+                description: |-
+                  Lowest NIST quantum level of the certificates, the SSH host keys and the tokens of the workload.
+                  0 means classical or unknown.
                 format: int32
                 type: integer
               minOutboundKemQuantumLevel:

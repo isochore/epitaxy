@@ -113,11 +113,11 @@ A TLS 1.3 session ticket lets a client resume a session. A ticket from before th
 In the mode `EnvoySds`, the operator therefore manages the session ticket encryption keys (STEK) of the listener.
 
 1. All proxies of a policy share one key ring, so a client can resume on another replica.
-2. At `HybridEnforced`, the operator puts a new key first. Old keys still decrypt during `stekDrainDuration` (20 minutes), and the proxies remove them one after the other. A sudden change on all proxies would cause a peak of full handshakes.
-3. After that, the key changes every 24 hours.
+2. The operator creates the ring when the policy enters `HybridEnforced` for the first time. Before that, each Envoy uses its own keys, and the ring does not contain them. Older tickets thus stop at this time, and their clients do a full handshake.
+3. After that, the operator puts a new key first every 24 hours. The old key still decrypts during `stekDrainDuration` (20 minutes), and the proxies remove it one after the other. A sudden change on all proxies would cause a peak of full handshakes.
 4. The canary chain has its own keys. A ticket of the baseline does not resume on the canary, so each canary connection proves a full handshake.
 
-The policy enters the next stage only when the drain is complete.
+The policy does not leave `HybridEnforced` while a drain runs.
 In the other delivery modes, the application owns its tickets. The condition `SessionTicketsNotManaged` reminds you. Restart the pods, which the rollout does, or disable tickets.
 
 ## Trust distribution
