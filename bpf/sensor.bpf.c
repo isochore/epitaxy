@@ -244,13 +244,15 @@ static __always_inline __u64 ep_cookie(const struct epitaxy_conn *conn, const st
 			   : p->cookie;
 }
 
-/* Writes the pending summary. Returns 0 when it is in the ring buffer. */
+/* Writes the pending summary, or the report of a lost first segment. That report does not change
+ * conn, because the hook of the other direction can use it now. Returns 0 when the record is in
+ * the ring buffer. */
 EP_GLOBAL int ep_emit(struct epitaxy_conn *conn, struct ep_pkt *p)
 {
 	struct epitaxy_conn_summary *s;
 	__u32 c2s, s2c;
 
-	if (!conn || !p || !conn->event_pending)
+	if (!conn || !p || (!p->head_lost && !conn->event_pending))
 		return 1;
 	s = bpf_ringbuf_reserve(&events, sizeof(*s), 0);
 	if (!s) {
@@ -259,7 +261,7 @@ EP_GLOBAL int ep_emit(struct epitaxy_conn *conn, struct ep_pkt *p)
 	}
 	/* The hooks of both directions can see the pending event at once. The claim comes after the
 	 * reservation, so a full ring buffer leaves the event for the next hook. */
-	if (!conn->head_lost && ep_fetch_or(&conn->flags, EPITAXY_F_EMITTED) & EPITAXY_F_EMITTED) {
+	if (!p->head_lost && ep_fetch_or(&conn->flags, EPITAXY_F_EMITTED) & EPITAXY_F_EMITTED) {
 		bpf_ringbuf_discard(s, BPF_RB_NO_WAKEUP);
 		return 1;
 	}
@@ -274,18 +276,18 @@ EP_GLOBAL int ep_emit(struct epitaxy_conn *conn, struct ep_pkt *p)
 	s2c = ep_dir_bytes(&conn->dir[EPITAXY_DIR_S2C]);
 	s->bytes_c2s = ep_swapped(conn) ? s2c : c2s;
 	s->bytes_s2c = ep_swapped(conn) ? c2s : s2c;
-	s->flags = conn->head_lost ? EPITAXY_F_HEAD_LOST : conn->flags & ~EPITAXY_F_EMITTED;
+	s->flags = p->head_lost ? EPITAXY_F_HEAD_LOST : conn->flags & ~EPITAXY_F_EMITTED;
 	s->mss_cache = p->mss;
 	s->local_port = p->local_port;
 	s->remote_port = p->remote_port;
 	s->tls_version = conn->tls_version;
 	s->cipher_suite = conn->cipher_suite;
 	s->selected_group = conn->selected_group;
-	s->retrans_segs = conn->head_lost ? 1 : conn->retrans_segs;
+	s->retrans_segs = p->head_lost ? 1 : conn->retrans_segs;
 	s->family = p->family;
 	s->transport = conn->transport;
 	s->role = conn->transport == EPITAXY_TR_SSH ? EPITAXY_ROLE_UNKNOWN : conn->role;
-	s->outcome = conn->head_lost ? EPITAXY_OUT_UNKNOWN : conn->outcome;
+	s->outcome = p->head_lost ? EPITAXY_OUT_UNKNOWN : conn->outcome;
 	s->group_class = conn->group_class;
 	s->alert_desc = conn->alert_desc;
 	s->alert_from = conn->alert_from;
@@ -293,7 +295,8 @@ EP_GLOBAL int ep_emit(struct epitaxy_conn *conn, struct ep_pkt *p)
 	s->close_kind = conn->close_kind;
 	__builtin_memset(s->_pad, 0, sizeof(s->_pad));
 	bpf_ringbuf_submit(s, ep_wake(&events));
-	conn->event_pending = 0;
+	if (!p->head_lost)
+		conn->event_pending = 0;
 	return 0;
 }
 
@@ -756,16 +759,6 @@ static __always_inline int ep_head_lost(const struct bpf_tcp_sock *tp, const str
 	return !p->egress && p->poff < p->len && !tp->data_segs_in && (__s32)(p->seq - tp->rcv_nxt) > 0;
 }
 
-/* The retransmission of the first segment starts the normal tracking. */
-static __always_inline void ep_emit_head_lost(struct epitaxy_conn *conn, struct ep_pkt *p)
-{
-	conn->head_lost = 1;
-	conn->event_pending = 1;
-	ep_emit(conn, p);
-	conn->event_pending = 0;
-	conn->head_lost = 0;
-}
-
 /* Reads the TCP option at p->off, or the first one. Returns 0 when options follow, 1 at the end and
  * 2 for a request to add this connection to a Multipath TCP connection (RFC 8684, section 3.2). */
 EP_GLOBAL int ep_tcp_option(ep_ctx_t ctx, struct ep_pkt *p)
@@ -951,13 +944,13 @@ static __always_inline int ep_skb(struct __sk_buff *skb, __u8 egress)
 		if (p.poff >= p.len)
 			return 1;
 		/* The storage of a strict socket comes from sock_ops only: the first payload can arrive
-		 * on another CPU before that, and it must not select the protocol. */
-		if (sk->state == BPF_TCP_SYN_RECV && bpf_sk_storage_get(&strict_socks, sk, 0, 0))
+		 * on another CPU before that, and it must neither select the protocol nor delete the storage. */
+		lost = ep_head_lost(tp, &p);
+		if ((lost || sk->state == BPF_TCP_SYN_RECV) && bpf_sk_storage_get(&strict_socks, sk, 0, 0))
 			return 1;
 		cg = bpf_skb_cgroup_id(skb);
 		if (bpf_map_lookup_elem(&cgroup_skip, &cg))
 			return 1;
-		lost = ep_head_lost(tp, &p);
 		kind = ep_sent_before(tp, &p) ? EP_MATCH_NONE : ep_match(skb, &p);
 		if (!lost) {
 			conn = ep_adopt(sk, &p, kind);
@@ -985,7 +978,9 @@ static __always_inline int ep_skb(struct __sk_buff *skb, __u8 egress)
 			conn->transport = EPITAXY_TR_TCP_TLS;
 			conn->role = EPITAXY_ROLE_SERVER;
 			p.mss = tp->mss_cache;
-			ep_emit_head_lost(conn, &p);
+			p.head_lost = 1;
+			ep_emit(conn, &p);
+			/* The retransmission of the segment starts the normal tracking. */
 			bpf_sk_storage_delete(&conn_store, sk);
 			return 1;
 		}
@@ -994,7 +989,8 @@ static __always_inline int ep_skb(struct __sk_buff *skb, __u8 egress)
 tracked:
 	p.mss = tp->mss_cache;
 	if (conn->guard && ep_head_lost(tp, &p)) {
-		ep_emit_head_lost(conn, &p);
+		p.head_lost = 1;
+		ep_emit(conn, &p);
 		return 1;
 	}
 	verdict = ep_tcp_conn(skb, conn, &p);

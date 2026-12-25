@@ -60,6 +60,7 @@ struct ep_pkt {
 	__u32 mss EP_SLOT;
 	__u16 local_port EP_SLOT, remote_port EP_SLOT;
 	__u8 family EP_SLOT, egress EP_SLOT, dir EP_SLOT, has_stop EP_SLOT;
+	__u8 head_lost EP_SLOT;          /* the summary reports a lost first segment */
 };
 
 static __always_inline __u32 ep_min(__u32 a, __u32 b)

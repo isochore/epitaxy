@@ -11,6 +11,7 @@ struct ep_test_in {
 	__u64 cookie;
 	__u32 egress;
 	__u32 snd_nxt; /* what tcp_sock has; not 0: a new server socket */
+	__u32 head_lost, _pad;
 };
 
 struct {
@@ -46,6 +47,11 @@ int epitaxy_test_skb(struct __sk_buff *skb)
 	if (ep_parse(skb, &p, &proto))
 		return 1;
 	p.cookie = in->cookie;
+	if (in->head_lost) {
+		p.head_lost = 1;
+		ep_emit(conn, &p);
+		return 1;
+	}
 	if (proto == IPPROTO_UDP) {
 		ep_quic(skb, &p, 1);
 		return 1;

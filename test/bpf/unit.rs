@@ -219,6 +219,8 @@ struct Rig {
     client: bool,
     /// The socket exists before the cgroup becomes strict.
     existing: bool,
+    /// The next segments are not the first of their stream.
+    head_lost: bool,
     cookie: u64,
 }
 
@@ -257,6 +259,7 @@ impl Rig {
             rb,
             client: true,
             existing: false,
+            head_lost: false,
             cookie: 1,
         }
     }
@@ -319,7 +322,8 @@ impl Rig {
     }
 
     fn run(&self, pkt: &[u8], egress: bool, gso: Option<(u32, u32)>) -> u32 {
-        let mut tin = [0u8; 16];
+        let mut tin = [0u8; 24];
+        tin[16] = self.head_lost.into();
         tin[..8].copy_from_slice(&self.cookie.to_ne_bytes());
         tin[8..12].copy_from_slice(&u32::from(egress).to_ne_bytes());
         if !self.client && !self.existing {
@@ -1598,6 +1602,28 @@ fn summary_once(r: &mut Rig) -> T {
     Ok(())
 }
 
+/// The report of a lost first segment does not change the state, which the hook of the other
+/// direction can use at the same time.
+fn head_lost_keeps_the_state(r: &mut Rig) -> T {
+    r.reset(true);
+    r.hello(&alert(2, 40));
+    eq!(one_summary(r)?.alert_desc, 40);
+    for pending in [0, 1] {
+        let mut c = r.conn();
+        c.event_pending = pending;
+        c.flags &= !f(Flag::EPITAXY_F_EMITTED);
+        r.set_conn(&c);
+        r.head_lost = true;
+        r.s2c(100, &[1]);
+        r.head_lost = false;
+        eq!(one_summary(r)?.flags, f(Flag::EPITAXY_F_HEAD_LOST));
+        check!(abi::bytes(&r.conn()) == abi::bytes(&c));
+    }
+    r.s2c(100, &[]);
+    eq!(one_summary(r)?.alert_desc, 40);
+    Ok(())
+}
+
 impl Rig {
     fn reset_keep_events(&mut self, client: bool) {
         self.client = client;
@@ -2431,6 +2457,7 @@ fn main() {
         ("outcome/tls12", outcomes12),
         ("outcome/summary_retry", summary_retry),
         ("outcome/summary_once", summary_once),
+        ("outcome/head_lost", head_lost_keeps_the_state),
         ("capture/ranges", capture_ranges),
         ("capture/caps", capture_caps),
         ("capture/ssh", ssh_capture),

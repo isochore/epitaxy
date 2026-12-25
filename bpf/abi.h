@@ -71,8 +71,8 @@ struct epitaxy_conn {                 /* 176 bytes, BPF_MAP_TYPE_SK_STORAGE valu
 	                                     record after the client flight */
 	__u8  hrr_count, close_kind, event_pending;
 	__u8  guard;                      /* enum epitaxy_guard */
-	__u8  head_lost;                  /* the pending summary reports a lost first segment */
 	__u8  early;                      /* the ClientHello arrived on the listener */
+	__u8  _pad;
 };
 
 struct epitaxy_conn_summary {         /* 112 bytes, ring buffer events */
