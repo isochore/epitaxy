@@ -45,6 +45,13 @@ jobs:
           target
           bin/cargo-audit-*
         key: cargo-${{ matrix.target }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+    # GitHub limits the downloads of the schemas for each address, and the runners share addresses.
+    - if: matrix.target == 'test-chart'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: bin/schemas
+        key: schemas-${{ hashFiles('Makefile') }}
+        restore-keys: schemas-
     # crates/probe compiles its BPF object and links libelf, zlib and zstd statically.
     - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang libelf-dev zlib1g-dev libzstd-dev
     - run: make ${{ matrix.target }}
