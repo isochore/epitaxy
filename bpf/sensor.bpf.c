@@ -463,15 +463,16 @@ static __always_inline int ep_quic_type(__u32 version, __u8 b0)
 	if (!version)
 		return EPITAXY_QUIC_VN;
 	if (version == 1)
-		return t == 0 ? EPITAXY_QUIC_INITIAL : t == 3 ? EPITAXY_QUIC_RETRY : -1;
+		return t == 0 ? EPITAXY_QUIC_INITIAL : t == 2 ? EPITAXY_QUIC_HANDSHAKE : t == 3 ? EPITAXY_QUIC_RETRY : -1;
 	if (version == EP_QUIC_V2)
-		return t == 1 ? EPITAXY_QUIC_INITIAL : t == 0 ? EPITAXY_QUIC_RETRY : -1;
+		return t == 1 ? EPITAXY_QUIC_INITIAL : t == 3 ? EPITAXY_QUIC_HANDSHAKE : t == 0 ? EPITAXY_QUIC_RETRY : -1;
 	return -1;
 }
 
 /* Reads the first 8 bytes of the destination and of the source connection ID of a long header. The
- * value is 0 for a shorter ID: only a server can choose one (RFC 9000 section 7.2). */
-static __always_inline void ep_quic_ids(ep_ctx_t ctx, __u32 off, __u32 dlen, __u64 id[2])
+ * value is 0 for a shorter ID: only a server can choose one (RFC 9000 section 7.2). Returns the
+ * position after the IDs, or 0. */
+static __always_inline __u32 ep_quic_ids(ep_ctx_t ctx, __u32 off, __u32 dlen, __u64 id[2])
 {
 	__u32 pos = 5, k;
 	__u8 n;
@@ -479,12 +480,33 @@ static __always_inline void ep_quic_ids(ep_ctx_t ctx, __u32 off, __u32 dlen, __u
 #pragma unroll
 	for (k = 0; k < 2; k++) {
 		if (pos >= dlen || bpf_skb_load_bytes(ctx, off + pos, &n, 1) || n > 20)
-			return;
+			return 0;
 		pos++;
 		if (n >= 8 && (pos + 8 > dlen || bpf_skb_load_bytes(ctx, off + pos, &id[k], 8)))
-			return;
+			return 0;
 		pos += n;
 	}
+	return pos;
+}
+
+/* A short header packet follows the Handshake packet of this datagram. A client that closes at once
+ * sends its only short header packet there. pos is the position of the length field. */
+static __always_inline int ep_quic_short_follows(ep_ctx_t ctx, __u32 off, __u32 dlen, __u32 pos)
+{
+	__u64 v;
+	__u32 n;
+	__u8 b;
+
+	/* The authentication tag is longer than the 8 bytes. */
+	if (!pos || pos + 8 > dlen || bpf_skb_load_bytes(ctx, off + pos, &v, 8))
+		return 0;
+	v = bpf_be64_to_cpu(v);
+	n = 1U << (v >> 62);
+	v = (v << 2 >> 2) >> (64 - 8 * n);
+	if (v >= dlen)
+		return 0;
+	pos += n + (__u32)v;
+	return pos < dlen && !bpf_skb_load_bytes(ctx, off + pos, &b, 1) && (b & 0xc0) == 0x40;
 }
 
 /* An Initial packet belongs to the known connection when its destination connection ID is the first
@@ -532,6 +554,13 @@ EP_GLOBAL int ep_quic_dgram(ep_ctx_t ctx, struct ep_pkt *p, __u64 cg, __u32 off,
 	type = ep_quic_type(version, b0);
 	if (type < 0)
 		return 0;
+	if (type == EPITAXY_QUIC_HANDSHAKE) {
+		if (fl && !fl->done[dir] && ep_quic_short_follows(ctx, off, dlen, ep_quic_ids(ctx, off, dlen, id))) {
+			fl->done[dir] = 1;
+			ep_quic_emit(ctx, p, &key, off, dlen, 0, EPITAXY_QUIC_SHORT, start, cg);
+		}
+		return 0;
+	}
 	if (type == EPITAXY_QUIC_INITIAL) {
 		ep_quic_ids(ctx, off, dlen, id);
 		if (!fl)
