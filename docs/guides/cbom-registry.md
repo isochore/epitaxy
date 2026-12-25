@@ -41,6 +41,10 @@ registry.example.com/security/cbom/production-1/shop/deployment-shop@sha256:7bc2
 With `inventoryOnly: true`, the second command fails, because the cluster has no `LiveCBOM` API.
 An empty first line means that the engine published nothing yet. `epitaxy_cbom_publications_total` counts the results.
 
+The engine sends its credential only to the host in `cbom.ociRepository` and to the token service that this registry names.
+
+To move to another registry, create the credentials for it and change `cbom.ociRepository`. The engine then publishes a new document for each workload with traffic and does not read the old ones. A change of `clusterName` has the same effect. The [ratchet marks](../concepts/live-cbom.md#downgrade-detection) in the old documents start again.
+
 ## Read a document
 
 ```sh

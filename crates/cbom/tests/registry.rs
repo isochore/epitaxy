@@ -21,7 +21,7 @@ async fn publish_to_registry() {
     let creds = std::env::var("REGISTRY_USER")
         .ok()
         .map(|u| (u, env("REGISTRY_PASSWORD")));
-    let registry = Registry::new(Some(&ca), creds).unwrap();
+    let registry = Registry::new(&env("REGISTRY"), Some(&ca), creds).unwrap();
     let signer = Signer::from_pem(&std::fs::read(env("SIGNING_KEY")).unwrap()).unwrap();
     let key = WorkloadKey::new("payments", "Deployment", "api");
     let snapshot = Snapshot {

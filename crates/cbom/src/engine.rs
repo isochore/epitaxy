@@ -266,8 +266,29 @@ impl Engine {
             Some(cfg) => oci::docker_auth(&cfg, host)?,
             None => None,
         };
-        let registry = Arc::new(Registry::new(self.cfg.registry_ca.as_deref(), creds)?);
+        let registry = Arc::new(Registry::new(host, self.cfg.registry_ca.as_deref(), creds)?);
         Ok((signer, registry))
+    }
+
+    fn repository(&self, k: &WorkloadKey) -> Result<Repository, String> {
+        Repository::for_workload(
+            &self.cfg.oci_repository,
+            &self.cfg.cluster,
+            &k.namespace,
+            &k.kind,
+            &k.name,
+        )
+    }
+
+    /// Whether `uri` names a digest in the repository of the workload.
+    fn owns(&self, k: &WorkloadKey, uri: &str) -> bool {
+        let Ok(repo) = self.repository(k) else {
+            return false;
+        };
+        uri.strip_prefix(&format!("{}@sha256:", repo.name()))
+            .is_some_and(|hex| {
+                hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            })
     }
 
     /// Publishes the due documents, then queues their status writes, so a summary never points
@@ -304,13 +325,7 @@ impl Engine {
                     continue;
                 }
             };
-            let repo = match Repository::for_workload(
-                &self.cfg.oci_repository,
-                &self.cfg.cluster,
-                &k.namespace,
-                &k.kind,
-                &k.name,
-            ) {
+            let repo = match self.repository(k) {
                 Ok(r) => r,
                 Err(e) => {
                     tracing::error!(workload = ?k, error = %e, "CBOM repository");
@@ -708,6 +723,13 @@ impl Engine {
         }
         let digest = st["latestCbomDigest"].as_str();
         if let (Some(d), Some(u)) = (digest, st["latestCbomOciUri"].as_str()) {
+            if !self.owns(&key, u) {
+                tracing::warn!(workload = ?key, uri = %u, "the status names a CBOM outside the repository of the workload; publish a new one");
+                if let Some(w) = lock(&self.model).workloads.get_mut(&key) {
+                    w.changed = true;
+                }
+                return;
+            }
             let published = (d.to_owned(), u.to_owned());
             // The next status write must keep the reference, also when the registry is down now.
             lock(&self.published).insert(key.clone(), published.clone());
@@ -1487,13 +1509,46 @@ pub(crate) mod tests {
         assert!(stopped.is_ok() && !asked.load(Ordering::Relaxed));
     }
 
+    fn reference(repository: &str) -> Value {
+        format!("{repository}@sha256:{}", "b".repeat(64)).into()
+    }
+
+    /// After a change of `--oci-repository`, the documents go to the new registry although their
+    /// postures are the same. A status can also name a repository that the engine never used.
+    #[test]
+    fn a_reference_outside_the_repository_of_the_workload_gives_a_new_document() {
+        let old = engine();
+        log(&old, "spiffe://c/ns/a/sa/b", "X25519MLKEM768");
+        let k = envoy().workload;
+        let digest = cbom::document(&Snapshot::of(&lock(&old.model), &k), 100).unwrap();
+        for uri in [
+            reference("old.invalid/v/c/edge/deployment-envoy"),
+            reference("r.invalid/v/c/edge/deployment-other"),
+            reference("r.invalid/v/c/edge/deployment-envoy/x"),
+            "r.invalid/v/c/edge/deployment-envoy@sha256:bb".into(),
+            "r.invalid/v/c/edge/deployment-envoy:latest".into(),
+        ] {
+            let mut o = summary(&old);
+            o.data["status"]["latestCbomDigest"] = digest.digest.clone().into();
+            o.data["status"]["latestCbomOciUri"] = uri.clone();
+            let e = engine();
+            e.restore_status(&o, true);
+            assert!(lock(&e.unrestored).is_empty(), "no request for {uri}");
+            assert!(summary(&e).data["status"]["latestCbomOciUri"].is_null());
+            assert!(e.due(100, false).is_empty(), "the debounce starts");
+            log(&e, "spiffe://c/ns/a/sa/b", "X25519MLKEM768");
+            assert!(e.due(101, false).is_empty());
+            assert_eq!(e.due(200, false), std::slice::from_ref(&k), "{uri}");
+        }
+    }
+
     #[test]
     fn a_registry_outage_at_failover_keeps_the_reference_and_holds_the_publication() {
         let e = engine();
         let k = envoy().workload;
         let mut o = summary(&e);
         o.data["status"]["latestCbomDigest"] = "sha256:aa".into();
-        o.data["status"]["latestCbomOciUri"] = "r.invalid/v@sha256:bb".into();
+        o.data["status"]["latestCbomOciUri"] = reference("r.invalid/v/c/edge/deployment-envoy");
         e.restore_status(&o, true);
         // The registry does not answer, so the marks of the document are not in the model.
         assert_eq!(summary(&e).data["status"]["latestCbomDigest"], "sha256:aa");
