@@ -62,7 +62,7 @@ Levels come from `api/registry/registry.json` and never from code.
 
 ## Ratchet marks
 
-For each authenticated caller, the engine keeps the highest KEM level, signature level and TLS version. Each value moves only up. A later handshake below a mark is a downgrade, and it gives an event when the policy of the workload is in `HybridEnforced` or `PurePQCEnforced`.
+For each authenticated caller, the engine keeps the highest KEM level, signature level and TLS version. Each value moves only up. A later handshake below a mark is a downgrade, and it gives an event when the policy of the workload is in `HybridEnforced`, `TrustSync` or `PurePQCEnforced`. In `PurePQCCanary`, a caller changes between two certificates, so a lower level is normal.
 
 Only proxy access logs raise a mark, because only they contain an identity that mutual TLS verified. A probe sees an address.
 

@@ -570,8 +570,13 @@ pub struct Policy {
 }
 
 impl Policy {
+    /// `PurePQCCanary` is absent: there a caller changes between two certificates, and each change
+    /// back to the classical one would count as a downgrade.
     pub fn enforced(&self) -> bool {
-        matches!(self.stage.as_str(), "HybridEnforced" | "PurePQCEnforced")
+        matches!(
+            self.stage.as_str(),
+            "HybridEnforced" | "TrustSync" | "PurePQCEnforced"
+        )
     }
     /// The rule of `internal/agentsync.Matches`.
     fn selects(&self, pod: &PodInfo, envoy_gateway_namespace: &str) -> bool {
@@ -2342,15 +2347,23 @@ mod tests {
             .ingest_access_log(&envoy, &rec("X25519", "TLSv1.3"), Some(0), 11)
             .unwrap();
         assert!(ev.is_empty(), "the ratchet starts at an enforced stage");
-        m.cluster
-            .policies
-            .get_mut(&("shop".into(), "gw".into()))
-            .unwrap()
-            .stage = "HybridEnforced".into();
-        let (ev, _) = m
-            .ingest_access_log(&envoy, &rec("X25519", "TLSv1.2"), Some(0), 12)
-            .unwrap();
-        assert_eq!(ev.len(), 1);
+        let mut ev = Vec::new();
+        for (stage, events) in [
+            ("PurePQCCanary", 0),
+            ("TrustSync", 1),
+            ("PurePQCEnforced", 1),
+            ("HybridEnforced", 1),
+        ] {
+            m.cluster
+                .policies
+                .get_mut(&("shop".into(), "gw".into()))
+                .unwrap()
+                .stage = stage.into();
+            (ev, _) = m
+                .ingest_access_log(&envoy, &rec("X25519", "TLSv1.2"), Some(0), 12)
+                .unwrap();
+            assert_eq!(ev.len(), events, "{stage}");
+        }
         assert_eq!(
             (ev[0].previous.kem, ev[0].current.kem, ev[0].current.tls),
             (3, 0, 0x0303)

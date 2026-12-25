@@ -162,7 +162,7 @@ Epitaxy adds facts that CycloneDX has no field for as properties with the prefix
 ## Downgrade detection
 
 For each authenticated caller in the Envoy access logs, the engine keeps the highest level that it saw. It does this in each stage of the policy.
-A later connection with a lower level is a downgrade. While the policy is in `HybridEnforced` or `PurePQCEnforced`, the engine then sends the log event `epitaxy.security.quantum_downgrade` and increments `epitaxy_security_downgrade_anomalies_total`.
+A later connection with a lower level is a downgrade. While the policy is in `HybridEnforced`, `TrustSync` or `PurePQCEnforced`, the engine then sends the log event `epitaxy.security.quantum_downgrade` and increments `epitaxy_security_downgrade_anomalies_total`.
 
 The marks are part of the document and of the summary, so they survive a new engine leader.
 The ratchet needs an authenticated caller. For traffic that no Envoy listener of a policy terminates, use `epitaxy_tls_handshakes_total` with `group_class="classical"`.
