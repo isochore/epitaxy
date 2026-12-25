@@ -204,10 +204,11 @@ agent-kind-down:
 # The CustomResourceDefinitions and the cert-manager objects have no schema there; make e2e applies them.
 .PHONY: test-chart
 test-chart:
+	@mkdir -p bin/schemas
 	@set -e; for v in --set=cbom.ociRepository=registry.example.com/epitaxy --values=charts/epitaxy/testdata/every-option.yaml --set=inventoryOnly=true; do \
 		helm lint --strict --namespace epitaxy-system charts/epitaxy $$v; \
 		helm template epitaxy charts/epitaxy --namespace epitaxy-system $$v \
-			| $(GO_TOOL) kubeconform -strict -summary -kubernetes-version $(ENVTEST_K8S_VERSION) -skip CustomResourceDefinition,Certificate,Issuer; \
+			| $(GO_TOOL) kubeconform -strict -summary -cache bin/schemas -kubernetes-version $(ENVTEST_K8S_VERSION) -skip CustomResourceDefinition,Certificate,Issuer; \
 	done
 	go test -tags chart -count=1 ./charts/epitaxy
 
