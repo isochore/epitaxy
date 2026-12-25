@@ -80,11 +80,11 @@
       "name": "X25519MLKEM768",
       "properties": [
         {
-          "name": "valence:hybrid:secretOrder",
+          "name": "epitaxy:hybrid:secretOrder",
           "value": "ML-KEM-768,X25519"
         },
         {
-          "name": "valence:tls:namedGroup",
+          "name": "epitaxy:tls:namedGroup",
           "value": "0x11EC"
         }
       ],
@@ -123,19 +123,19 @@
       "name": "QUIC",
       "properties": [
         {
-          "name": "valence:fips:mode",
+          "name": "epitaxy:fips:mode",
           "value": "Standard"
         },
         {
-          "name": "valence:role",
+          "name": "epitaxy:role",
           "value": "server"
         },
         {
-          "name": "valence:tls:namedGroup",
+          "name": "epitaxy:tls:namedGroup",
           "value": "0x11EC"
         },
         {
-          "name": "valence:tunnel",
+          "name": "epitaxy:tunnel",
           "value": "none"
         }
       ],
@@ -171,12 +171,12 @@
       "name": "edge",
       "properties": [
         {
-          "name": "valence:workload:kind",
+          "name": "epitaxy:workload:kind",
           "value": "Deployment"
         },
         {
-          "name": "valence:posture:digest",
-          "value": "sha256:2f0d628f2d2ce7d80b257c379e665c75ab821b77ff48191a463345d52d6742ce"
+          "name": "epitaxy:posture:digest",
+          "value": "sha256:a8ffac4dc2ad43ad04f6482401eacf9a4ea8e12f7df324c0bd6ea911a24c1daf"
         }
       ],
       "type": "application"

@@ -31,9 +31,13 @@ const cosignRegistry = "cosign-registry.test:5000"
 
 func docker(t *testing.T, args ...string) string {
 	t.Helper()
-	out, err := exec.Command("docker", args...).CombinedOutput()
+	// The progress of an image pull goes to stderr.
+	var stderr strings.Builder
+	cmd := exec.Command("docker", args...)
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("docker %s: %v\n%s", strings.Join(args, " "), err, out)
+		t.Fatalf("docker %s: %v\n%s", strings.Join(args, " "), err, stderr.String())
 	}
 	return strings.TrimSpace(string(out))
 }
@@ -54,7 +58,7 @@ func TestCosign(t *testing.T) {
 
 	writeFile(t, filepath.Join(dir, "zot.json"), []byte(`{"distSpecVersion":"1.1.1","storage":{"rootDirectory":"/tmp/zot"},`+
 		`"http":{"address":"0.0.0.0","port":"5000","tls":{"cert":"/tls/`+filepath.Base(certFile)+`","key":"/tls/`+filepath.Base(keyFile)+`"}},"log":{"level":"warn"}}`))
-	network := "wt-apiserver-cosign-" + strings.ToLower(rand.Text()[:8])
+	network := "epitaxy-cosign-" + strings.ToLower(rand.Text()[:8])
 	docker(t, "network", "create", network)
 	t.Cleanup(func() { _ = exec.Command("docker", "network", "rm", network).Run() })
 	roots := x509.NewCertPool()
@@ -133,7 +137,7 @@ func testCosignRegistry(t *testing.T, tr *http.Transport, signer crypto.Signer, 
 ) {
 	pub := publisher{signer: signer, opts: []remote.Option{remote.WithTransport(tr)}}
 	repo := func(workload string) name.Repository {
-		r, err := name.NewRepository(cosignRegistry+"/valence/kind/payments/deployment-"+workload, name.StrictValidation)
+		r, err := name.NewRepository(cosignRegistry+"/epitaxy/kind/payments/deployment-"+workload, name.StrictValidation)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-# DownstreamListenerWeighted with the real valence-credential-agent in the kind smoke test.
-# The Envoy pods mount the csi.valence.io SDS volume through an EnvoyProxy, in place of the pod webhook.
+# DownstreamListenerWeighted with the real epitaxy-credential-agent in the kind smoke test.
+# The Envoy pods mount the csi.epitaxy.isochore.github.io SDS volume through an EnvoyProxy, in place of the pod webhook.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -18,16 +18,16 @@ spec:
       envoyDeployment:
         pod:
           volumes:
-          - name: valence-sds
+          - name: epitaxy-sds
             csi:
-              driver: csi.valence.io
+              driver: csi.epitaxy.isochore.github.io
               volumeAttributes:
                 mode: sds
                 policy: smoke-agent/gw
         container:
           volumeMounts:
-          - name: valence-sds
-            mountPath: /var/run/valence/sds
+          - name: epitaxy-sds
+            mountPath: /var/run/epitaxy/sds
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: GatewayClass
@@ -45,12 +45,12 @@ spec:
 apiVersion: v1
 kind: Secret
 metadata:
-  name: valence-sds
+  name: epitaxy-sds
   namespace: smoke-agent
 type: gateway.envoyproxy.io/sds
 stringData:
-  url: unix:///var/run/valence/sds/sds.sock
-  secretName: valence/smoke-agent/gw/baseline
+  url: unix:///var/run/epitaxy/sds/sds.sock
+  secretName: epitaxy/smoke-agent/gw/baseline
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
@@ -68,7 +68,7 @@ spec:
       mode: Terminate
       certificateRefs:
       - kind: Secret
-        name: valence-sds
+        name: epitaxy-sds
 ---
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: ClientTrafficPolicy
@@ -157,18 +157,18 @@ spec:
   ca:
     secretName: smoke-agent-ca
 ---
-# The Valence internal CA: the test writes Secret valence-internal-ca from its own CA.
+# The Epitaxy internal CA: the test writes Secret epitaxy-internal-ca from its own CA.
 apiVersion: cert-manager.io/v1
 kind: Issuer
 metadata:
-  name: valence-internal-ca
-  namespace: valence-system
+  name: epitaxy-internal-ca
+  namespace: epitaxy-system
 spec:
   ca:
-    secretName: valence-internal-ca
+    secretName: epitaxy-internal-ca
 ---
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: valence-probe
-  namespace: valence-system
+  name: epitaxy-probe
+  namespace: epitaxy-system

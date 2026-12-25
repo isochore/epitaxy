@@ -1,4 +1,4 @@
-# Design of Valence
+# Design of Epitaxy
 
 These pages are for a person who changes the code. They record the reasons and the invariants that the code does not show.
 Read [Architecture](../../concepts/architecture.md) first: it lists the components, the connections and the effect of a component that stops.
@@ -18,7 +18,7 @@ Types, limits and field names are in the code and in the [reference pages](../..
 | :--- | :--- |
 | `api/` | The Go types of the two API groups, and `api/registry` with the algorithm table |
 | `bpf/` | The eBPF programs. `abi.h` is shared with user space, and `tls.h` holds the parser. |
-| `charts/valence/` | The Helm chart. `files/` is generated. |
+| `charts/epitaxy/` | The Helm chart. `files/` is generated. |
 | `cmd/` | The `main` packages of the two Go binaries |
 | `config/` | Generated CRDs and RBAC, and the samples |
 | `crates/wire` | Parsers for TLS, QUIC, SSH and X.509, without I/O |
@@ -61,11 +61,12 @@ The Rust binaries parse untrusted input or hold the private keys of workloads. T
 | :--- | :--- | :--- |
 | All state of a rollout is in the policy status | State in memory or in a ConfigMap | A new leader continues with the same step and generation. |
 | The cohort of a client is a hash of its address | A random choice for each connection | A client keeps its cohort. The probe computes the same hash as Envoy, so it needs no signal from Envoy. |
-| An `EnvoyPatchPolicy` with JSON Patch `test` operations | An Envoy extension server | The operator stays out of the xDS path. If Envoy Gateway generates another shape, the patch fails and Envoy keeps its configuration. |
+| An `EnvoyPatchPolicy` with JSON Patch `test` operations | An Envoy extension server | The operator stays out of the xDS path. If Envoy Gateway generates another shape, the policy reports `Programmed=False` and the rollout stops. Envoy Gateway applies each operation alone, so the operations that succeed stay. |
 | `ProxyReject` offers only post-quantum curves | An RBAC filter on the negotiated group | Envoy RBAC has no input for the negotiated group. |
 | `SocketReset` drops packets and shortens the user timeout | A program that closes the socket | A `cgroup_skb` program cannot send a reset. |
 | The agent has no permission to sign or to read Secrets | Issuance by the agent | A compromised node gets certificates only for the pods that run on it. |
-| The operator renders its webhooks | Webhooks in the chart | The exclusions in the webhooks and the list in the code cannot drift. The certificate rotation also needs one writer for the CA bundles. |
+| A second ClusterRole for the writes in workload namespaces | One ClusterRole that the chart splits by verb | The marker names the role, so the source shows where a permission applies. The snapshot with `operator.namespaces` fails when a new write stays cluster-wide. |
+| The chart renders the webhooks, and cert-manager writes the CA bundles | The operator renders its webhooks | A write permission on a webhook configuration gives every pod of the cluster, and admission control cannot limit it. A test compares the exclusions in the chart with the list in the code. |
 | The fence is a lock around the action | An atomic generation counter | The action writes files and secrets. An atomic word cannot order two actions. |
 
 ### Installation
@@ -73,6 +74,6 @@ The Rust binaries parse untrusted input or hold the private keys of workloads. T
 | Decision | Alternative | Reason |
 | :--- | :--- | :--- |
 | CRDs are templates with the policy `keep` | The `crds/` directory, or a second chart | Helm never updates `crds/`, and a user can forget a second chart. `keep` protects the objects at an uninstall. |
-| The namespace is always `valence-system` | A free choice | Token audiences, certificate names and the protected list contain it. The chart refuses another namespace. |
+| The namespace is always `epitaxy-system` | A free choice | Token audiences, certificate names and the protected list contain it. The chart refuses another namespace. |
 | `registry.json` is the only algorithm table | A table for each language | The probe, the engine and the sunset webhook must give one answer for one codepoint. |
 | A hook Job creates the signing key | A key in the values, or a Helm `lookup` | The key never enters the release Secret. |

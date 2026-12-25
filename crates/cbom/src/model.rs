@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! The posture model: one entry per workload with its accepted server
-//! postures, its verified internal edges, the evidence counters of the summary window and the
+//! postures, the postures of its connections that leave the cluster, its verified internal edges, the evidence counters of the summary window and the
 //! ratchet marks of the authenticated edges. The cluster index (pods, policies, certificates, tokens, tunnel
 //! nodes and sunset rules) lives next to it, so one lock covers a consistent view.
 //!
@@ -18,6 +18,8 @@ use proto::agility::v1::{
     Transport, Tunnel, WorkloadCertificate,
 };
 use wire::x509::{CertSummary, MAX_ALT_NAME_BYTES, MAX_ALT_NAMES};
+
+use crate::cbom::Entry;
 
 /// Unix seconds.
 pub type Secs = u64;
@@ -46,11 +48,12 @@ impl WorkloadKey {
     }
 }
 
-pub const WORKLOAD_KINDS: [&str; 6] = [
+pub const WORKLOAD_KINDS: [&str; 7] = [
     "Deployment",
     "StatefulSet",
     "DaemonSet",
     "Job",
+    "CronJob",
     "Pod",
     "Host",
 ];
@@ -187,7 +190,7 @@ struct LegacyCaller {
 const WINDOW_SLOTS: u64 = 5;
 
 const MSS_VALUES_PER_BUCKET: usize = 32;
-const LEGACY_PER_BUCKET: usize = 32;
+const LEGACY_PER_BUCKET: usize = 16;
 const JWT_ALGS: usize = 8;
 
 #[derive(Debug, Default)]
@@ -195,6 +198,12 @@ pub struct Workload {
     pub edges: HashMap<EdgeKey, Edge>,
     /// Accepted server postures of callers without a verified identity.
     pub accepted: HashMap<Posture, Secs>,
+    /// Client postures of connections that leave the cluster.
+    pub outbound: HashMap<Posture, Secs>,
+    /// Destinations outside the cluster that got a classical key exchange. Their addresses change,
+    /// so only the summary names them.
+    pub destinations: Peers,
+    pub evidence: CallerEvidence,
     buckets: VecDeque<Bucket>,
     /// JWS `alg` values that the probe saw in this workload's tokens.
     pub jwt_algs: BTreeMap<String, Secs>,
@@ -206,12 +215,102 @@ pub struct Workload {
     /// Marks that no published document holds yet. The summary status carries them, so a crash
     /// between two publications does not lose them.
     pub pending_marks: BTreeMap<EdgeKey, (Mark, Secs)>,
-    /// `pending_marks` changed since the last status write was queued.
-    pub marks_dirty: bool,
+    /// `pending_marks` or the callers of `evidence` changed since the last status write was queued.
+    pub unsaved: bool,
     /// A raised mark did not fit in `pending_marks`: only a publication makes it durable.
     pub marks_overflow: bool,
     /// The CBOM content may have changed since the publisher last looked.
     pub changed: bool,
+}
+
+/// Outbound postures kept per workload: as many as a hash table of 16 slots holds.
+const OUTBOUND_POSTURES: usize = 14;
+/// Peers kept in one [`Peers`]. The summary status lists all of them.
+const PEERS: usize = 10;
+
+/// Peers of classical handshakes with their handshakes and the time of the last one. When it is
+/// full, a new peer replaces the one with the fewest handshakes.
+#[derive(Debug, Default)]
+pub struct Peers {
+    map: HashMap<CallerKey, (u64, Secs)>,
+}
+
+impl Peers {
+    /// Adds handshakes of a peer. Returns the time of the last one of a peer that left the list.
+    pub fn add(&mut self, k: CallerKey, handshakes: u64, last: Secs) -> Option<Secs> {
+        let mut left = None;
+        if self.map.len() >= PEERS && !self.map.contains_key(&k) {
+            let least = self.map.iter().min_by_key(|(_, v)| **v);
+            let least = least.expect("a full map has an entry").0.clone();
+            left = self.map.remove(&least).map(|(_, last)| last);
+        }
+        let e = self.map.entry(k).or_default();
+        *e = (e.0 + handshakes, e.1.max(last));
+        left
+    }
+
+    pub fn len(&self) -> usize {
+        self.map.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.map.is_empty()
+    }
+
+    /// The peers, the one with the most handshakes first.
+    pub fn top(&self) -> Vec<(&CallerKey, (u64, Secs))> {
+        let mut all: Vec<_> = self.map.iter().map(|(k, v)| (k, *v)).collect();
+        all.sort_by(|a, b| b.1.0.cmp(&a.1.0).then_with(|| a.0.cmp(b.0)));
+        all
+    }
+}
+
+/// The caller evidence counts as complete although this much telemetry of a node is missing in one
+/// evidence period: a change of the leader, a restart of a probe, or the first pod of a new node.
+/// The probes keep the flows of 30 seconds.
+pub const MAX_GAP: Secs = 120;
+
+/// The callers that offered no hybrid and no pure ML-KEM group. A policy that rejects them waits
+/// until the evidence covers `Limits::evidence_period` without such a caller.
+#[derive(Debug, Default)]
+pub struct CallerEvidence {
+    /// Every such caller since this time was in the list. 0 before the first server handshake.
+    pub since: Secs,
+    /// The last time at which the engine examined the evidence. 0 before the first time.
+    pub until: Secs,
+    /// The last time at which a node of the workload lost events or stopped its reports.
+    pub gap: Secs,
+    /// Nodes of the workload without a report for more than `MAX_GAP`.
+    pub unobserved: Vec<String>,
+    pub callers: Peers,
+    /// Last handshake of a caller that left the full list. 0 when none did.
+    pub omitted: Secs,
+}
+
+impl CallerEvidence {
+    /// Returns true when a crash of the engine would lose more than counters.
+    fn add(&mut self, k: CallerKey, handshakes: u64, last: Secs) -> bool {
+        let before = (self.callers.len(), self.omitted > 0);
+        if let Some(left) = self.callers.add(k, handshakes, last) {
+            self.omitted = self.omitted.max(left);
+        }
+        before != (self.callers.len(), self.omitted > 0)
+    }
+
+    /// Starts the evidence again at `now`.
+    pub fn restart(&mut self, now: Secs) {
+        self.since = now;
+        self.gap = now;
+    }
+}
+
+/// What the default probe of a node reported.
+struct Coverage {
+    /// End of the last window.
+    until: Secs,
+    /// The time without a window since `counted`.
+    missed: Secs,
+    counted: Secs,
 }
 
 /// Bounds of `pending_marks`, so the summary status keeps its size bound.
@@ -225,14 +324,14 @@ impl Workload {
             && used + k.peer.len() <= PENDING_MARK_PEER_BYTES;
         if fits || self.pending_marks.contains_key(k) {
             self.pending_marks.insert(k.clone(), (m, now));
-            self.marks_dirty = true;
+            self.unsaved = true;
         } else {
             self.marks_overflow = true;
         }
     }
 
     /// Removes the pending marks that a published document with `entries` holds.
-    pub fn marks_published(&mut self, entries: &[(Option<String>, Posture, Option<Mark>)]) {
+    pub fn marks_published(&mut self, entries: &[Entry]) {
         for (peer, p, mark) in entries {
             let (Some(peer), Some(mark)) = (peer, mark) else {
                 continue;
@@ -377,6 +476,8 @@ pub struct Limits {
     pub edge_ttl: Secs,
     /// Length of the summary window in seconds.
     pub window: Secs,
+    /// How long a caller without a hybrid offer counts after its last handshake.
+    pub evidence_period: Secs,
 }
 
 impl Limits {
@@ -394,6 +495,7 @@ impl Default for Limits {
             max_postures_per_workload: 64,
             edge_ttl: 24 * 3600,
             window: 600,
+            evidence_period: 24 * 3600,
         }
     }
 }
@@ -447,6 +549,10 @@ pub struct PodInfo {
     pub secrets: Vec<String>,
     /// The pod gets a ServiceAccount token, so the cluster issuer signs a token of it.
     pub sa_token: bool,
+    /// The API object of a static pod.
+    pub mirror: bool,
+    /// When the pod started on its node. `Secs::MAX` before that.
+    pub started: Secs,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -464,11 +570,20 @@ pub struct Policy {
 }
 
 impl Policy {
+    /// `PurePQCCanary` is absent: there a caller changes between two certificates, and each change
+    /// back to the classical one would count as a downgrade.
     pub fn enforced(&self) -> bool {
-        matches!(self.stage.as_str(), "HybridEnforced" | "PurePQCEnforced")
+        matches!(
+            self.stage.as_str(),
+            "HybridEnforced" | "TrustSync" | "PurePQCEnforced"
+        )
     }
-    fn selects(&self, pod: &PodInfo) -> bool {
-        (self.namespace == pod.namespace || self.execution_mode == "DownstreamListenerWeighted")
+    /// The rule of `internal/agentsync.Matches`.
+    fn selects(&self, pod: &PodInfo, envoy_gateway_namespace: &str) -> bool {
+        !pod.mirror
+            && (self.namespace == pod.namespace
+                || self.execution_mode == "DownstreamListenerWeighted"
+                    && pod.namespace == envoy_gateway_namespace)
             && self
                 .selector
                 .as_ref()
@@ -482,7 +597,7 @@ pub type Chain = Arc<Vec<CertSummary>>;
 #[derive(Clone, Debug)]
 pub struct IssuedCert {
     pub namespace: String,
-    /// The pod that the request names, for Valence-brokered and `PodCertificateRequest` requests.
+    /// The pod that the request names, for Epitaxy-brokered and `PodCertificateRequest` requests.
     pub pod_uid: Option<String>,
     /// The `Certificate` that owns a cert-manager request.
     pub certificate: Option<String>,
@@ -518,6 +633,14 @@ pub struct TokenAlg {
     pub algorithm: Option<String>,
 }
 
+/// How long a finished pod stays. The probe reports the last flows of a pod after its end.
+pub const POD_GRACE: Secs = 60;
+
+struct Ended {
+    at: Secs,
+    deleted: bool,
+}
+
 #[derive(Default)]
 pub struct Cluster {
     pub synced: bool,
@@ -527,6 +650,8 @@ pub struct Cluster {
     by_ip: HashMap<IpAddr, String>,
     by_name: HashMap<(String, String), String>,
     by_workload: HashMap<WorkloadKey, BTreeSet<String>>,
+    /// The pods that finished, by their UID.
+    ended: HashMap<String, Ended>,
     pub policies: BTreeMap<(String, String), Policy>,
     /// By (namespace, name, kind), so the requests of one namespace are one range.
     pub issued: BTreeMap<(String, String, String), IssuedCert>,
@@ -537,6 +662,11 @@ pub struct Cluster {
     pub ca_bundles: HashMap<String, Vec<CaBundle>>,
     pub wireguard_nodes: HashSet<String>,
     pub guard: HashMap<String, KernelGuardSelfTest>,
+    /// By node, from the first window that this engine got.
+    coverage: HashMap<String, Coverage>,
+    /// An engine watched the nodes until this time or later: the last sign of life of the previous
+    /// leader, or the start of this one.
+    pub watched: Secs,
     pub sunset: Vec<SunsetRule>,
     /// Labels of each namespace, for the `namespaceSelector` of sunset rules.
     pub namespaces: HashMap<String, BTreeMap<String, String>>,
@@ -546,9 +676,35 @@ pub struct Cluster {
     /// only the metrics.
     pub issuer_tokens: Vec<TokenAlg>,
     pub trust_domain: String,
+    /// Where the controller of Envoy Gateway runs the proxies of all Gateways.
+    pub envoy_gateway_namespace: String,
+    /// The address ranges of the Services, by the name of their `ServiceCIDR`.
+    pub service_ranges: HashMap<String, Vec<(IpAddr, u8)>>,
+    /// Addresses of the nodes that run pods.
+    pub node_ips: HashSet<IpAddr>,
 }
 
 impl Cluster {
+    /// Whether an address belongs to no pod, Service or node. Before the Service ranges are known,
+    /// no address is outside, because a Service would then count as an external destination.
+    pub fn outside(&self, ip: IpAddr) -> bool {
+        let ip = ip.to_canonical();
+        let local = ip.is_loopback()
+            || match ip {
+                IpAddr::V4(a) => a.is_link_local(),
+                IpAddr::V6(a) => a.is_unicast_link_local(),
+            };
+        !local
+            && !self.service_ranges.is_empty()
+            && !self.by_ip.contains_key(&ip)
+            && !self.node_ips.contains(&ip)
+            && !self
+                .service_ranges
+                .values()
+                .flatten()
+                .any(|r| in_range(ip, *r))
+    }
+
     pub fn upsert_pod(&mut self, p: PodInfo) {
         self.remove_pod(&p.uid);
         for ip in &p.ips {
@@ -563,16 +719,84 @@ impl Cluster {
         self.pods.insert(p.uid.clone(), p);
     }
 
+    /// Adds a pod that finished. A new pod can already have its addresses.
+    pub fn finish_pod(&mut self, mut p: PodInfo, now: Secs) {
+        let uid = p.uid.clone();
+        if !self.pods.contains_key(&uid) {
+            p.ips.retain(|ip| !self.by_ip.contains_key(ip));
+            self.upsert_pod(p);
+        }
+        self.end_pod(&uid, false, now);
+    }
+
+    /// Starts the grace period of a pod that finished or was deleted.
+    pub fn end_pod(&mut self, uid: &str, deleted: bool, now: Secs) {
+        if self.pods.contains_key(uid) {
+            let e = self.ended.entry(uid.to_owned());
+            e.or_insert(Ended { at: now, deleted }).deleted |= deleted;
+        }
+    }
+
+    pub fn has_ended(&self, p: &PodInfo) -> bool {
+        self.ended.contains_key(&p.uid)
+    }
+
+    /// A pod of the workload that the API server still has.
+    pub fn existing_pod(&self, w: &WorkloadKey) -> Option<&PodInfo> {
+        self.workload_pods(w)
+            .find(|p| self.ended.get(&p.uid).is_none_or(|e| !e.deleted))
+    }
+
+    /// Ends the grace periods and returns the workloads that lost a pod. A CronJob keeps its last
+    /// pod until the next run, because the document names the tokens and certificates of the pods.
+    /// Without it, each run would publish two documents.
+    fn expire_pods(&mut self, now: Secs, ttl: Secs) -> Vec<WorkloadKey> {
+        let mut over: Vec<(Secs, String)> = self
+            .ended
+            .iter()
+            .filter(|(_, e)| e.at + POD_GRACE <= now)
+            .map(|(uid, e)| (e.at, uid.clone()))
+            .collect();
+        over.sort_unstable();
+        let mut lost = Vec::new();
+        for (at, uid) in over {
+            let Some(w) = self.pods.get(&uid).map(|p| p.workload.clone()) else {
+                continue;
+            };
+            let last = self.workload_pods(&w).nth(1).is_none();
+            if w.kind == "CronJob" && last && at + ttl > now {
+                self.release(&uid);
+            } else {
+                self.remove_pod(&uid);
+                lost.push(w);
+            }
+        }
+        lost
+    }
+
+    /// Takes the node, the name and the addresses from a pod.
+    fn release(&mut self, uid: &str) {
+        let Some(p) = self.pods.get_mut(uid) else {
+            return;
+        };
+        p.node.clear();
+        for ip in std::mem::take(&mut p.ips) {
+            if self.by_ip.get(&ip).is_some_and(|u| u == uid) {
+                self.by_ip.remove(&ip);
+            }
+        }
+        let name = (p.namespace.clone(), p.name.clone());
+        if self.by_name.get(&name).is_some_and(|u| u == uid) {
+            self.by_name.remove(&name);
+        }
+    }
+
     pub fn remove_pod(&mut self, uid: &str) {
+        self.release(uid);
+        self.ended.remove(uid);
         let Some(p) = self.pods.remove(uid) else {
             return;
         };
-        for ip in &p.ips {
-            if self.by_ip.get(ip).is_some_and(|u| u == uid) {
-                self.by_ip.remove(ip);
-            }
-        }
-        self.by_name.remove(&(p.namespace, p.name));
         if let Some(set) = self.by_workload.get_mut(&p.workload) {
             set.remove(uid);
             if set.is_empty() {
@@ -581,11 +805,17 @@ impl Cluster {
         }
     }
 
-    pub fn clear_pods(&mut self) {
-        self.pods.clear();
-        self.by_ip.clear();
-        self.by_name.clear();
-        self.by_workload.clear();
+    /// Ends the pods that a complete list does not have.
+    pub fn end_other_pods(&mut self, listed: &HashSet<String>, now: Secs) {
+        let gone: Vec<String> = self
+            .pods
+            .keys()
+            .filter(|uid| !listed.contains(*uid))
+            .cloned()
+            .collect();
+        for uid in gone {
+            self.end_pod(&uid, true, now);
+        }
     }
 
     pub fn pod_by_ip(&self, ip: IpAddr) -> Option<&PodInfo> {
@@ -628,7 +858,7 @@ impl Cluster {
     pub fn policy_of(&self, p: &PodInfo) -> Option<&Policy> {
         self.policies
             .values()
-            .filter(|pol| pol.selects(p))
+            .filter(|pol| pol.selects(p, &self.envoy_gateway_namespace))
             .min_by_key(|pol| (&pol.created, format!("{}/{}", pol.namespace, pol.name)))
     }
 
@@ -639,7 +869,7 @@ impl Cluster {
             .get(&(namespace.to_owned(), name.to_owned()))
             .is_some_and(|pol| {
                 self.workload_pods(w)
-                    .any(|p| p.node == node && pol.selects(p))
+                    .any(|p| p.node == node && pol.selects(p, &self.envoy_gateway_namespace))
             })
     }
 
@@ -648,12 +878,56 @@ impl Cluster {
         self.workload_pods(w).find_map(|p| self.policy_of(p))
     }
 
+    /// Records a window of the default probe of `node`. Returns whether too much is missing before it.
+    fn covered(&mut self, node: &str, start: Secs, end: Secs, period: Secs, now: Secs) -> bool {
+        let c = self.coverage.entry(node.to_owned()).or_insert(Coverage {
+            until: self.watched,
+            missed: 0,
+            counted: now,
+        });
+        if c.counted + period < now {
+            c.missed = 0;
+            c.counted = now;
+        }
+        c.missed += start.saturating_sub(c.until);
+        c.until = c.until.max(end);
+        let gap = c.missed > MAX_GAP;
+        if gap {
+            c.missed = 0;
+        }
+        gap
+    }
+
+    /// Forgets the nodes that run no pods and do not report.
+    fn forget_nodes(&mut self, now: Secs) {
+        let nodes: HashSet<&str> = self.pods.values().map(|p| p.node.as_str()).collect();
+        self.coverage
+            .retain(|n, c| c.until + MAX_GAP >= now || nodes.contains(n.as_str()));
+    }
+
+    /// The nodes on which a pod of the workload runs without reports of the probe.
+    fn unobserved(&self, w: &WorkloadKey, now: Secs) -> Vec<String> {
+        let silent = |p: &&PodInfo| {
+            let until = self.coverage.get(&p.node).map_or(self.watched, |c| c.until);
+            !p.node.is_empty() && until.max(p.started).saturating_add(MAX_GAP) < now
+        };
+        let nodes: BTreeSet<&String> = self
+            .workload_pods(w)
+            .filter(silent)
+            .map(|p| &p.node)
+            .collect();
+        nodes.into_iter().cloned().collect()
+    }
+
     /// Nodes that run pods of the workload.
     pub fn workload_nodes(&self, w: &WorkloadKey) -> BTreeSet<String> {
         if w.kind == "Host" {
             return BTreeSet::from([w.name.clone()]);
         }
-        self.workload_pods(w).map(|p| p.node.clone()).collect()
+        self.workload_pods(w)
+            .map(|p| p.node.clone())
+            .filter(|n| !n.is_empty())
+            .collect()
     }
 
     /// The certificates that the workload's pods receive (tier 1) and the CA bundles of the
@@ -765,10 +1039,7 @@ fn handshakes(f: &FlowCryptoSummary) -> u64 {
 
 /// Whether a codepoint names a hybrid or pure ML-KEM group.
 pub fn is_pq(group: u32) -> bool {
-    u16::try_from(group)
-        .ok()
-        .and_then(registry::group)
-        .is_some_and(|g| g.class as u8 >= registry::GroupClass::HybridMlkem as u8)
+    u16::try_from(group).is_ok_and(registry::is_pq)
 }
 
 /// Whether a caller of the flow offered a hybrid or pure ML-KEM group.
@@ -777,6 +1048,15 @@ pub fn offers_pq(f: &FlowCryptoSummary) -> bool {
         .iter()
         .chain(&f.caller_offered_groups)
         .any(|&g| is_pq(g))
+}
+
+fn in_range(ip: IpAddr, (net, bits): (IpAddr, u8)) -> bool {
+    let (difference, width) = match (ip, net) {
+        (IpAddr::V4(a), IpAddr::V4(b)) => (u128::from(a.to_bits() ^ b.to_bits()), 32),
+        (IpAddr::V6(a), IpAddr::V6(b)) => (a.to_bits() ^ b.to_bits(), 128),
+        _ => return false,
+    };
+    difference.checked_shr(width - u32::from(bits)).unwrap_or(0) == 0
 }
 
 fn short(s: &str, max: usize) -> bool {
@@ -836,6 +1116,8 @@ impl Model {
             edges: 0,
             cluster: Cluster {
                 trust_domain: trust_domain.into(),
+                envoy_gateway_namespace: "envoy-gateway-system".into(),
+                watched: crate::engine::now(),
                 ..Cluster::default()
             },
         }
@@ -969,6 +1251,10 @@ impl Model {
         }
         // ztunnel accepts HBONE for the workload, so no policy changes the groups of these callers.
         if role == Role::Server && tunnel != Tunnel::Hbone {
+            if w.evidence.since == 0 && hs > 0 {
+                w.evidence.since = now;
+                w.unsaved = true;
+            }
             let b = bucket(w, limits.slot(now));
             b.handshakes += hs;
             b.retrans += f.handshake_retrans_count;
@@ -999,11 +1285,11 @@ impl Model {
                 posture.group_class(),
                 GroupClass::Classical | GroupClass::ObsoleteDraft
             ) || posture.tls_version < 0x0304;
+            let id = peer.as_deref().unwrap_or(&f.peer_identity);
+            let (g, v) = (posture.named_group, posture.tls_version);
             if legacy && hs > 0 && transport != Transport::Ssh {
                 let no_offer = if offers_pq(f) { 0 } else { hs };
                 b.no_offer += no_offer;
-                let id = peer.as_deref().unwrap_or(&f.peer_identity);
-                let (g, v) = (posture.named_group, posture.tls_version);
                 let same =
                     |c: &&mut LegacyCaller| (&*c.peer, c.named_group, c.tls_version) == (id, g, v);
                 if let Some(c) = b.legacy.iter_mut().find(same) {
@@ -1018,6 +1304,11 @@ impl Model {
                         no_offer,
                     });
                 }
+            }
+            // The probe lost track of a connection with an unknown outcome. Its caller still counts.
+            let connections = hs.saturating_add(f.outcome_unknown_count);
+            if legacy && connections > 0 && transport != Transport::Ssh && !offers_pq(f) {
+                w.unsaved |= w.evidence.add((id.to_owned(), g, v), connections, now);
             }
         }
         if !f.jwt_alg.is_empty()
@@ -1038,6 +1329,18 @@ impl Model {
                 upsert_edge(w, &mut self.edges, &limits, k, posture, now, None).map(|_| ())
             }
             None if role == Role::Server => upsert_posture(w, &limits, posture, now),
+            None if address(&f.peer_address).is_some_and(|ip| self.cluster.outside(ip)) => {
+                if posture.kem_level() == 0 {
+                    let k = (
+                        f.peer_identity.clone(),
+                        posture.named_group,
+                        posture.tls_version,
+                    );
+                    w.destinations.add(k, f.handshake_success_count, now);
+                }
+                upsert_posture(w, &limits, posture, now)
+            }
+            // A Service or a node: the document of the server names the client.
             None => Ok(()),
         }
     }
@@ -1061,14 +1364,16 @@ impl Model {
         let canary = r
             .filter_chain
             .as_deref()
-            .and_then(|c| c.strip_prefix("valence-canary-"))
+            .and_then(|c| c.strip_prefix("epitaxy-canary-"))
             .and_then(|c| c.rsplit_once('-'))
             .filter(|(_, n)| n.parse::<u32>().is_ok())
             .and_then(|(name, _)| {
                 self.cluster
                     .policies
                     .values()
-                    .find(|p| p.name == name && p.selects(envoy))
+                    .find(|p| {
+                        p.name == name && p.selects(envoy, &self.cluster.envoy_gateway_namespace)
+                    })
                     .map(|p| (p.namespace.clone(), p.name.clone(), p.generation))
             });
         let limits = self.limits;
@@ -1151,19 +1456,71 @@ impl Model {
         Ok((events, canary))
     }
 
+    /// Records a window of the default probe of `node`. `lost` tells that a handshake in it can be
+    /// absent from the flows. Returns the workloads whose caller evidence starts again.
+    pub fn covered(
+        &mut self,
+        node: &str,
+        start: Secs,
+        end: Secs,
+        lost: bool,
+        now: Secs,
+    ) -> BTreeSet<WorkloadKey> {
+        let period = self.limits.evidence_period;
+        if !self.cluster.covered(node, start, end, period, now) && !lost {
+            return BTreeSet::new();
+        }
+        // The first window of a new node comes a short time after its first pods.
+        let affected =
+            |p: &&PodInfo| p.node == node && (lost || p.started.saturating_add(MAX_GAP) < start);
+        let pods = self.cluster.pods.values().filter(affected);
+        let mut keys: BTreeSet<WorkloadKey> = pods.map(|p| p.workload.clone()).collect();
+        keys.retain(|k| {
+            let w = self.workloads.get_mut(k).filter(|w| w.evidence.since > 0);
+            w.is_some_and(|w| {
+                w.evidence.restart(now);
+                w.unsaved = true;
+                true
+            })
+        });
+        keys
+    }
+
     /// Removes edges and postures older than the edge TTL, and workloads with nothing left.
     pub fn expire(&mut self, now: Secs) {
+        for w in self.cluster.expire_pods(now, self.limits.edge_ttl) {
+            if let Some(w) = self.workloads.get_mut(&w) {
+                w.changed = true;
+            }
+        }
         let cutoff = now.saturating_sub(self.limits.edge_ttl);
+        let evidence_cutoff = now.saturating_sub(self.limits.evidence_period);
         let slot = self.limits.slot(now);
+        self.cluster.forget_nodes(now);
         let cluster = &self.cluster;
         let edges = &mut self.edges;
         self.workloads.retain(|k, w| {
             let before = w.edges.len();
             w.edges.retain(|_, e| e.last >= cutoff);
             *edges -= before - w.edges.len();
-            let postures = w.accepted.len() + w.jwt_algs.len();
+            let postures = |w: &Workload| w.accepted.len() + w.outbound.len() + w.jwt_algs.len();
+            let postures_before = postures(w);
             w.accepted.retain(|_, t| *t >= cutoff);
+            w.outbound.retain(|_, t| *t >= cutoff);
             w.jwt_algs.retain(|_, t| *t >= cutoff);
+            w.destinations.map.retain(|_, (_, t)| *t >= cutoff);
+            let e = &mut w.evidence;
+            e.callers.map.retain(|_, (_, t)| *t >= evidence_cutoff);
+            if e.omitted < evidence_cutoff {
+                e.omitted = 0;
+            }
+            e.until = now;
+            let silent = cluster.unobserved(k, now);
+            if e.since > 0 && silent != e.unobserved {
+                e.restart(now);
+                e.unobserved = silent;
+                w.unsaved = true;
+            }
             for certs in [&mut w.seen_certs, &mut w.peer_certs] {
                 let before = certs.len();
                 certs.retain(|_, c| match c.cert.source {
@@ -1172,14 +1529,16 @@ impl Model {
                 });
                 w.changed |= before != certs.len();
             }
-            w.changed |= before != w.edges.len() || postures != w.accepted.len() + w.jwt_algs.len();
+            w.changed |= before != w.edges.len() || postures_before != postures(w);
             w.buckets.retain(|b| b.slot + WINDOW_SLOTS > slot);
             let pending = w.pending_marks.len();
             w.pending_marks.retain(|_, (_, t)| *t >= cutoff);
-            w.marks_dirty |= pending != w.pending_marks.len();
+            w.unsaved |= pending != w.pending_marks.len();
             !(w.edges.is_empty()
                 && w.pending_marks.is_empty()
                 && w.accepted.is_empty()
+                && w.outbound.is_empty()
+                && w.evidence.callers.is_empty()
                 && w.buckets.is_empty()
                 && cluster.workload_pods(k).next().is_none())
         });
@@ -1202,20 +1561,55 @@ impl Model {
         Ok(())
     }
 
+    /// Restores the classical destinations that the summary status of a workload held.
+    pub fn restore_destinations(
+        &mut self,
+        key: &WorkloadKey,
+        peers: Vec<(CallerKey, (u64, Secs))>,
+    ) -> Result<(), Reject> {
+        let w = workload_mut(&mut self.workloads, &self.limits, key)?;
+        for (k, (handshakes, last)) in peers {
+            w.destinations.add(k, handshakes, last);
+        }
+        Ok(())
+    }
+
+    /// Restores the evidence that the summary status of a workload held.
+    pub fn restore_evidence(&mut self, key: &WorkloadKey, e: CallerEvidence) -> Result<(), Reject> {
+        workload_mut(&mut self.workloads, &self.limits, key)?.evidence = e;
+        Ok(())
+    }
+
+    /// The time of the last handshake of each entry of a snapshot, in its order.
+    pub fn last_seen(&self, key: &WorkloadKey, entries: &[Entry]) -> Vec<Secs> {
+        let Some(w) = self.workloads.get(key) else {
+            return Vec::new();
+        };
+        let last = |(peer, p, _): &Entry| match peer {
+            Some(peer) => w.edges.get(&EdgeKey::new(peer.clone(), p)).map(|e| e.last),
+            None if p.role == Role::Client => w.outbound.get(p).copied(),
+            None => w.accepted.get(p).copied(),
+        };
+        entries.iter().filter_map(last).collect()
+    }
+
     /// Restores the posture and ratchet marks of a workload from its latest published CBOM. An
-    /// edge that a handshake updated since the failover keeps its newer posture.
+    /// edge that a handshake updated since the failover keeps its newer posture. `last_seen` has
+    /// the time of each posture. A missing time is `now`.
     pub fn restore(
         &mut self,
         key: &WorkloadKey,
-        postures: Vec<(Option<String>, Posture, Option<Mark>)>,
+        postures: Vec<Entry>,
+        last_seen: &[Secs],
         now: Secs,
     ) -> Result<(), Reject> {
         let limits = self.limits;
         let w = workload_mut(&mut self.workloads, &limits, key)?;
         w.changed = true;
-        for (peer, posture, mark) in postures {
+        for (i, (peer, posture, mark)) in postures.into_iter().enumerate() {
+            let last = last_seen.get(i).map_or(now, |t| now.min(*t));
             let Some(peer) = peer else {
-                upsert_posture(w, &limits, posture, now)?;
+                upsert_posture(w, &limits, posture, last)?;
                 continue;
             };
             let k = EdgeKey::new(peer, &posture);
@@ -1232,7 +1626,7 @@ impl Model {
                 k,
                 Edge {
                     posture,
-                    last: now,
+                    last,
                     mark,
                 },
             );
@@ -1362,11 +1756,23 @@ fn upsert_edge(
     Ok(previous)
 }
 
+/// Records a posture without a verified peer.
 fn upsert_posture(w: &mut Workload, limits: &Limits, p: Posture, now: Secs) -> Result<(), Reject> {
-    if !w.accepted.contains_key(&p) && w.accepted.len() >= limits.max_postures_per_workload {
-        return Err("posture_limit");
+    let (postures, max, reject) = if p.role == Role::Client {
+        (&mut w.outbound, OUTBOUND_POSTURES, "outbound_posture_limit")
+    } else {
+        let max = limits.max_postures_per_workload;
+        (&mut w.accepted, max, "posture_limit")
+    };
+    if let Some(last) = postures.get_mut(&p) {
+        *last = now.max(*last);
+        return Ok(());
     }
-    w.changed |= w.accepted.insert(p, now).is_none();
+    if postures.len() >= max {
+        return Err(reject);
+    }
+    postures.insert(p, now);
+    w.changed = true;
     Ok(())
 }
 
@@ -1387,7 +1793,7 @@ pub fn percentile(weights: &BTreeMap<u32, u64>, pct: u64) -> u32 {
     0
 }
 
-/// Identity, selected group and TLS version of a caller.
+/// Identity, selected group and TLS version of a caller or a destination.
 pub type CallerKey = (String, u16, u16);
 
 /// Window sums of one workload, before the ratio and percentile arithmetic of the status.
@@ -1449,6 +1855,8 @@ mod tests {
             owner: None,
             secrets: vec![],
             sa_token: true,
+            mirror: false,
+            started: 0,
         }
     }
 
@@ -1504,6 +1912,69 @@ mod tests {
     }
 
     #[test]
+    fn a_finished_pod_reports_its_last_flows() {
+        let mut m = model();
+        let f = flow("api", "shop/web-1");
+        let ip = "10.0.0.1".parse().unwrap();
+        m.cluster.end_pod("u1", false, 100);
+        m.cluster.end_pod("u2", true, 100);
+        m.expire(159);
+        assert_eq!(m.ingest_flow("n1", &f, 159), Ok(()));
+        let w = &m.workloads[&WorkloadKey::new("shop", "Deployment", "api")];
+        assert_eq!(w.edges.len(), 1, "the deleted peer still has its identity");
+
+        // A new pod takes the address and the name at once, and the old one takes nothing back.
+        m.cluster
+            .upsert_pod(pod("u3", "shop", "api-1", "n2", "10.0.0.1", "new"));
+        m.cluster
+            .finish_pod(pod("u4", "shop", "old-1", "n1", "10.0.0.1", "old"), 100);
+        assert_eq!(m.cluster.pod_by_ip(ip).unwrap().uid, "u3");
+        m.expire(160);
+        assert_eq!(m.ingest_flow("n1", &f, 160), Err("workload_not_on_node"));
+        assert_eq!(m.cluster.pod_by_ip(ip).unwrap().uid, "u3");
+        assert_eq!(m.cluster.pod_by_name("shop", "api-1").unwrap().uid, "u3");
+    }
+
+    #[test]
+    fn a_cron_job_keeps_its_document_between_two_runs() {
+        use crate::cbom::{Snapshot, document};
+        let mut m = model();
+        let key = WorkloadKey::new("shop", "CronJob", "backup");
+        let run = |uid: &str| {
+            let mut p = pod(uid, "shop", uid, "n1", "10.0.0.9", "backup");
+            p.workload = key.clone();
+            p
+        };
+        let mut f = flow("backup", "shop/web-1");
+        f.workload_kind = "CronJob".into();
+        m.cluster.cluster_tokens = vec![TokenAlg {
+            issuer: "https://issuer".into(),
+            alg: "RS256".into(),
+            algorithm: None,
+        }];
+        let digest = |m: &Model| document(&Snapshot::of(m, &key), 0).unwrap().digest;
+
+        m.cluster.upsert_pod(run("r1"));
+        m.ingest_flow("n1", &f, 100).unwrap();
+        let first = digest(&m);
+        m.cluster.end_pod("r1", true, 100);
+        m.expire(400);
+        assert_eq!(digest(&m), first);
+        assert_eq!(m.ingest_flow("n1", &f, 400), Err("workload_not_on_node"));
+        assert!(m.cluster.existing_pod(&key).is_none());
+        assert!(m.cluster.pod_by_ip("10.0.0.9".parse().unwrap()).is_none());
+
+        m.cluster.upsert_pod(run("r2"));
+        m.expire(401);
+        let uids: Vec<_> = m.cluster.workload_pods(&key).map(|p| &p.uid).collect();
+        assert_eq!(uids, ["r2"]);
+        assert_eq!(digest(&m), first);
+        m.cluster.end_pod("r2", true, 500);
+        m.expire(500 + m.limits.edge_ttl);
+        assert!(m.cluster.workload_pods(&key).next().is_none());
+    }
+
+    #[test]
     fn unverified_peers_add_only_server_posture() {
         let mut m = model();
         m.ingest_flow("n1", &flow("api", "203.0.113.0/24"), 100)
@@ -1520,6 +1991,76 @@ mod tests {
         let w = &m.workloads[&WorkloadKey::new("shop", "Deployment", "api")];
         assert!(w.edges.is_empty());
         assert_eq!(w.accepted.len(), 1);
+    }
+
+    /// A connection that leaves the cluster is in the document and has a level of its own. Its
+    /// address changes nothing in the document, and a Service or a node is not a destination.
+    #[test]
+    fn outbound_connections_have_their_own_level() {
+        use crate::cbom::{Snapshot, document, parse};
+        let mut m = model();
+        let key = WorkloadKey::new("shop", "Deployment", "api");
+        let ingest = |m: &mut Model, ip: [u8; 4], group, now| {
+            let mut f = flow_from("api", ip);
+            f.role = Role::Client as i32;
+            f.named_group = group;
+            m.ingest_flow("n1", &f, now).unwrap();
+        };
+        ingest(&mut m, [198, 51, 100, 7], 0x001D, 100);
+        assert!(
+            m.workloads[&key].outbound.is_empty(),
+            "no Service range yet"
+        );
+        let range = ("10.96.0.0".parse().unwrap(), 12);
+        m.cluster
+            .service_ranges
+            .insert("kubernetes".into(), vec![range]);
+        m.cluster.node_ips.insert("192.0.2.1".parse().unwrap());
+        for ip in [
+            [10, 111, 3, 4],
+            [192, 0, 2, 1],
+            [127, 0, 0, 1],
+            [169, 254, 169, 254],
+        ] {
+            ingest(&mut m, ip, 0x001D, 100);
+        }
+        assert!(m.workloads[&key].outbound.is_empty());
+
+        m.ingest_flow("n1", &flow("api", "203.0.113.0/24"), 100)
+            .unwrap();
+        ingest(&mut m, [198, 51, 100, 7], 0x001D, 100);
+        let s = Snapshot::of(&m, &key);
+        assert_eq!((s.min_kem_level(), s.outbound_kem_level()), (3, Some(0)));
+        let doc = document(&s, 100).unwrap();
+        ingest(&mut m, [198, 51, 100, 7], 0x001D, 101);
+        for i in 0..200 {
+            ingest(&mut m, [11, i, 2, 3], 0x001D, 101);
+        }
+        ingest(&mut m, [198, 51, 100, 8], 0x001D, 102);
+        assert_eq!(
+            document(&Snapshot::of(&m, &key), 102).unwrap().digest,
+            doc.digest
+        );
+        let w = &m.workloads[&key];
+        let top = w.destinations.top();
+        assert_eq!(top.len(), PEERS);
+        assert_eq!(
+            top[0],
+            (&("198.51.100.0/24".into(), 0x001D, 0x0304), (30, 102))
+        );
+
+        let mut restored = model();
+        restored
+            .restore(&key, parse(&doc.json).unwrap().2, &[], 200)
+            .unwrap();
+        assert_eq!(
+            document(&Snapshot::of(&restored, &key), 200)
+                .unwrap()
+                .digest,
+            doc.digest
+        );
+        restored.expire(200 + 24 * 3600 + 1);
+        assert_eq!(Snapshot::of(&restored, &key).outbound_kem_level(), None);
     }
 
     #[test]
@@ -1572,7 +2113,7 @@ mod tests {
             .map(|(k, e)| (Some(k.peer.clone()), e.posture.clone(), e.mark))
             .collect();
         let mut next = model();
-        next.restore(&key, entries, 61).unwrap();
+        next.restore(&key, entries, &[], 61).unwrap();
         assert_eq!(next.workloads[&key].edges.len(), 2);
     }
 
@@ -1586,6 +2127,10 @@ mod tests {
             ..Limits::default()
         };
         let mut m = Model::new(limits, "cluster.local");
+        let range = ("10.96.0.0".parse().unwrap(), 12);
+        m.cluster
+            .service_ranges
+            .insert("kubernetes".into(), vec![range]);
         for i in 0..2000 {
             let mut p = pod(
                 &format!("p{i}"),
@@ -1606,19 +2151,27 @@ mod tests {
                 *rejected.entry(r).or_default() += 1;
             }
             let mut ext = flow(&format!("w{}", i % 5), "198.51.100.0/24");
-            ext.cipher_suite = 0x1300 + (i % 100) as u32;
+            ext.cipher_suite = 0x1300 + (i % 1000) as u32;
+            if let Err(r) = m.ingest_flow("n1", &ext, 100) {
+                *rejected.entry(r).or_default() += 1;
+            }
+            ext.role = Role::Client as i32;
+            ext.peer_address = vec![198, 51, 100, (i % 250) as u8];
             if let Err(r) = m.ingest_flow("n1", &ext, 100) {
                 *rejected.entry(r).or_default() += 1;
             }
         }
         assert_eq!(m.workloads.len(), 3);
         assert_eq!(m.edge_count(), 50);
-        assert!(
-            m.workloads
-                .values()
-                .all(|w| w.edges.len() <= 20 && w.accepted.len() <= 4)
-        );
-        for r in ["workload_limit", "edge_limit", "posture_limit"] {
+        assert!(m.workloads.values().all(|w| w.edges.len() <= 20
+            && w.accepted.len() <= 4
+            && w.outbound.len() <= OUTBOUND_POSTURES));
+        for r in [
+            "workload_limit",
+            "edge_limit",
+            "posture_limit",
+            "outbound_posture_limit",
+        ] {
             assert!(
                 rejected.get(r).copied().unwrap_or(0) > 0,
                 "{r}: {rejected:?}"
@@ -1710,6 +2263,43 @@ mod tests {
         assert_eq!(m.evidence(&key, 60).retrans, 1);
     }
 
+    /// The cases of `TestSelects` in `internal/agentsync`.
+    #[test]
+    fn a_policy_selects_only_pods_of_its_owner_or_of_envoy_gateway() {
+        let mut m = model();
+        m.cluster.envoy_gateway_namespace = "gateways".into();
+        for (mode, ns, want) in [
+            ("DownstreamListenerWeighted", "shop", true),
+            ("DownstreamListenerWeighted", "gateways", true),
+            ("DownstreamListenerWeighted", "attacker", false),
+            ("DownstreamListenerWeighted", "envoy-gateway-system", false),
+            ("ReplicaCanary", "shop", true),
+            ("ReplicaCanary", "gateways", false),
+        ] {
+            m.cluster.policies.insert(
+                ("shop".into(), "p".into()),
+                Policy {
+                    namespace: "shop".into(),
+                    name: "p".into(),
+                    execution_mode: mode.into(),
+                    selector: Some(Selector {
+                        labels: BTreeMap::from([("app".into(), "web".into())]),
+                        ..Selector::default()
+                    }),
+                    ..Policy::default()
+                },
+            );
+            let mut web = pod("u", ns, "web-0", "n1", "10.0.0.9", "web");
+            assert_eq!(
+                m.cluster.policy_of(&web).is_some(),
+                want,
+                "{mode}, namespace {ns}"
+            );
+            web.mirror = true;
+            assert!(m.cluster.policy_of(&web).is_none(), "mirror pod in {ns}");
+        }
+    }
+
     #[test]
     fn ratchet_flags_a_lower_edge_only_when_enforced() {
         let mut m = model();
@@ -1745,7 +2335,7 @@ mod tests {
             downstream_version: Some(version.into()),
             downstream_cipher: Some("TLS_AES_128_GCM_SHA256".into()),
             downstream_peer: Some("spiffe://cluster.local/ns/shop/sa/checkout".into()),
-            filter_chain: Some("valence-canary-gw-0".into()),
+            filter_chain: Some("epitaxy-canary-gw-0".into()),
             ..AccessLog::default()
         };
         let (ev, canary) = m
@@ -1757,15 +2347,23 @@ mod tests {
             .ingest_access_log(&envoy, &rec("X25519", "TLSv1.3"), Some(0), 11)
             .unwrap();
         assert!(ev.is_empty(), "the ratchet starts at an enforced stage");
-        m.cluster
-            .policies
-            .get_mut(&("shop".into(), "gw".into()))
-            .unwrap()
-            .stage = "HybridEnforced".into();
-        let (ev, _) = m
-            .ingest_access_log(&envoy, &rec("X25519", "TLSv1.2"), Some(0), 12)
-            .unwrap();
-        assert_eq!(ev.len(), 1);
+        let mut ev = Vec::new();
+        for (stage, events) in [
+            ("PurePQCCanary", 0),
+            ("TrustSync", 1),
+            ("PurePQCEnforced", 1),
+            ("HybridEnforced", 1),
+        ] {
+            m.cluster
+                .policies
+                .get_mut(&("shop".into(), "gw".into()))
+                .unwrap()
+                .stage = stage.into();
+            (ev, _) = m
+                .ingest_access_log(&envoy, &rec("X25519", "TLSv1.2"), Some(0), 12)
+                .unwrap();
+            assert_eq!(ev.len(), events, "{stage}");
+        }
         assert_eq!(
             (ev[0].previous.kem, ev[0].current.kem, ev[0].current.tls),
             (3, 0, 0x0303)
@@ -1787,7 +2385,7 @@ mod tests {
             .collect();
         let mut fresh = model();
         fresh.cluster = std::mem::take(&mut m.cluster);
-        fresh.restore(&envoy.workload, saved, 20).unwrap();
+        fresh.restore(&envoy.workload, saved, &[], 20).unwrap();
         let (ev, _) = fresh
             .ingest_access_log(&envoy, &rec("X25519", "TLSv1.3"), Some(0), 21)
             .unwrap();

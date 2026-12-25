@@ -39,15 +39,16 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/certwatcher"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
-	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
-	"github.com/isoyuki/valence/internal/agentsync"
-	"github.com/isoyuki/valence/internal/channel"
-	"github.com/isoyuki/valence/internal/operator"
-	"github.com/isoyuki/valence/internal/testenv"
-	agilityv1 "github.com/isoyuki/valence/proto/valence/agility/v1"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/agentsync"
+	"github.com/isochore/epitaxy/internal/channel"
+	"github.com/isochore/epitaxy/internal/operator"
+	"github.com/isochore/epitaxy/internal/testenv"
+	agilityv1 "github.com/isochore/epitaxy/proto/epitaxy/agility/v1"
 )
 
 const ns = "broker"
@@ -68,7 +69,9 @@ func run(m *testing.M) int {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var err error
-	if env, err = testenv.Start(ctx); err != nil {
+	if env, err = testenv.Start(ctx, func(e *envtest.Environment) {
+		e.ControlPlane.GetAPIServer().Configure().Append("enable-admission-plugins", "NodeRestriction").Set("authorization-mode", "Node,RBAC")
+	}); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
@@ -80,7 +83,7 @@ func run(m *testing.M) int {
 	// The stand-in cert-manager signs CertificateRequests while the tests run.
 	go func() {
 		for ctx.Err() == nil {
-			_ = kube.Settle(ctx, ns, "valence-system")
+			_ = kube.Settle(ctx, ns, "epitaxy-system")
 			time.Sleep(50 * time.Millisecond)
 		}
 	}()
@@ -108,8 +111,8 @@ func setup(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	kube = &testenv.Controllers{C: admin, Nodes: []string{"node-a"}, Issuers: map[string]*testenv.CA{"classical-ca": classical, "pqc-ca": pqc, "valence-internal-ca": internal}}
-	if tlsDir, err = os.MkdirTemp("", "valence-agentsync"); err != nil {
+	kube = &testenv.Controllers{C: admin, Nodes: []string{"node-a"}, Issuers: map[string]*testenv.CA{"classical-ca": classical, "pqc-ca": pqc, "epitaxy-internal-ca": internal}}
+	if tlsDir, err = os.MkdirTemp("", "epitaxy-agentsync"); err != nil {
 		return err
 	}
 	if err := internal.WriteServingDir(tlsDir); err != nil {
@@ -118,8 +121,8 @@ func setup(ctx context.Context) error {
 	for _, o := range []client.Object{
 		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}},
 		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "envoy-gateway-system"}},
-		&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Namespace: "valence-system", Name: "valence-credential-agent"}},
-		&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Namespace: "valence-system", Name: "intruder"}},
+		&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Namespace: "epitaxy-system", Name: "epitaxy-credential-agent"}},
+		&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Namespace: "epitaxy-system", Name: "intruder"}},
 		&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "web"}},
 		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "web"}, Spec: corev1.ServiceSpec{Selector: map[string]string{"app": "web"}, Ports: []corev1.ServicePort{{Port: 443}}}},
 	} {
@@ -129,8 +132,8 @@ func setup(ctx context.Context) error {
 	}
 	for _, n := range []string{"node-a", "node-b"} {
 		pod := &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{Namespace: "valence-system", Name: "agent-" + n},
-			Spec:       corev1.PodSpec{NodeName: n, ServiceAccountName: "valence-credential-agent", Containers: []corev1.Container{{Name: "a", Image: "a"}}},
+			ObjectMeta: metav1.ObjectMeta{Namespace: "epitaxy-system", Name: "agent-" + n},
+			Spec:       corev1.PodSpec{NodeName: n, ServiceAccountName: "epitaxy-credential-agent", Containers: []corev1.Container{{Name: "a", Image: "a"}}},
 		}
 		if err := admin.Create(ctx, pod); err != nil {
 			return err
@@ -145,7 +148,7 @@ func setup(ctx context.Context) error {
 		}
 	}
 	intruder := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Namespace: "valence-system", Name: "intruder"},
+		ObjectMeta: metav1.ObjectMeta{Namespace: "epitaxy-system", Name: "intruder"},
 		Spec:       corev1.PodSpec{NodeName: "node-a", ServiceAccountName: "intruder", Containers: []corev1.Container{{Name: "a", Image: "a"}}},
 	}
 	if err := admin.Create(ctx, intruder); err != nil {
@@ -180,7 +183,7 @@ func setup(ctx context.Context) error {
 		Auth: channel.Authenticator{Client: mgr.GetClient(), Audience: agentsync.Audience},
 		Broker: &agentsync.Broker{
 			Client: mgr.GetClient(), Watcher: watcher, TrustDomain: "cluster.local", ClusterDomain: "cluster.local",
-			Protected: []string{"valence-system", "envoy-gateway-system"}, InternalCA: &v1alpha1.ExternalIssuerReference{Name: "valence-internal-ca", Kind: "Issuer"},
+			Protected: []string{"epitaxy-system", "envoy-gateway-system"}, EnvoyGatewayNamespace: "envoy-gateway-system", InternalCA: &v1alpha1.ExternalIssuerReference{Name: "epitaxy-internal-ca", Kind: "Issuer"},
 		},
 	}
 	if err := mgr.Add(server); err != nil {
@@ -198,7 +201,7 @@ func setup(ctx context.Context) error {
 
 func token(t *testing.T, sa string, pod *corev1.Pod, audience string) string {
 	t.Helper()
-	tok, err := testenv.Token(context.Background(), admin, "valence-system", sa, audience, pod)
+	tok, err := testenv.Token(context.Background(), admin, "epitaxy-system", sa, audience, pod)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +211,7 @@ func token(t *testing.T, sa string, pod *corev1.Pod, audience string) string {
 func agent(t *testing.T, node string) *testenv.Agent {
 	t.Helper()
 	a := &testenv.Agent{Node: node, Token: func() (string, error) {
-		return testenv.Token(context.Background(), admin, "valence-system", "valence-credential-agent", agentsync.Audience, agentOf[node])
+		return testenv.Token(context.Background(), admin, "epitaxy-system", "epitaxy-credential-agent", agentsync.Audience, agentOf[node])
 	}}
 	connect(t, a)
 	return a
@@ -259,7 +262,7 @@ func hello(node, tok string) *agilityv1.AgentMessage {
 }
 
 func TestStreamAuthentication(t *testing.T) {
-	good := token(t, "valence-credential-agent", agentOf["node-a"], agentsync.Audience)
+	good := token(t, "epitaxy-credential-agent", agentOf["node-a"], agentsync.Audience)
 	tests := []struct {
 		name   string
 		bearer string
@@ -267,12 +270,12 @@ func TestStreamAuthentication(t *testing.T) {
 		want   codes.Code
 	}{
 		{"no bearer token", "", hello("node-a", good), codes.Unauthenticated},
-		{"engine audience", token(t, "valence-credential-agent", agentOf["node-a"], "valence-cbom-engine"), hello("node-a", good), codes.Unauthenticated},
-		{"token not bound to a pod", token(t, "valence-credential-agent", nil, agentsync.Audience), hello("node-a", good), codes.Unauthenticated},
+		{"engine audience", token(t, "epitaxy-credential-agent", agentOf["node-a"], "epitaxy-cbom-engine"), hello("node-a", good), codes.Unauthenticated},
+		{"token not bound to a pod", token(t, "epitaxy-credential-agent", nil, agentsync.Audience), hello("node-a", good), codes.Unauthenticated},
 		{"other service account", token(t, "intruder", agentOf["intruder"], agentsync.Audience), hello("node-a", good), codes.PermissionDenied},
 		{"first message is not AgentHello", good, &agilityv1.AgentMessage{Msg: &agilityv1.AgentMessage_StageAck{StageAck: &agilityv1.StageAck{}}}, codes.FailedPrecondition},
 		{"node of another pod", good, hello("node-b", good), codes.PermissionDenied},
-		{"hello token of another agent", good, hello("node-b", token(t, "valence-credential-agent", agentOf["node-b"], agentsync.Audience)), codes.PermissionDenied},
+		{"hello token of another agent", good, hello("node-b", token(t, "epitaxy-credential-agent", agentOf["node-b"], agentsync.Audience)), codes.PermissionDenied},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -519,7 +522,7 @@ func TestHelloOrderUnderStateChanges(t *testing.T) {
 }
 
 func TestBroker(t *testing.T) {
-	brokerPolicy(t, "web", "ValenceCsiEphemeral", nil)
+	brokerPolicy(t, "web", "EpitaxyCsiEphemeral", nil)
 	a := agent(t, "node-a")
 	ec, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	ml, _ := mldsa.GenerateKey(mldsa.MLDSA65())
@@ -548,17 +551,17 @@ func TestBroker(t *testing.T) {
 		}
 		var cr *unstructured.Unstructured
 		for i := range list.Items {
-			if list.Items[i].GetAnnotations()["valence.io/pod-uid"] == uid && list.Items[i].GetAnnotations()["valence.io/slot"] == "classical" {
+			if list.Items[i].GetAnnotations()["epitaxy.isochore.github.io/pod-uid"] == uid && list.Items[i].GetAnnotations()["epitaxy.isochore.github.io/slot"] == "classical" {
 				cr = &list.Items[i]
 			}
 		}
 		if cr == nil {
-			t.Fatal("no CertificateRequest with the Valence annotations")
+			t.Fatal("no CertificateRequest with the Epitaxy annotations")
 		}
 		dur, _, _ := unstructured.NestedString(cr.Object, "spec", "duration")
 		issuer, _, _ := unstructured.NestedStringMap(cr.Object, "spec", "issuerRef")
 		owner := cr.GetOwnerReferences()
-		if dur != "24h" || issuer["name"] != "classical-ca" || issuer["kind"] != "Issuer" || cr.GetAnnotations()["valence.io/policy"] != ns+"/web" ||
+		if dur != "24h" || issuer["name"] != "classical-ca" || issuer["kind"] != "Issuer" || cr.GetAnnotations()["epitaxy.isochore.github.io/policy"] != ns+"/web" ||
 			len(owner) != 1 || owner[0].Kind != "Pod" || string(owner[0].UID) != uid {
 			t.Fatalf("CertificateRequest %v", cr.Object)
 		}
@@ -599,7 +602,7 @@ func TestBroker(t *testing.T) {
 		}
 	})
 	t.Run("two policies select the pod", func(t *testing.T) {
-		brokerPolicy(t, "web-2", "ValenceCsiEphemeral", nil)
+		brokerPolicy(t, "web-2", "EpitaxyCsiEphemeral", nil)
 		if r := issue("d1", podUID(t, "web-node-a"), agilityv1.CredentialSlot_CREDENTIAL_SLOT_CLASSICAL, csr(t, ec, uri, names...)); !strings.Contains(r.GetError(), "2 policies") {
 			t.Fatalf("error %q", r.GetError())
 		}
@@ -609,7 +612,7 @@ func TestBroker(t *testing.T) {
 // Envoy pods run in the protected Envoy Gateway namespace, where an Issuer of
 // the policy cannot sign. Their CertificateRequests go to the policy namespace
 // without an owner reference, the telemetry client certificate of the internal
-// CA goes to valence-system, and the operator collects both when the pod is gone.
+// CA goes to epitaxy-system, and the operator collects both when the pod is gone.
 func TestBrokerEnvoyPods(t *testing.T) {
 	ctx := context.Background()
 	gw := &gwapiv1.Gateway{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "edge"}, Spec: gwapiv1.GatewaySpec{
@@ -626,14 +629,15 @@ func TestBrokerEnvoyPods(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	brokerPolicy(t, "gw", "EnvoySds", func(p *v1alpha1.CryptoMigrationPolicy) {
+	downstream := func(p *v1alpha1.CryptoMigrationPolicy) {
 		p.Spec.WorkloadSelector = nil
 		p.Spec.TargetRefs = []gwapiv1.LocalPolicyTargetReferenceWithSectionName{{
 			LocalPolicyTargetReference: gwapiv1.LocalPolicyTargetReference{Group: gwapiv1.GroupName, Kind: "Gateway", Name: "edge"},
 			SectionName:                ptr.To(gwapiv1.SectionName("https")),
 		}}
 		p.Spec.RolloutStrategy.ExecutionMode = "DownstreamListenerWeighted"
-	}, &metav1.LabelSelector{MatchLabels: labels})
+	}
+	sds := brokerPolicy(t, "gw", "EnvoySds", downstream, &metav1.LabelSelector{MatchLabels: labels})
 	waitUntil(t, func() bool {
 		var p corev1.Pod
 		return server.Broker.Client.Get(ctx, client.ObjectKeyFromObject(envoy), &p) == nil
@@ -662,12 +666,12 @@ func TestBrokerEnvoyPods(t *testing.T) {
 			t.Fatal(err)
 		}
 		return slices.DeleteFunc(list.Items, func(u unstructured.Unstructured) bool {
-			return u.GetAnnotations()["valence.io/pod-uid"] != string(envoy.UID)
+			return u.GetAnnotations()["epitaxy.isochore.github.io/pod-uid"] != string(envoy.UID)
 		})
 	}
-	for namespace, slot := range map[string]string{ns: "classical", "valence-system": "telemetry-client"} {
+	for namespace, slot := range map[string]string{ns: "classical", "epitaxy-system": "telemetry-client"} {
 		crs := brokered(namespace)
-		if len(crs) != 1 || crs[0].GetAnnotations()["valence.io/slot"] != slot || crs[0].GetAnnotations()["valence.io/policy"] != ns+"/gw" || len(crs[0].GetOwnerReferences()) != 0 {
+		if len(crs) != 1 || crs[0].GetAnnotations()["epitaxy.isochore.github.io/slot"] != slot || crs[0].GetAnnotations()["epitaxy.isochore.github.io/policy"] != ns+"/gw" || len(crs[0].GetOwnerReferences()) != 0 {
 			t.Fatalf("%s: CertificateRequests %v", namespace, crs)
 		}
 	}
@@ -675,9 +679,30 @@ func TestBrokerEnvoyPods(t *testing.T) {
 		t.Fatal("a CertificateRequest landed in the Envoy Gateway namespace")
 	}
 	// The pod is still there: collection keeps the requests.
-	for _, namespace := range []string{ns, "valence-system"} {
+	for _, namespace := range []string{ns, "epitaxy-system"} {
 		if err := server.Broker.Collect(ctx, namespace); err != nil || len(brokered(namespace)) != 1 {
 			t.Fatalf("%s: collect removed a live request: %v", namespace, err)
+		}
+	}
+	// A listener that keeps its certificate gets nothing but the telemetry client certificate.
+	if err := admin.Delete(ctx, sds); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, func() bool {
+		return apierrors.IsNotFound(server.Broker.Client.Get(ctx, client.ObjectKeyFromObject(sds), &v1alpha1.CryptoMigrationPolicy{}))
+	})
+	kept := brokerPolicy(t, "gw-kept", "ExistingCertificate", func(p *v1alpha1.CryptoMigrationPolicy) {
+		downstream(p)
+		p.Spec.TargetProfile = v1alpha1.TargetCryptoProfileSpec{CertificateStrategy: "ClassicalCertWithHybridKEM"}
+		p.Spec.CredentialBindings.PqcIssuerRef, p.Spec.CredentialBindings.ClassicalFallbackIssuerRef = nil, nil
+	}, &metav1.LabelSelector{MatchLabels: labels})
+	for slot, want := range map[agilityv1.CredentialSlot]string{
+		agilityv1.CredentialSlot_CREDENTIAL_SLOT_TELEMETRY_CLIENT: "",
+		agilityv1.CredentialSlot_CREDENTIAL_SLOT_CLASSICAL:        "does not broker certificates",
+	} {
+		r, err := a.Issue(ctx, &agilityv1.IssueRequest{RequestId: "kept-" + slot.String(), PodUid: string(envoy.UID), PolicyNamespace: ns, PolicyName: kept.Name, Slot: slot, CsrPem: csr(t, ec, uri)})
+		if err != nil || !strings.Contains(r.GetError(), want) || (r.GetError() == "") != (want == "") {
+			t.Errorf("%s: error %q %v, want %q", slot, r.GetError(), err, want)
 		}
 	}
 	// Without a kubelet only a zero grace period removes the pod.
@@ -688,7 +713,7 @@ func TestBrokerEnvoyPods(t *testing.T) {
 		var p corev1.Pod
 		return apierrors.IsNotFound(server.Broker.Client.Get(ctx, client.ObjectKeyFromObject(envoy), &p))
 	})
-	for _, namespace := range []string{ns, "valence-system"} {
+	for _, namespace := range []string{ns, "epitaxy-system"} {
 		if err := server.Broker.Collect(ctx, namespace); err != nil {
 			t.Fatal(err)
 		}

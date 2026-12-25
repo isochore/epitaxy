@@ -14,7 +14,7 @@ import (
 	"k8s.io/apiserver/pkg/endpoints/openapi"
 	"k8s.io/kube-openapi/pkg/validation/spec"
 
-	agilityv1alpha1 "github.com/isoyuki/valence/api/agility/v1alpha1"
+	agilityv1alpha1 "github.com/isochore/epitaxy/api/agility/v1alpha1"
 )
 
 func TestOpenAPIDefinitionsCarryTheKind(t *testing.T) {
@@ -61,8 +61,8 @@ func TestExportOTLP(t *testing.T) {
 	}
 	select {
 	case m := <-c.got:
-		if !strings.Contains(m, "valence_apiserver_cbom_cache_bytes") {
-			t.Errorf("OTLP export has no valence_apiserver_cbom_cache_bytes metric")
+		if !strings.Contains(m, "epitaxy_apiserver_cbom_cache_bytes") {
+			t.Errorf("OTLP export has no epitaxy_apiserver_cbom_cache_bytes metric")
 		}
 	default:
 		t.Fatal("shutdown did not export metrics")

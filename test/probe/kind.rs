@@ -82,7 +82,7 @@ fn server(name: &str, labels: Value) {
     apply(
         &json!({"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": name, "namespace": NS},
           "spec": {"replicas": 1, "selector": {"matchLabels": {"app": name}},
-            "template": {"metadata": {"labels": labels, "annotations": {"valence.io/injected": "1"}},
+            "template": {"metadata": {"labels": labels, "annotations": {"epitaxy.isochore.github.io/injected": "1"}},
               "spec": {"containers": [{"name": "s", "image": env("PROBE_PEER_IMAGE"), "imagePullPolicy": "Never",
                 "args": ["-mode", "tls-server", "-addr", ":8443", "-cert", "/tls/tls.crt", "-key", "/tls/tls.key"],
                 "volumeMounts": [{"name": "tls", "mountPath": "/tls"}]}],
@@ -145,7 +145,7 @@ fn target(ip: IpAddr) -> String {
 
 fn policy(name: &str, mode: &str, downgrade: &str, app: &str) {
     apply(
-        &json!({"apiVersion": "valence.io/v1alpha1", "kind": "CryptoMigrationPolicy",
+        &json!({"apiVersion": "epitaxy.isochore.github.io/v1alpha1", "kind": "CryptoMigrationPolicy",
           "metadata": {"name": name, "namespace": NS},
           "spec": {"workloadSelector": {"matchLabels": {"app": app}},
             "targetProfile": {"targetSignatureAlgorithm": "ML-DSA-65"},
@@ -215,7 +215,7 @@ fn sum(f: &[FlowCryptoSummary], g: impl Fn(&FlowCryptoSummary) -> u64) -> u64 {
 /// `/proc/<pid>/status` of the probe process on the node.
 fn probe_status() -> BTreeMap<String, String> {
     let pid = on_node(
-        "for p in /proc/[0-9]*; do [ \"$(cat $p/comm 2>/dev/null)\" = valence-probe ] && basename $p; done; true",
+        "for p in /proc/[0-9]*; do [ \"$(cat $p/comm 2>/dev/null)\" = epitaxy-probe ] && basename $p; done; true",
     );
     let pid = pid
         .lines()
@@ -277,14 +277,14 @@ async fn probe_daemonset_on_a_kind_node() {
     // Fence state of an earlier run stays on the node; this run starts from generation 0.
     kubectl(&[
         "-n",
-        "valence-system",
+        "epitaxy-system",
         "delete",
         "daemonset",
-        "valence-credential-agent",
+        "epitaxy-credential-agent",
         "--ignore-not-found",
         "--cascade=foreground",
     ]);
-    on_node("rm -rf /var/lib/valence/agent/fence");
+    on_node("rm -rf /var/lib/epitaxy/agent/fence");
     apply(
         &manifest("../credential-agent/test/agent.yaml")
             .replace("image: IMAGE", &format!("image: {}", env("AGENT_IMAGE")))
@@ -293,12 +293,12 @@ async fn probe_daemonset_on_a_kind_node() {
     for (kind, name, args) in [
         (
             "configmap",
-            "valence-internal-ca",
+            "epitaxy-internal-ca",
             vec![format!("--from-file=ca.crt={}", pki.ca.display())],
         ),
         (
             "secret",
-            "valence-credential-agent-tls",
+            "epitaxy-credential-agent-tls",
             vec![
                 "tls".into(),
                 format!("--cert={}", pki.cert.display()),
@@ -308,13 +308,13 @@ async fn probe_daemonset_on_a_kind_node() {
     ] {
         let _ = kubectl(&[
             "-n",
-            "valence-system",
+            "epitaxy-system",
             "delete",
             kind,
             name,
             "--ignore-not-found",
         ]);
-        let mut a: Vec<&str> = vec!["-n", "valence-system", "create", kind];
+        let mut a: Vec<&str> = vec!["-n", "epitaxy-system", "create", kind];
         let rest: Vec<&str> = args.iter().map(String::as_str).collect();
         if kind == "secret" {
             a.extend([rest[0], name]);
@@ -328,10 +328,10 @@ async fn probe_daemonset_on_a_kind_node() {
     apply(&manifest("../../config/samples/csidriver.yaml"));
     kubectl(&[
         "-n",
-        "valence-system",
+        "epitaxy-system",
         "rollout",
         "status",
-        "daemonset/valence-credential-agent",
+        "daemonset/epitaxy-credential-agent",
         "--timeout=180s",
     ]);
     wait_until("agent hello", || {
@@ -348,30 +348,30 @@ async fn probe_daemonset_on_a_kind_node() {
         .replace("ENGINE", &format!("{gateway}:{port}"));
     kubectl(&[
         "-n",
-        "valence-system",
+        "epitaxy-system",
         "delete",
         "daemonset",
-        "valence-probe",
+        "epitaxy-probe",
         "--ignore-not-found",
         "--wait=true",
     ]);
     kubectl(&[
         "-n",
-        "valence-system",
+        "epitaxy-system",
         "wait",
         "--for=delete",
         "pod",
         "-l",
-        "app.kubernetes.io/name=valence-probe",
+        "app.kubernetes.io/name=epitaxy-probe",
         "--timeout=120s",
     ]);
     apply(&ds);
     kubectl(&[
         "-n",
-        "valence-system",
+        "epitaxy-system",
         "rollout",
         "status",
-        "daemonset/valence-probe",
+        "daemonset/epitaxy-probe",
         "--timeout=180s",
     ]);
     let st = probe_status();
@@ -384,11 +384,11 @@ async fn probe_daemonset_on_a_kind_node() {
     assert_ne!(ns[0], ns[1], "no hostPID");
     let probe_pod: Value = serde_json::from_str(&kubectl(&[
         "-n",
-        "valence-system",
+        "epitaxy-system",
         "get",
         "pods",
         "-l",
-        "app.kubernetes.io/name=valence-probe",
+        "app.kubernetes.io/name=epitaxy-probe",
         "-o",
         "json",
     ]))
@@ -434,12 +434,18 @@ async fn probe_daemonset_on_a_kind_node() {
     status("web-pqc", "HybridCanary", 1, 0, "web");
     status("gw-pqc", "HybridCanary", 2, 5000, "gw");
     status("db-pqc", "HybridEnforced", 3, 10000, "db");
-    server("web", json!({"app": "web", "valence.io/cohort": "canary"}));
+    server(
+        "web",
+        json!({"app": "web", "epitaxy.isochore.github.io/cohort": "canary"}),
+    );
     server("gw", json!({"app": "gw"}));
-    server("db", json!({"app": "db", "valence.io/cohort": "canary"}));
+    server(
+        "db",
+        json!({"app": "db", "epitaxy.isochore.github.io/cohort": "canary"}),
+    );
     server(
         "vault",
-        json!({"app": "vault", "valence.io/ratchet-strict": "true"}),
+        json!({"app": "vault", "epitaxy.isochore.github.io/ratchet-strict": "true"}),
     );
     kubectl(&[
         "-n",
@@ -686,9 +692,9 @@ async fn probe_daemonset_on_a_kind_node() {
         pp["status"]["podIP"].as_str().unwrap()
     ));
     for m in [
-        "valence_tls_handshakes_total",
-        "valence_security_downgrade_anomalies_total",
-        "valence_tls_path_mss_bytes_bucket",
+        "epitaxy_tls_handshakes_total",
+        "epitaxy_security_downgrade_anomalies_total",
+        "epitaxy_tls_path_mss_bytes_bucket",
     ] {
         assert!(metrics.contains(m), "{m} missing");
     }

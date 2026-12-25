@@ -7,12 +7,22 @@ updates:
   cooldown: {default-days: 7}
   groups:
     gomod: {patterns: ["*"]}
+  # controller-runtime supports one minor version of these modules, and its update brings the next one.
+  ignore:
+  - dependency-name: k8s.io/*
+    update-types: [version-update:semver-minor]
 - package-ecosystem: cargo
   directories: [/, /crates/wire/fuzz, /test/reference-peers/peer]
   schedule: {interval: weekly}
   cooldown: {default-days: 7}
   groups:
     cargo: {patterns: ["*"]}
+- package-ecosystem: npm
+  directory: /website
+  schedule: {interval: weekly}
+  cooldown: {default-days: 7}
+  groups:
+    npm: {patterns: ["*"]}
 - package-ecosystem: github-actions
   directory: /
   schedule: {interval: weekly}

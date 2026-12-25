@@ -1,6 +1,6 @@
 # Feature gates
 
-Each feature gate of Valence is alpha and off by default. Only valence-operator has the gates.
+Each feature gate of Epitaxy is alpha and off by default. Only epitaxy-operator has the gates.
 
 Set them with the Helm value `featureGates`:
 

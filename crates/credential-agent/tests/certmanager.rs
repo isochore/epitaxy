@@ -109,16 +109,26 @@ fn cert_manager_signs_an_agent_ml_dsa_65_csr() {
             "--timeout=300s",
         ]);
     }
-    // The webhook serves only after the CA injector has patched it; nothing signals that.
+    // The API server rejects the webhook certificate until cainjector writes the CA.
+    kubectl(&[
+        "wait",
+        "--for=jsonpath={.webhooks[0].clientConfig.caBundle}",
+        "mutatingwebhookconfiguration/cert-manager-webhook",
+        "validatingwebhookconfiguration/cert-manager-webhook",
+        "--timeout=180s",
+    ]);
+    // The Service can still send a call to the webhook pod that the patch replaced.
     let probe = "apiVersion: cert-manager.io/v1\nkind: Issuer\nmetadata: {name: probe, namespace: default}\nspec: {selfSigned: {}}\n";
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(180);
-    while !try_apply(probe, &["--dry-run=server"]) {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "cert-manager webhook not ready"
-        );
-        std::thread::sleep(std::time::Duration::from_secs(2));
-    }
+    assert!(
+        (0..30).any(|_| {
+            let ok = try_apply(probe, &["--dry-run=server"]);
+            if !ok {
+                std::thread::sleep(std::time::Duration::from_secs(2));
+            }
+            ok
+        }),
+        "the cert-manager webhook does not answer"
+    );
     apply(
         r#"
 apiVersion: v1
@@ -135,7 +145,7 @@ kind: Certificate
 metadata: {name: mldsa-ca, namespace: cm-mldsa}
 spec:
   isCA: true
-  commonName: valence ML-DSA-65 test CA
+  commonName: epitaxy ML-DSA-65 test CA
   secretName: mldsa-ca
   privateKey: {algorithm: MLDSA, size: 65}
   issuerRef: {name: selfsigned, kind: Issuer}
@@ -169,7 +179,7 @@ kind: CertificateRequest
 metadata:
   name: agent-mldsa
   namespace: cm-mldsa
-  annotations: {{valence.io/pod-uid: 00000001-0000-4000-8000-000000000000, valence.io/slot: pqc, valence.io/policy: web-pqc}}
+  annotations: {{epitaxy.isochore.github.io/pod-uid: 00000001-0000-4000-8000-000000000000, epitaxy.isochore.github.io/slot: pqc, epitaxy.isochore.github.io/policy: web-pqc}}
 spec:
   request: {}
   duration: 24h

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"maps"
 	"net/netip"
 	"slices"
 	"strings"
@@ -22,15 +23,17 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/selection"
 	"k8s.io/apimachinery/pkg/util/validation"
 	certificatesv1ac "k8s.io/client-go/applyconfigurations/certificates/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
 )
 
 const (
-	signerName = "valence.io/workload"
+	// SignerName is the signer of the pod certificates and the ClusterTrustBundles of Epitaxy.
+	SignerName = "epitaxy.isochore.github.io/workload"
 	// maxUnsynced bounds status.unsyncedTrustCallers.
 	maxUnsynced = 100
 	// trustPropagation is the time from a new trust bundle to its content in running pods: the
@@ -40,10 +43,10 @@ const (
 
 // TrustBundleName is the signer-linked ClusterTrustBundle that carries the PQC anchors of a policy.
 func TrustBundleName(p *v1alpha1.CryptoMigrationPolicy) string {
-	return "valence.io:workload:" + p.Namespace + "." + p.Name + ".pqc"
+	return "epitaxy.isochore.github.io:workload:" + p.Namespace + "." + p.Name + ".pqc"
 }
 
-// BundleDigest is the value of annotation valence.io/trust-synced for an anchor bundle.
+// BundleDigest is the value of annotation epitaxy.isochore.github.io/trust-synced for an anchor bundle.
 func BundleDigest(anchors []byte) string {
 	sum := sha256.Sum256(anchors)
 	return "sha256:" + hex.EncodeToString(sum[:])
@@ -83,12 +86,13 @@ func (r *Reconciler) publishTrust(ctx context.Context, p *v1alpha1.CryptoMigrati
 }
 
 func (r *Reconciler) applyTrustBundle(ctx context.Context, p *v1alpha1.CryptoMigrationPolicy, bundle []byte) error {
-	var ls map[string]string
+	ls := map[string]string{}
 	if sel := p.Spec.CredentialBindings.TrustBundleSelector; sel != nil {
-		ls = sel.MatchLabels
+		maps.Copy(ls, sel.MatchLabels)
 	}
+	ls[LabelPolicyNamespace] = p.Namespace
 	ctb := certificatesv1ac.ClusterTrustBundle(TrustBundleName(p)).WithLabels(ls).
-		WithSpec(certificatesv1ac.ClusterTrustBundleSpec().WithSignerName(signerName).WithTrustBundle(string(bundle)))
+		WithSpec(certificatesv1ac.ClusterTrustBundleSpec().WithSignerName(SignerName).WithTrustBundle(string(bundle)))
 	if err := r.Client.Apply(ctx, ctb, fieldOwner, client.ForceOwnership); err != nil {
 		return fmt.Errorf("apply ClusterTrustBundle: %w", err)
 	}
@@ -96,14 +100,14 @@ func (r *Reconciler) applyTrustBundle(ctx context.Context, p *v1alpha1.CryptoMig
 }
 
 // trustCallers returns the in-cluster callers of the workload from the edges of
-// its LiveCBOM: properties valence:edge:peer of server components. ok is false
+// its LiveCBOM: properties epitaxy:edge:peer of server components. ok is false
 // when the document is not available.
 func (r *Reconciler) trustCallers(ctx context.Context, t *target) (callers []string, ok bool, err error) {
 	if t.summaryName == "" {
 		return nil, false, nil
 	}
 	lc := &unstructured.Unstructured{}
-	lc.SetAPIVersion("agility.valence.io/v1alpha1")
+	lc.SetAPIVersion("agility.epitaxy.isochore.github.io/v1alpha1")
 	lc.SetKind("LiveCBOM")
 	if err := r.Client.Get(ctx, client.ObjectKey{Namespace: t.summaryNamespace, Name: t.summaryName}, lc); err != nil {
 		if client.IgnoreNotFound(err) == nil {
@@ -128,9 +132,9 @@ func (r *Reconciler) trustCallers(ctx context.Context, t *target) (callers []str
 		var peer, role string
 		for _, pr := range c.Properties {
 			switch pr.Name {
-			case "valence:edge:peer":
+			case "epitaxy:edge:peer":
 				peer = pr.Value
-			case "valence:role":
+			case "epitaxy:role":
 				role = pr.Value
 			}
 		}
@@ -144,18 +148,26 @@ func (r *Reconciler) trustCallers(ctx context.Context, t *target) (callers []str
 
 // unsynced returns the callers without one of the three kinds of trust evidence.
 func (r *Reconciler) unsynced(ctx context.Context, p *v1alpha1.CryptoMigrationPolicy, callers []string, anchors []byte) ([]string, error) {
+	// A live read: the cache may not hold the bundle that this reconcile applied.
 	var bundles certificatesv1.ClusterTrustBundleList
-	if err := r.Client.List(ctx, &bundles); err != nil {
+	if err := r.APIReader.List(ctx, &bundles); err != nil {
 		return nil, fmt.Errorf("list ClusterTrustBundles: %w", err)
 	}
-	selected := func(ctb *certificatesv1.ClusterTrustBundle) bool {
-		sel := p.Spec.CredentialBindings.TrustBundleSelector
-		if sel == nil {
-			return false
-		}
-		s, err := metav1.LabelSelectorAsSelector(sel)
-		return err == nil && s.Matches(labels.Set(ctb.Labels)) && containsAnchors([]byte(ctb.Spec.TrustBundle), anchors)
+	external, err := metav1.LabelSelectorAsSelector(p.Spec.CredentialBindings.TrustBundleSelector)
+	if err != nil {
+		external = labels.Nothing()
 	}
+	// The bundle of another tenant can hold the same anchors, and its labels are the choice of that tenant.
+	items := slices.DeleteFunc(bundles.Items, func(b certificatesv1.ClusterTrustBundle) bool {
+		if b.Spec.SignerName == SignerName {
+			if b.Labels[LabelPolicyNamespace] != p.Namespace {
+				return true
+			}
+		} else if !external.Matches(labels.Set(b.Labels)) {
+			return true
+		}
+		return !containsAnchors([]byte(b.Spec.TrustBundle), anchors)
+	})
 	digest := BundleDigest(anchors)
 	var out []string
 	for _, caller := range callers {
@@ -167,7 +179,7 @@ func (r *Reconciler) unsynced(ctx context.Context, p *v1alpha1.CryptoMigrationPo
 			continue
 		}
 		for i := range pods {
-			if !podSynced(&pods[i], bundles.Items, selected, digest) {
+			if !podSynced(&pods[i], items, digest) {
 				out = append(out, caller)
 				break
 			}
@@ -208,7 +220,8 @@ func (r *Reconciler) callerPods(ctx context.Context, peer string) ([]corev1.Pod,
 	return []corev1.Pod{pod}, true, nil
 }
 
-func podSynced(pod *corev1.Pod, bundles []certificatesv1.ClusterTrustBundle, selected func(*certificatesv1.ClusterTrustBundle) bool, digest string) bool {
+// podSynced reports whether pod has evidence of the anchors. Each of bundles holds them.
+func podSynced(pod *corev1.Pod, bundles []certificatesv1.ClusterTrustBundle, digest string) bool {
 	if pod.Annotations[AnnotationTrustSynced] == digest {
 		return true
 	}
@@ -225,25 +238,18 @@ func podSynced(pod *corev1.Pod, bundles []certificatesv1.ClusterTrustBundle, sel
 			if ref == nil {
 				continue
 			}
-			for i := range bundles {
-				b := &bundles[i]
-				if projects(ref, b) && selected(b) {
-					return true
-				}
-			}
-		}
-	}
-	// A SPIRE workload gets the bundle that the k8s_clustertrustbundle BundlePublisher writes.
-	if spire {
-		for i := range bundles {
-			if selected(&bundles[i]) {
+			if slices.ContainsFunc(bundles, func(b certificatesv1.ClusterTrustBundle) bool { return projects(ref, &b) }) {
 				return true
 			}
 		}
 	}
-	return false
+	// A SPIRE workload gets the bundle that the k8s_clustertrustbundle BundlePublisher writes. A bundle of
+	// Epitaxy shows only that the operator published the anchors, not that SPIRE has them.
+	return spire && slices.ContainsFunc(bundles, func(b certificatesv1.ClusterTrustBundle) bool { return b.Spec.SignerName != SignerName })
 }
 
+// projects reports whether ref selects b. For a bundle of Epitaxy, a label selector must also require
+// LabelPolicyNamespace: without it, the pod would trust the CA of each tenant that copies the other labels.
 func projects(ref *corev1.ClusterTrustBundleProjection, b *certificatesv1.ClusterTrustBundle) bool {
 	if ref.Name != nil {
 		return *ref.Name == b.Name
@@ -252,7 +258,13 @@ func projects(ref *corev1.ClusterTrustBundleProjection, b *certificatesv1.Cluste
 		return false
 	}
 	s, err := metav1.LabelSelectorAsSelector(ref.LabelSelector)
-	return err == nil && s.Matches(labels.Set(b.Labels))
+	if err != nil || !s.Matches(labels.Set(b.Labels)) {
+		return false
+	}
+	reqs, _ := s.Requirements()
+	return b.Spec.SignerName != SignerName || slices.ContainsFunc(reqs, func(r labels.Requirement) bool {
+		return r.Key() == LabelPolicyNamespace && (r.Operator() == selection.Equals || r.Operator() == selection.In)
+	})
 }
 
 // containsAnchors reports whether bundle holds every certificate of anchors.

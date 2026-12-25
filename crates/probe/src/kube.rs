@@ -2,11 +2,10 @@
 
 //! The watches of the probe: pods with `spec.nodeName=<node>`, and
 //! `cryptomigrationpolicies`. Both feed the shared [`Cluster`]. The probe has no RBAC
-//! for other objects, so the workload of a pod comes from its owner reference: a ReplicaSet
-//! name minus the `pod-template-hash` label is the Deployment.
+//! for other objects, so the workload of a pod comes from its owner reference.
 
 use std::sync::{Arc, RwLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use k8s_openapi::api::core::v1::Pod as KPod;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{Condition, LabelSelector};
@@ -14,6 +13,7 @@ use kube::api::{Api, ApiResource, GroupVersionKind};
 use kube::core::object::Object;
 use kube::runtime::WatchStreamExt;
 use kube::runtime::watcher::{self, Event};
+use proto::discovery::serves;
 use serde::Deserialize;
 use tokio_stream::StreamExt;
 
@@ -72,7 +72,11 @@ pub type CryptoMigrationPolicy = Object<PolicySpec, PolicyStatus>;
 
 pub fn policy_resource() -> ApiResource {
     ApiResource::from_gvk_with_plural(
-        &GroupVersionKind::gvk("valence.io", "v1alpha1", "CryptoMigrationPolicy"),
+        &GroupVersionKind::gvk(
+            "epitaxy.isochore.github.io",
+            "v1alpha1",
+            "CryptoMigrationPolicy",
+        ),
         "cryptomigrationpolicies",
     )
 }
@@ -150,25 +154,6 @@ pub fn pod(p: &KPod) -> Option<Pod> {
     }
     let name = m.name.clone()?;
     let labels = m.labels.clone().unwrap_or_default();
-    let owner = m
-        .owner_references
-        .as_deref()
-        .unwrap_or_default()
-        .iter()
-        .find(|o| o.controller == Some(true));
-    let (kind, workload): (&'static str, String) = match owner {
-        Some(o) if o.kind == "ReplicaSet" => match labels.get("pod-template-hash") {
-            Some(h) if o.name.ends_with(&format!("-{h}")) => (
-                "Deployment",
-                o.name[..o.name.len() - h.len() - 1].to_owned(),
-            ),
-            _ => ("Pod", name.clone()),
-        },
-        Some(o) if o.kind == "StatefulSet" => ("StatefulSet", o.name.clone()),
-        Some(o) if o.kind == "DaemonSet" => ("DaemonSet", o.name.clone()),
-        Some(o) if o.kind == "Job" => ("Job", o.name.clone()),
-        _ => ("Pod", name.clone()),
-    };
     let ips = if spec.host_network == Some(true) {
         Vec::new()
     } else {
@@ -179,16 +164,17 @@ pub fn pod(p: &KPod) -> Option<Pod> {
             .filter_map(|ip| ip.ip.parse().ok())
             .collect()
     };
+    let (workload_kind, workload_name) = proto::workload::of_pod(p);
     Some(Pod {
-        uid: cgroup_uid(p)?,
+        uid: m.uid.clone()?,
         namespace: m.namespace.clone()?,
         name,
         labels,
         annotations: m.annotations.clone().unwrap_or_default(),
         ips,
         cert_mounts: cert_mounts(p),
-        workload_kind: kind,
-        workload_name: workload,
+        workload_kind,
+        workload_name,
     })
 }
 
@@ -242,16 +228,6 @@ fn cert_mounts(p: &KPod) -> Vec<(String, Vec<String>)> {
         .collect()
 }
 
-/// The UID in the cgroup path of a pod. For a static pod the kubelet uses the hash of its
-/// manifest, which the mirror pod carries in an annotation.
-pub fn cgroup_uid(p: &KPod) -> Option<String> {
-    let m = &p.metadata;
-    m.annotations
-        .as_ref()
-        .and_then(|a| a.get("kubernetes.io/config.mirror").cloned())
-        .or_else(|| m.uid.clone())
-}
-
 fn write(cluster: &RwLock<Cluster>) -> std::sync::RwLockWriteGuard<'_, Cluster> {
     cluster.write().unwrap_or_else(|e| e.into_inner())
 }
@@ -276,34 +252,63 @@ pub async fn watch_pods(
                 continue;
             }
         };
-        match ev {
-            Event::Init => init.clear(),
-            Event::InitApply(p) => init.extend(pod(&p)),
-            Event::InitDone => {
-                write(&cluster).set_pods(std::mem::take(&mut init), Instant::now());
-                synced.send_replace(true);
-            }
-            Event::Apply(p) => match (pod(&p), cgroup_uid(&p)) {
-                (Some(p), _) => write(&cluster).put_pod(p),
-                (None, Some(uid)) => write(&cluster).retire_pod(&uid, Instant::now()),
-                (None, None) => {}
-            },
-            Event::Delete(p) => {
-                if let Some(uid) = cgroup_uid(&p) {
-                    write(&cluster).retire_pod(&uid, Instant::now());
-                }
-            }
+        if pod_event(&mut write(&cluster), &mut init, ev, Instant::now()) {
+            synced.send_replace(true);
         }
     }
 }
 
-/// Watches all `CryptoMigrationPolicy` objects, as [`watch_pods`] does.
+/// Applies one event of the pod watch. Returns true at the end of a complete list.
+fn pod_event(cluster: &mut Cluster, init: &mut Vec<Pod>, ev: Event<KPod>, now: Instant) -> bool {
+    match ev {
+        Event::Init => init.clear(),
+        Event::InitApply(p) => init.extend(pod(&p)),
+        Event::InitDone => {
+            cluster.set_pods(std::mem::take(init), now);
+            return true;
+        }
+        Event::Apply(p) => match pod(&p) {
+            Some(p) => cluster.put_pod(p),
+            None => cluster.retire_pod(p.metadata.uid.as_deref().unwrap_or_default(), now),
+        },
+        Event::Delete(p) => {
+            cluster.retire_pod(p.metadata.uid.as_deref().unwrap_or_default(), now);
+        }
+    }
+    false
+}
+
+/// How often the probe looks for the policy API while the cluster does not serve it.
+const DISCOVERY_INTERVAL: Duration = Duration::from_secs(30);
+const DISCOVERY_RETRY: Duration = Duration::from_secs(2);
+
+/// Watches all `CryptoMigrationPolicy` objects, as [`watch_pods`] does. An inventory-only
+/// installation does not have the type, and then the probe has the complete list: no policy.
+/// An error of the discovery says nothing about the policies, so `synced` stays false.
 pub async fn watch_policies(
     client: kube::Client,
     cluster: Arc<RwLock<Cluster>>,
     synced: tokio::sync::watch::Sender<bool>,
 ) {
-    let api: Api<CryptoMigrationPolicy> = Api::all_with(client, &policy_resource());
+    let resource = policy_resource();
+    loop {
+        match serves(&client, &resource.api_version, &resource.plural).await {
+            Ok(true) => break,
+            Ok(false) => {
+                if !*synced.borrow() {
+                    tracing::info!("the cluster has no CryptoMigrationPolicy type; no policies");
+                    write(&cluster).set_policies(Vec::new());
+                    synced.send_replace(true);
+                }
+                tokio::time::sleep(DISCOVERY_INTERVAL).await;
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "policy discovery");
+                tokio::time::sleep(DISCOVERY_RETRY).await;
+            }
+        }
+    }
+    let api: Api<CryptoMigrationPolicy> = Api::all_with(client, &resource);
     let mut init = Vec::new();
     let mut s = std::pin::pin!(watcher::watcher(api, watcher::Config::default()).default_backoff());
     while let Some(ev) = s.next().await {
@@ -341,6 +346,7 @@ pub async fn watch_policies(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cluster::MIRROR;
     use serde_json::json;
 
     #[test]
@@ -390,23 +396,145 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(pod(&bare).map(|p| p.workload_kind), Some("Pod"));
-        let mirror: KPod = serde_json::from_value(json!({
-            "metadata": {"name": "kube-apiserver-n", "namespace": "kube-system", "uid": "api-uid",
-                "annotations": {"kubernetes.io/config.mirror": "0123456789abcdef0123456789abcdef"}},
-            "spec": {"containers": [], "hostNetwork": true}
+    }
+
+    const HASH: &str = "0123456789abcdef0123456789abcdef";
+
+    fn mirror(ns: &str, name: &str, container: Option<&str>) -> KPod {
+        let status = container.map(|id| {
+            json!({"containerStatuses": [
+                {"name": "c", "containerID": format!("containerd://{id}"), "image": "", "imageID": "",
+                 "ready": true, "restartCount": 0}]})
+        });
+        serde_json::from_value(json!({
+            "metadata": {"name": name, "namespace": ns, "uid": format!("{ns}-{name}"),
+                "annotations": {MIRROR: HASH},
+                "labels": {crate::cluster::RATCHET_STRICT: "true"},
+                "ownerReferences": [{"apiVersion": "v1", "kind": "Node", "name": "n", "uid": "n", "controller": true}]},
+            "spec": {"containers": [{"name": "c"}], "hostNetwork": true, "nodeName": "n"},
+            "status": status
         }))
-        .unwrap();
+        .unwrap()
+    }
+
+    /// Everyone can create a pod with the mirror annotation of a static pod.
+    #[test]
+    fn a_forged_mirror_pod_never_takes_the_place_of_a_static_pod() {
+        let t0 = Instant::now();
+        let real = || mirror("kube-system", "kube-apiserver-n", None);
+        let fake = || mirror("attacker", "fake", None);
+        let mut finished = fake();
+        finished.status = serde_json::from_value(json!({"phase": "Failed"})).unwrap();
+        let relist = |pods: Vec<KPod>| -> Vec<Event<KPod>> {
+            let list = pods.into_iter().map(Event::InitApply);
+            [Event::Init]
+                .into_iter()
+                .chain(list)
+                .chain([Event::InitDone])
+                .collect()
+        };
+        let join = |a: Vec<Event<KPod>>, b: Vec<Event<KPod>>| a.into_iter().chain(b).collect();
+        let cases: Vec<(&str, Vec<Event<KPod>>)> = vec![
+            (
+                "fake last",
+                vec![Event::Apply(real()), Event::Apply(fake())],
+            ),
+            (
+                "fake first",
+                vec![Event::Apply(fake()), Event::Apply(real())],
+            ),
+            (
+                "fake updated",
+                vec![
+                    Event::Apply(fake()),
+                    Event::Apply(real()),
+                    Event::Apply(fake()),
+                ],
+            ),
+            (
+                "fake deleted",
+                vec![
+                    Event::Apply(real()),
+                    Event::Apply(fake()),
+                    Event::Delete(fake()),
+                ],
+            ),
+            (
+                "fake finished",
+                vec![Event::Apply(real()), Event::Apply(finished)],
+            ),
+            ("listed", relist(vec![real(), fake()])),
+            (
+                "relist without the fake",
+                join(relist(vec![real(), fake()]), relist(vec![real()])),
+            ),
+        ];
+        for (name, events) in cases {
+            let mut c = Cluster::new("n".into(), &[], "eg");
+            let mut init = Vec::new();
+            for ev in events {
+                pod_event(&mut c, &mut init, ev, t0);
+            }
+            for at in [t0, t0 + crate::cluster::POD_GRACE] {
+                c.expire(at);
+                let p = c
+                    .pod(HASH)
+                    .unwrap_or_else(|| panic!("{name}: no static pod"));
+                assert_eq!(p.namespace, "kube-system", "{name}");
+                assert_eq!(c.floor(p), None, "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_static_pod_outside_the_protected_namespaces_needs_a_clear_claim() {
+        let t0 = Instant::now();
+        let mut c = Cluster::new("n".into(), &[], "eg");
+        let name = |c: &Cluster| c.pod(HASH).map(|p| p.name.clone());
+        let apply = |c: &mut Cluster, ev| pod_event(c, &mut Vec::new(), ev, t0);
+        apply(&mut c, Event::Apply(mirror("edge", "lb-n", None)));
+        assert_eq!(name(&c).as_deref(), Some("lb-n"));
         assert_eq!(
-            pod(&mirror).map(|p| p.uid),
-            Some("0123456789abcdef0123456789abcdef".into()),
-            "static pod"
+            c.floor(c.pod(HASH).unwrap()),
+            None,
+            "no floor for a mirror pod"
         );
+        apply(&mut c, Event::Apply(mirror("attacker", "fake", None)));
+        assert_eq!(name(&c), None, "either can be the static pod");
+        apply(&mut c, Event::Apply(mirror("edge", "lb-n", Some("c1"))));
+        assert_eq!(
+            name(&c).as_deref(),
+            Some("lb-n"),
+            "the kubelet reports its containers"
+        );
+        apply(&mut c, Event::Apply(mirror("attacker", "fake", Some("c1"))));
+        assert_eq!(name(&c), None);
+        apply(&mut c, Event::Delete(mirror("attacker", "fake", None)));
+        c.expire(t0 + crate::cluster::POD_GRACE);
+        assert_eq!(name(&c).as_deref(), Some("lb-n"));
+
+        // The annotation cannot name an ordinary pod.
+        let mut other = mirror("attacker", "other", None);
+        let uid = "7b2a44a5-0c1e-4c0e-9d1f-3f0f5e2f9a10";
+        let annotations = other.metadata.annotations.as_mut().unwrap();
+        annotations.insert(MIRROR.into(), uid.into());
+        apply(&mut c, Event::Apply(other));
+        assert_eq!(c.pod(uid), None);
+
+        // The kubelet makes a deleted mirror pod again, with the same hash and a new UID.
+        apply(&mut c, Event::Delete(mirror("edge", "lb-n", Some("c1"))));
+        let mut again = mirror("edge", "lb-n", None);
+        again.metadata.uid = Some("new".into());
+        apply(&mut c, Event::Apply(again));
+        assert_eq!(name(&c).as_deref(), Some("lb-n"));
+        c.expire(t0 + crate::cluster::POD_GRACE);
+        assert_eq!(name(&c).as_deref(), Some("lb-n"));
     }
 
     #[test]
     fn policies_map_status_and_defaults() {
         let p: CryptoMigrationPolicy = serde_json::from_value(json!({
-            "apiVersion": "valence.io/v1alpha1", "kind": "CryptoMigrationPolicy",
+            "apiVersion": "epitaxy.isochore.github.io/v1alpha1", "kind": "CryptoMigrationPolicy",
             "metadata": {"name": "web-pqc", "namespace": "shop", "creationTimestamp": "2026-01-02T03:04:05Z"},
             "spec": {"targetProfile": {"targetSignatureAlgorithm": "ML-DSA-65"},
                      "rolloutStrategy": {"executionMode": "ReplicaCanary", "callerPrefixHandshakeCap": 20},
@@ -451,7 +579,7 @@ mod tests {
         }
 
         let fresh: CryptoMigrationPolicy = serde_json::from_value(json!({
-            "apiVersion": "valence.io/v1alpha1", "kind": "CryptoMigrationPolicy",
+            "apiVersion": "epitaxy.isochore.github.io/v1alpha1", "kind": "CryptoMigrationPolicy",
             "metadata": {"name": "gw", "namespace": "shop"}, "spec": {"targetProfile": {}}
         }))
         .unwrap();
@@ -476,7 +604,7 @@ mod tests {
                 "initContainers": [{"name": "sidecar", "volumeMounts": [{"name": "tls", "mountPath": "/s"}]}],
                 "volumes": [
                     {"name": "tls", "secret": {"secretName": "x"}}, {"name": "tmp", "emptyDir": {}},
-                    {"name": "csi", "csi": {"driver": "csi.valence.io"}},
+                    {"name": "csi", "csi": {"driver": "csi.epitaxy.isochore.github.io"}},
                     {"name": "pcr", "projected": {"sources": [{"podCertificate": {"signerName": "s", "keyType": "ED25519"}}]}},
                     {"name": "sa", "projected": {"sources": [
                         {"serviceAccountToken": {"path": "token"}}, {"configMap": {"name": "kube-root-ca.crt"}}]}},
@@ -497,6 +625,66 @@ mod tests {
                 ("c1".to_owned(), paths(&["/tls", "/tmp", "/csi", "/pcr"])),
                 ("c2".to_owned(), paths(&["/s"])),
             ]
+        );
+    }
+
+    /// The kernel guard starts after the first complete list, so "no policies" must come only from
+    /// a cluster without the type, and never from an API server that fails or starts.
+    #[tokio::test(start_paused = true)]
+    async fn only_a_missing_type_counts_as_no_policies() {
+        let types = |plural: &str| {
+            json!({"kind": "APIResourceList", "apiVersion": "v1", "groupVersion": "epitaxy.isochore.github.io/v1alpha1",
+                "resources": [{"name": plural, "singularName": "", "namespaced": true, "kind": "X", "verbs": ["list", "watch"]}]})
+        };
+        let failure = |code: u16| json!({"kind": "Status", "apiVersion": "v1", "status": "Failure", "code": code});
+        let discovery = Arc::new(std::sync::Mutex::new(vec![
+            (200, types("cryptomigrationpolicies")),
+            (200, types("workloadcryptosummaries")),
+            (200, types("workloadcryptosummaries")),
+            (404, failure(404)),
+            (503, failure(503)),
+        ]));
+        let left = discovery.clone();
+        let api = tower::service_fn(move |r: hyper::Request<kube::client::Body>| {
+            let answer = if r.uri().path().ends_with("/v1alpha1") {
+                left.lock().unwrap().pop()
+            } else if r.uri().query().unwrap_or_default().contains("watch=true") {
+                None
+            } else {
+                Some((
+                    200,
+                    json!({"kind": "CryptoMigrationPolicyList", "apiVersion": "epitaxy.isochore.github.io/v1alpha1",
+                    "metadata": {"resourceVersion": "1"},
+                    "items": [{"metadata": {"name": "web", "namespace": "shop"}, "spec": {}}]}),
+                ))
+            };
+            async move {
+                let Some((code, body)) = answer else {
+                    return std::future::pending().await;
+                };
+                let body = kube::client::Body::from(body.to_string().into_bytes());
+                let answer = hyper::Response::builder().status(code).body(body);
+                Ok::<_, std::convert::Infallible>(answer.unwrap())
+            }
+        });
+        let cluster = Arc::new(RwLock::new(Cluster::new("n".into(), &[], "eg")));
+        write(&cluster).set_pods(Vec::new(), Instant::now());
+        let (tx, mut synced) = tokio::sync::watch::channel(false);
+        let client = kube::Client::new(api, "default");
+        tokio::spawn(watch_policies(client, cluster.clone(), tx));
+
+        tokio::time::sleep(DISCOVERY_RETRY / 2).await;
+        assert!(!*synced.borrow() && !write(&cluster).synced(), "503");
+        tokio::time::sleep(DISCOVERY_RETRY).await;
+        assert!(!*synced.borrow() && !write(&cluster).synced(), "404");
+        synced.wait_for(|s| *s).await.unwrap();
+        assert!(write(&cluster).synced() && write(&cluster).policy("shop", "web").is_none());
+
+        tokio::time::sleep(DISCOVERY_INTERVAL * 3).await;
+        assert!(discovery.lock().unwrap().is_empty());
+        assert!(
+            write(&cluster).policy("shop", "web").is_some(),
+            "the type appeared later"
         );
     }
 }

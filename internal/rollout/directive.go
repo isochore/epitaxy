@@ -15,14 +15,14 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
-	"github.com/isoyuki/valence/internal/agentsync"
-	"github.com/isoyuki/valence/internal/xds"
-	agilityv1 "github.com/isoyuki/valence/proto/valence/agility/v1"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/agentsync"
+	"github.com/isochore/epitaxy/internal/xds"
+	agilityv1 "github.com/isochore/epitaxy/proto/epitaxy/agility/v1"
 )
 
-var uninjectedPods, _ = otel.Meter("valence-operator").Int64Gauge("valence.admission.uninjected_pods",
-	metric.WithDescription("Pods of a policy without the valence.io/injected annotation. The operator counts them as baseline."))
+var uninjectedPods, _ = otel.Meter("epitaxy-operator").Int64Gauge("epitaxy.admission.uninjected_pods",
+	metric.WithDescription("Pods of a policy without the epitaxy.isochore.github.io/injected annotation. The operator counts them as baseline."))
 
 // directive builds the StageDirective of the plan and the hex digest of its content.
 // Every node with pods of the policy gets the same directive.
@@ -30,16 +30,18 @@ func directive(p *v1alpha1.CryptoMigrationPolicy, pl Plan, ring *agilityv1.Epoch
 	rs := p.Spec.RolloutStrategy
 	seed, _ := strconv.ParseUint(p.Status.CohortHash.Seed, 16, 64)
 	d := &agilityv1.StageDirective{
-		PolicyUid:  string(p.UID),
-		Stage:      pl.Stage,
-		CohortHash: &agilityv1.DownstreamCohortHashConfig{Seed: seed, CanaryWeightBps: uint32(pl.WeightBps)},
-		Fuse: &agilityv1.FuseParameters{
+		PolicyUid:                  string(p.UID),
+		Stage:                      pl.Stage,
+		CohortHash:                 &agilityv1.DownstreamCohortHashConfig{Seed: seed, CanaryWeightBps: uint32(pl.WeightBps)},
+		AcknowledgedTripGeneration: pl.AckTrip,
+		ElideIntermediateCa:        pl.Elide,
+	}
+	if pl.Fuse {
+		d.Fuse = &agilityv1.FuseParameters{
 			DistinctPrefixes:   uint32(rs.LocalEmergencyFuseDistinctPrefixes),
 			Window:             durationpb.New(rs.LocalEmergencyFuseWindow.Duration),
 			MinFailureRatioBps: uint32(rs.LocalEmergencyFuseMinFailureRatioBps),
-		},
-		AcknowledgedTripGeneration: pl.AckTrip,
-		ElideIntermediateCa:        pl.Elide,
+		}
 	}
 	if p.Spec.TargetProfile.CertificateStrategy != classicalStrategy {
 		d.PqcSignatureAlgorithm = p.Spec.TargetProfile.TargetSignatureAlgorithm

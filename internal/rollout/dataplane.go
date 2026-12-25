@@ -27,11 +27,12 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
-	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
-	"github.com/isoyuki/valence/internal/xds"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/agentsync"
+	"github.com/isochore/epitaxy/internal/xds"
 )
 
-const fieldOwner = client.FieldOwner("valence-operator")
+const fieldOwner = client.FieldOwner("epitaxy-operator")
 
 func ownerRef(p *v1alpha1.CryptoMigrationPolicy) metav1.OwnerReference {
 	return *metav1.NewControllerRef(p, v1alpha1.SchemeGroupVersion.WithKind("CryptoMigrationPolicy"))
@@ -47,8 +48,9 @@ func (r *Reconciler) applyEnvoy(ctx context.Context, p *v1alpha1.CryptoMigration
 	}
 	c := xds.Config{
 		Namespace: p.Namespace, Policy: p.Name, Gateway: t.gateway.Name, Listeners: t.listeners,
-		BaselineSecret: xds.SecretName(p.Namespace, p.Name, "baseline"),
-		WeightBps:      pl.WeightBps, Seed: seed,
+		KeepCertificate: p.Spec.CredentialBindings.DeliveryMode == ExistingCertificate,
+		BaselineSecret:  xds.SecretName(p.Namespace, p.Name, "baseline"),
+		WeightBps:       pl.WeightBps, Seed: seed,
 		CanaryCurves: pl.CanaryCurves, BaselineCurves: pl.BaselineCurves,
 		MinTLS13: pl.ProxyReject, STEK: pl.STEK,
 		SDSURL: r.SDSURL, TelemetryHost: r.TelemetryHost, TelemetryPort: r.TelemetryPort,
@@ -69,6 +71,12 @@ func (r *Reconciler) applyEnvoy(ctx context.Context, p *v1alpha1.CryptoMigration
 	}
 	// Apply stored the live object in u. The cache can still hold the last generation, which is programmed.
 	ok, msg := envoyPatchProgrammed(u, t.gateway.Name)
+	for _, l := range t.targets {
+		// The patch leaves such a listener out, so the other listeners keep their rollback.
+		if !listenerCondition(t.gateway, l.Name, gwapiv1.ListenerConditionProgrammed) {
+			ok, msg = false, "listener "+string(l.Name)+" does not report Programmed=True"
+		}
+	}
 	return ok, msg, nil
 }
 
@@ -183,7 +191,7 @@ func (r *Reconciler) applyReplicas(ctx context.Context, p *v1alpha1.CryptoMigrat
 	return r.replicasProgrammed(ctx, d, pl)
 }
 
-// baselineSplit narrows the baseline Services to valence.io/cohort=baseline
+// baselineSplit narrows the baseline Services to epitaxy.isochore.github.io/cohort=baseline
 // when split is true, and widens them back when the canary pods are gone. A
 // Service narrows only when every target pod that it selects carries the
 // label, so it never loses all endpoints. It reports whether the Services are narrowed.
@@ -230,7 +238,7 @@ func (r *Reconciler) baselineSplit(ctx context.Context, d *appsv1.Deployment, sp
 	return true, "", nil
 }
 
-// setCohort sets or removes label valence.io/cohort of the target pods and returns the number of pods that it changed.
+// setCohort sets or removes label epitaxy.isochore.github.io/cohort of the target pods and returns the number of pods that it changed.
 func (r *Reconciler) setCohort(ctx context.Context, d *appsv1.Deployment, value *string) (int, error) {
 	sel, err := metav1.LabelSelectorAsSelector(d.Spec.Selector)
 	if err != nil {
@@ -313,7 +321,7 @@ func (r *Reconciler) applyCanaryDeployment(ctx context.Context, p *v1alpha1.Cryp
 	return nil
 }
 
-// patchSelector sets or removes the valence.io/cohort entry of a Service
+// patchSelector sets or removes the epitaxy.isochore.github.io/cohort entry of a Service
 // selector. The selector is an atomic map for server-side apply, so a merge
 // patch changes the one entry and keeps every other entry of the owner.
 func (r *Reconciler) patchSelector(ctx context.Context, svc *corev1.Service, value *string) error {
@@ -336,6 +344,9 @@ func (r *Reconciler) applyTarget(ctx context.Context, d *appsv1.Deployment, mana
 		return nil
 	}
 	spec := appsv1ac.DeploymentSpec()
+	if !manageReplicas && ownsReplicas(d) {
+		manageReplicas, n = true, replicas(d)
+	}
 	if manageReplicas {
 		spec.WithReplicas(n)
 	}
@@ -354,6 +365,16 @@ func (r *Reconciler) applyTarget(ctx context.Context, d *appsv1.Deployment, mana
 		return fmt.Errorf("apply target Deployment: %w", err)
 	}
 	return nil
+}
+
+// ownsReplicas reports whether an earlier canary, also one of a deleted policy, gave spec.replicas to the
+// operator. An apply without the field would then remove it, and the API server sets 1. A change by an
+// autoscaler or a user takes the ownership away.
+func ownsReplicas(d *appsv1.Deployment) bool {
+	return slices.ContainsFunc(d.ManagedFields, func(f metav1.ManagedFieldsEntry) bool {
+		return f.Manager == string(fieldOwner) && f.Operation == metav1.ManagedFieldsOperationApply &&
+			f.FieldsV1 != nil && strings.Contains(f.FieldsV1.GetRawString(), `"f:replicas"`)
+	})
 }
 
 func rolledOut(d *appsv1.Deployment) bool {
@@ -400,7 +421,7 @@ func (r *Reconciler) canaryPodsAndServices(ctx context.Context, target *appsv1.D
 	if err := r.Client.List(ctx, &svcs, client.InNamespace(target.Namespace)); err != nil {
 		return nil, nil, fmt.Errorf("list services: %w", err)
 	}
-	return pods.Items, svcs.Items, nil
+	return slices.DeleteFunc(pods.Items, func(pod corev1.Pod) bool { return agentsync.IsMirror(&pod) }), svcs.Items, nil
 }
 
 // serviceLabels are the label keys of pod that a Service other than a canary Service selects on.
@@ -447,7 +468,7 @@ func (r *Reconciler) unlabelCanaryPods(ctx context.Context, target *appsv1.Deplo
 }
 
 // baselineServices are the Services that select the target pods, also while
-// they carry the valence.io/cohort=baseline entry of a split.
+// they carry the epitaxy.isochore.github.io/cohort=baseline entry of a split.
 func baselineServices(svcs []corev1.Service, d *appsv1.Deployment) []corev1.Service {
 	tpl := labels.Set(maps.Clone(d.Spec.Template.Labels))
 	if tpl == nil {

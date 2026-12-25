@@ -90,8 +90,12 @@ func TestRotateAndPrune(t *testing.T) {
 }
 
 func TestSecretName(t *testing.T) {
-	if n, err := SecretName("payments", "gw"); err != nil || n != "valence-stek-payments-gw" {
-		t.Fatalf("SecretName = %q, %v", n, err)
+	a, err := SecretName("shop", "prod-gw")
+	if err != nil || a != "epitaxy-stek-shop.prod-gw" {
+		t.Fatalf("SecretName = %q, %v", a, err)
+	}
+	if b, err := SecretName("shop-prod", "gw"); err != nil || a == b {
+		t.Fatalf("policies shop/prod-gw and shop-prod/gw share the Secret %q, %v", b, err)
 	}
 	long := fmt.Sprintf("%0250d", 0)
 	if _, err := SecretName("ns", long); err == nil {

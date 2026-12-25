@@ -3,7 +3,7 @@
 //go:build kind
 
 // The kind test runs against a cluster with the real aggregation layer and
-// the valence-apiserver image loaded. make test-apiserver-kind creates both.
+// the epitaxy-apiserver image loaded. make test-apiserver-kind creates both.
 package apiserver
 
 import (
@@ -42,9 +42,9 @@ import (
 )
 
 const (
-	registryHost = "registry.valence-e2e.svc:5000"
+	registryHost = "registry.epitaxy-e2e.svc:5000"
 	registryPort = "30500"
-	pullUser     = "valence-pull"
+	pullUser     = "epitaxy-pull"
 )
 
 func kubectl(stdin string, args ...string) (string, error) {
@@ -92,7 +92,7 @@ func newTestCA(t *testing.T) *testCA {
 		t.Fatal(err)
 	}
 	tmpl := &x509.Certificate{
-		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "valence-e2e-ca"},
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "epitaxy-e2e-ca"},
 		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour),
 		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
 	}
@@ -140,13 +140,13 @@ func writeFile(t *testing.T, path string, b []byte) {
 const registryManifest = `apiVersion: v1
 kind: Namespace
 metadata:
-  name: valence-e2e
+  name: epitaxy-e2e
 ---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: registry
-  namespace: valence-e2e
+  namespace: epitaxy-e2e
 spec:
   selector:
     matchLabels: {app: registry}
@@ -161,7 +161,7 @@ spec:
         - {name: REGISTRY_HTTP_TLS_CERTIFICATE, value: /tls/tls.crt}
         - {name: REGISTRY_HTTP_TLS_KEY, value: /tls/tls.key}
         - {name: REGISTRY_AUTH, value: htpasswd}
-        - {name: REGISTRY_AUTH_HTPASSWD_REALM, value: valence-e2e}
+        - {name: REGISTRY_AUTH_HTPASSWD_REALM, value: epitaxy-e2e}
         - {name: REGISTRY_AUTH_HTPASSWD_PATH, value: /auth/htpasswd}
         ports:
         - containerPort: 5000
@@ -180,7 +180,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: registry
-  namespace: valence-e2e
+  namespace: epitaxy-e2e
 spec:
   type: NodePort
   selector: {app: registry}
@@ -199,11 +199,11 @@ func setupKind(t *testing.T) *kindEnv {
 	t.Helper()
 	t.Cleanup(func() {
 		if t.Failed() {
-			out, _ := kubectl("", "-n", "valence-system", "describe", "pods")
-			logs, _ := kubectl("", "-n", "valence-system", "logs", "-l", "app.kubernetes.io/name=valence-apiserver", "--tail=50", "--prefix")
+			out, _ := kubectl("", "-n", "epitaxy-system", "describe", "pods")
+			logs, _ := kubectl("", "-n", "epitaxy-system", "logs", "-l", "app.kubernetes.io/name=epitaxy-apiserver", "--tail=50", "--prefix")
 			all, _ := kubectl("", "get", "pods", "-A", "-o", "wide")
 			proxy, _ := kubectl("", "-n", "kube-system", "logs", "-l", "k8s-app=kube-proxy", "--tail=30")
-			t.Logf("valence-apiserver pods:\n%s\n%s\nall pods:\n%s\nkube-proxy:\n%s", out, logs, all, proxy)
+			t.Logf("epitaxy-apiserver pods:\n%s\n%s\nall pods:\n%s\nkube-proxy:\n%s", out, logs, all, proxy)
 		}
 	})
 	dir := t.TempDir()
@@ -212,37 +212,37 @@ func setupKind(t *testing.T) *kindEnv {
 	password := rand.Text()
 
 	// Registry with TLS and htpasswd authentication.
-	regCert, regKey := ca.issue(t, dir, "registry.valence-e2e.svc", "registry.valence-e2e.svc.cluster.local")
+	regCert, regKey := ca.issue(t, dir, "registry.epitaxy-e2e.svc", "registry.epitaxy-e2e.svc.cluster.local")
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
 		t.Fatal(err)
 	}
 	htpasswd := filepath.Join(dir, "htpasswd")
 	writeFile(t, htpasswd, fmt.Appendf(nil, "%s:%s\n", pullUser, hash))
-	mustKubectl(t, "", "create", "namespace", "valence-e2e")
-	mustKubectl(t, "", "-n", "valence-e2e", "create", "secret", "tls", "registry-tls", "--cert", regCert, "--key", regKey)
-	mustKubectl(t, "", "-n", "valence-e2e", "create", "secret", "generic", "registry-htpasswd", "--from-file=htpasswd="+htpasswd)
+	mustKubectl(t, "", "create", "namespace", "epitaxy-e2e")
+	mustKubectl(t, "", "-n", "epitaxy-e2e", "create", "secret", "tls", "registry-tls", "--cert", regCert, "--key", regKey)
+	mustKubectl(t, "", "-n", "epitaxy-e2e", "create", "secret", "generic", "registry-htpasswd", "--from-file=htpasswd="+htpasswd)
 	mustKubectl(t, registryManifest, "apply", "-f", "-")
 
-	// valence-apiserver with its serving certificate, key, credential and registry CA.
-	mustKubectl(t, "", "create", "namespace", "valence-system")
-	apiCert, apiKey := ca.issue(t, dir, "valence-apiserver.valence-system.svc")
+	// epitaxy-apiserver with its serving certificate, key, credential and registry CA.
+	mustKubectl(t, "", "create", "namespace", "epitaxy-system")
+	apiCert, apiKey := ca.issue(t, dir, "epitaxy-apiserver.epitaxy-system.svc")
 	keyFile, caFile := filepath.Join(dir, "cosign.pub"), filepath.Join(dir, "ca.crt")
 	writeFile(t, keyFile, publicKeyPEM(t, signer))
 	writeFile(t, caFile, ca.pem)
 	dockerConfig := filepath.Join(dir, ".dockerconfigjson")
 	writeFile(t, dockerConfig, fmt.Appendf(nil, `{"auths":{%q:{"auth":%q}}}`, registryHost, base64.StdEncoding.EncodeToString([]byte(pullUser+":"+password))))
-	mustKubectl(t, "", "-n", "valence-system", "create", "secret", "tls", "valence-apiserver-tls", "--cert", apiCert, "--key", apiKey)
-	mustKubectl(t, "", "-n", "valence-system", "create", "configmap", "valence-cbom-signing-pub", "--from-file=cosign.pub="+keyFile)
-	mustKubectl(t, "", "-n", "valence-system", "create", "configmap", "valence-cbom-registry-ca", "--from-file=ca.crt="+caFile)
-	mustKubectl(t, "", "-n", "valence-system", "create", "secret", "generic", "valence-cbom-registry-pull",
+	mustKubectl(t, "", "-n", "epitaxy-system", "create", "secret", "tls", "epitaxy-apiserver-tls", "--cert", apiCert, "--key", apiKey)
+	mustKubectl(t, "", "-n", "epitaxy-system", "create", "configmap", "epitaxy-cbom-signing-pub", "--from-file=cosign.pub="+keyFile)
+	mustKubectl(t, "", "-n", "epitaxy-system", "create", "configmap", "epitaxy-cbom-registry-ca", "--from-file=ca.crt="+caFile)
+	mustKubectl(t, "", "-n", "epitaxy-system", "create", "secret", "generic", "epitaxy-cbom-registry-pull",
 		"--type=kubernetes.io/dockerconfigjson", "--from-file=.dockerconfigjson="+dockerConfig)
 	mustKubectl(t, "", "apply", "-f", filepath.Join("..", "..", "config", "crd"), "-f", filepath.Join("..", "..", "config", "apiserver"))
-	mustKubectl(t, "", "patch", "apiservice", "v1alpha1.agility.valence.io", "--type=merge",
+	mustKubectl(t, "", "patch", "apiservice", "v1alpha1.agility.epitaxy.isochore.github.io", "--type=merge",
 		"-p", fmt.Sprintf(`{"spec":{"caBundle":%q}}`, base64.StdEncoding.EncodeToString(ca.pem)))
-	mustKubectl(t, "", "-n", "valence-e2e", "rollout", "status", "deployment/registry", "--timeout=180s")
-	mustKubectl(t, "", "-n", "valence-system", "rollout", "status", "deployment/valence-apiserver", "--timeout=180s")
-	mustKubectl(t, "", "wait", "--for=condition=Available", "apiservice/v1alpha1.agility.valence.io", "--timeout=120s")
+	mustKubectl(t, "", "-n", "epitaxy-e2e", "rollout", "status", "deployment/registry", "--timeout=180s")
+	mustKubectl(t, "", "-n", "epitaxy-system", "rollout", "status", "deployment/epitaxy-apiserver", "--timeout=180s")
+	mustKubectl(t, "", "wait", "--for=condition=Available", "apiservice/v1alpha1.agility.epitaxy.isochore.github.io", "--timeout=120s")
 
 	// The publisher reaches the registry through the node port, under the in-cluster name.
 	nodeIP := strings.TrimSpace(mustKubectl(t, "", "get", "nodes", "-o", `jsonpath={.items[0].status.addresses[?(@.type=="InternalIP")].address}`))
@@ -278,7 +278,7 @@ func (e *kindEnv) summary(t *testing.T, ns, workload string, publish func(testin
 	if _, err := kubectl("", "get", "namespace", ns); err != nil {
 		mustKubectl(t, "", "create", "namespace", ns)
 	}
-	mustKubectl(t, fmt.Sprintf(`apiVersion: valence.io/v1alpha1
+	mustKubectl(t, fmt.Sprintf(`apiVersion: epitaxy.isochore.github.io/v1alpha1
 kind: WorkloadCryptoSummary
 metadata: {name: deployment-%s, namespace: %s, labels: {app: %s}}
 spec: {workloadRef: {group: apps, kind: Deployment, name: %s}}
@@ -288,7 +288,7 @@ spec: {workloadRef: {group: apps, kind: Deployment, name: %s}}
 	}
 	digest := posture(ns + "/" + workload)
 	doc := testDocument(ns, "Deployment", workload, digest)
-	repo, err := name.NewRepository(registryHost+"/valence/kind/"+ns+"/deployment-"+workload, name.StrictValidation)
+	repo, err := name.NewRepository(registryHost+"/epitaxy/kind/"+ns+"/deployment-"+workload, name.StrictValidation)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,11 +298,11 @@ spec: {workloadRef: {group: apps, kind: Deployment, name: %s}}
 	e.docs[ns+"/deployment-"+workload] = doc
 }
 
-// direct sends a GET with a bearer token to one valence-apiserver pod at addr.
+// direct sends a GET with a bearer token to one epitaxy-apiserver pod at addr.
 func (e *kindEnv) direct(t *testing.T, addr, token, path string) string {
 	t.Helper()
 	c := &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{
-		RootCAs: e.roots, ServerName: "valence-apiserver.valence-system.svc", MinVersion: tls.VersionTLS12,
+		RootCAs: e.roots, ServerName: "epitaxy-apiserver.epitaxy-system.svc", MinVersion: tls.VersionTLS12,
 	}}}
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://"+addr+path, nil)
 	if err != nil {
@@ -324,7 +324,7 @@ func (e *kindEnv) direct(t *testing.T, addr, token, path string) string {
 // portForward forwards a local port to port 6443 of pod and returns the local address.
 func portForward(t *testing.T, pod string) string {
 	t.Helper()
-	cmd := exec.Command("kubectl", "-n", "valence-system", "port-forward", pod, ":6443")
+	cmd := exec.Command("kubectl", "-n", "epitaxy-system", "port-forward", pod, ":6443")
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -352,7 +352,7 @@ func portForward(t *testing.T, pod string) string {
 }
 
 func rawPath(ns, name string) string {
-	return "/apis/agility.valence.io/v1alpha1/namespaces/" + ns + "/livecboms/" + name
+	return "/apis/agility.epitaxy.isochore.github.io/v1alpha1/namespaces/" + ns + "/livecboms/" + name
 }
 
 func TestKind(t *testing.T) {
@@ -363,8 +363,8 @@ func TestKind(t *testing.T) {
 	e.summary(t, "team-b", "api", e.pub.publish)
 
 	t.Run("discovery lists only get and list", func(t *testing.T) {
-		out := mustKubectl(t, "", "api-resources", "--api-group=agility.valence.io", "-o", "wide")
-		if !regexp.MustCompile(`livecboms\s+agility\.valence\.io/v1alpha1\s+true\s+LiveCBOM\s+get,list`).MatchString(out) &&
+		out := mustKubectl(t, "", "api-resources", "--api-group=agility.epitaxy.isochore.github.io", "-o", "wide")
+		if !regexp.MustCompile(`livecboms\s+agility\.epitaxy\.isochore\.github\.io/v1alpha1\s+true\s+LiveCBOM\s+get,list`).MatchString(out) &&
 			!regexp.MustCompile(`livecboms\s.*\[get list\]`).MatchString(out) {
 			t.Errorf("api-resources:\n%s", out)
 		}
@@ -436,7 +436,7 @@ func TestKind(t *testing.T) {
 		if out, err := kubectl("", "-n", "team-a", "get", "livecboms", "--as=alice"); err == nil || !strings.Contains(out, "Forbidden") {
 			t.Errorf("alice without a binding: %v\n%s", err, out)
 		}
-		mustKubectl(t, "", "-n", "team-a", "create", "rolebinding", "alice-livecbom", "--clusterrole=valence-livecbom-reader", "--user=alice")
+		mustKubectl(t, "", "-n", "team-a", "create", "rolebinding", "alice-livecbom", "--clusterrole=epitaxy-livecbom-reader", "--user=alice")
 		// The delegated authorizer caches a denial for 10 s.
 		eventually(t, 30*time.Second, func() error {
 			out, err := kubectl("", "-n", "team-a", "get", "livecboms", "--as=alice", "-o", "name")
@@ -451,7 +451,7 @@ func TestKind(t *testing.T) {
 	})
 
 	t.Run("unverified documents", func(t *testing.T) {
-		metric := `valence_apiserver_cbom_verification_failures_total{reason="SignatureNotVerified"}`
+		metric := `epitaxy_apiserver_cbom_verification_failures_total{reason="SignatureNotVerified"}`
 		before := podMetric(t, metric)
 		e.summary(t, "team-bad", "unsigned", e.pub.push)
 		e.summary(t, "team-bad", "wrongkey", e.other.publish)
@@ -484,13 +484,13 @@ func TestKind(t *testing.T) {
 	t.Run("replicas give the same answers", func(t *testing.T) {
 		// The aggregator keeps one connection to the Service, so ask each pod directly.
 		mustKubectl(t, "", "-n", "team-a", "create", "serviceaccount", "e2e-reader")
-		mustKubectl(t, "", "-n", "team-a", "create", "rolebinding", "e2e-reader", "--clusterrole=valence-livecbom-reader", "--serviceaccount=team-a:e2e-reader")
+		mustKubectl(t, "", "-n", "team-a", "create", "rolebinding", "e2e-reader", "--clusterrole=epitaxy-livecbom-reader", "--serviceaccount=team-a:e2e-reader")
 		token := strings.TrimSpace(mustKubectl(t, "", "-n", "team-a", "create", "token", "e2e-reader"))
-		pods := strings.Fields(mustKubectl(t, "", "-n", "valence-system", "get", "pods", "-l", "app.kubernetes.io/name=valence-apiserver", "-o", "name"))
+		pods := strings.Fields(mustKubectl(t, "", "-n", "epitaxy-system", "get", "pods", "-l", "app.kubernetes.io/name=epitaxy-apiserver", "-o", "name"))
 		if len(pods) != 2 {
 			t.Fatalf("pods %v, want 2", pods)
 		}
-		list := "/apis/agility.valence.io/v1alpha1/namespaces/team-a/livecboms"
+		list := "/apis/agility.epitaxy.isochore.github.io/v1alpha1/namespaces/team-a/livecboms"
 		var meta struct {
 			Metadata struct{ ResourceVersion string } `json:"metadata"`
 		}
@@ -510,7 +510,7 @@ func TestKind(t *testing.T) {
 	})
 
 	t.Run("replica killed", func(t *testing.T) {
-		pods := strings.Fields(mustKubectl(t, "", "-n", "valence-system", "get", "pods", "-l", "app.kubernetes.io/name=valence-apiserver", "-o", "name"))
+		pods := strings.Fields(mustKubectl(t, "", "-n", "epitaxy-system", "get", "pods", "-l", "app.kubernetes.io/name=epitaxy-apiserver", "-o", "name"))
 		if len(pods) != 2 {
 			t.Fatalf("pods %v, want 2", pods)
 		}
@@ -532,7 +532,7 @@ func TestKind(t *testing.T) {
 			}
 		})
 		// Graceful deletion: readyz fails, endpoints drop the pod, then it stops.
-		mustKubectl(t, "", "-n", "valence-system", "delete", pods[0], "--wait=true", "--timeout=60s")
+		mustKubectl(t, "", "-n", "epitaxy-system", "delete", pods[0], "--wait=true", "--timeout=60s")
 		close(stop)
 		wg.Wait()
 		if failures.Load() != 0 {
@@ -540,7 +540,7 @@ func TestKind(t *testing.T) {
 		}
 
 		// Hard kill: the remaining and the new replica take over.
-		mustKubectl(t, "", "-n", "valence-system", "delete", pods[1], "--grace-period=0", "--force")
+		mustKubectl(t, "", "-n", "epitaxy-system", "delete", pods[1], "--grace-period=0", "--force")
 		eventually(t, 90*time.Second, func() error {
 			for range 10 {
 				if out, err := kubectl("", "get", "--raw", rawPath("team-a", "deployment-api")); err != nil {
@@ -549,7 +549,7 @@ func TestKind(t *testing.T) {
 			}
 			return nil
 		})
-		mustKubectl(t, "", "-n", "valence-system", "rollout", "status", "deployment/valence-apiserver", "--timeout=120s")
+		mustKubectl(t, "", "-n", "epitaxy-system", "rollout", "status", "deployment/epitaxy-apiserver", "--timeout=120s")
 	})
 }
 
@@ -557,9 +557,9 @@ func TestKind(t *testing.T) {
 func podMetrics(t *testing.T, prefix, match string) map[string]float64 {
 	t.Helper()
 	sums := map[string]float64{}
-	for _, pod := range strings.Fields(mustKubectl(t, "", "-n", "valence-system", "get", "pods",
-		"-l", "app.kubernetes.io/name=valence-apiserver", "--field-selector=status.phase=Running", "-o", "jsonpath={.items[*].metadata.name}")) {
-		out := mustKubectl(t, "", "get", "--raw", "/api/v1/namespaces/valence-system/pods/"+pod+":9090/proxy/metrics")
+	for _, pod := range strings.Fields(mustKubectl(t, "", "-n", "epitaxy-system", "get", "pods",
+		"-l", "app.kubernetes.io/name=epitaxy-apiserver", "--field-selector=status.phase=Running", "-o", "jsonpath={.items[*].metadata.name}")) {
+		out := mustKubectl(t, "", "get", "--raw", "/api/v1/namespaces/epitaxy-system/pods/"+pod+":9090/proxy/metrics")
 		for _, line := range strings.Split(out, "\n") {
 			if !strings.HasPrefix(line, prefix) || !strings.Contains(line, match) {
 				continue

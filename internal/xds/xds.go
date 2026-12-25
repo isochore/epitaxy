@@ -2,10 +2,10 @@
 
 // Package xds builds the EnvoyPatchPolicy of the DownstreamListenerWeighted
 // execution mode. The patch targets the
-// Listener that Envoy Gateway generates for a Gateway listener. Every copy is
-// guarded by a JSON Patch test of the source chain name and SDS name, so a
-// generated listener with another shape fails the patch instead of
-// programming a wrong split.
+// Listener that Envoy Gateway generates for a Gateway listener. A JSON Patch
+// test of the source chain name comes before every copy, so the policy reports
+// Programmed=False for a generated listener with another shape, and the
+// rollout stops.
 package xds
 
 import (
@@ -61,7 +61,9 @@ type Exemption struct {
 type Config struct {
 	Namespace, Policy, Gateway string
 	Listeners                  []Listener
-	// BaselineSecret is the SDS name of the generated chains: valence/<namespace>/<policy>/baseline.
+	// KeepCertificate leaves the certificate of each chain as Envoy Gateway generated it.
+	KeepCertificate bool
+	// BaselineSecret is the SDS name of the generated chains: epitaxy/<namespace>/<policy>/baseline.
 	BaselineSecret string
 	WeightBps      int32
 	Seed           uint64
@@ -83,20 +85,20 @@ type Config struct {
 
 // CanaryChainName is the name of the canary copy of target chain n.
 func CanaryChainName(policy string, n int) string {
-	return fmt.Sprintf("valence-canary-%s-%d", policy, n)
+	return fmt.Sprintf("epitaxy-canary-%s-%d", policy, n)
 }
 
 func exemptChainName(policy string, n, k int) string {
-	return fmt.Sprintf("valence-exempt-%s-%d-%d", policy, n, k)
+	return fmt.Sprintf("epitaxy-exempt-%s-%d-%d", policy, n, k)
 }
 
-// SecretName returns the SDS resource name valence/<namespace>/<policy>/<suffix>.
+// SecretName returns the SDS resource name epitaxy/<namespace>/<policy>/<suffix>.
 func SecretName(namespace, policy, suffix string) string {
-	return "valence/" + namespace + "/" + policy + "/" + suffix
+	return "epitaxy/" + namespace + "/" + policy + "/" + suffix
 }
 
 // PolicyName is the name of the EnvoyPatchPolicy of a CryptoMigrationPolicy.
-func PolicyName(policy string) string { return "valence-" + policy }
+func PolicyName(policy string) string { return "epitaxy-" + policy }
 
 // EnvoyPatchPolicy returns the patch as an unstructured EnvoyPatchPolicy.
 func EnvoyPatchPolicy(c Config) (*unstructured.Unstructured, error) {
@@ -112,6 +114,9 @@ func EnvoyPatchPolicy(c Config) (*unstructured.Unstructured, error) {
 		patches = append(patches, p...)
 	}
 	// Envoy Gateway adds a whole resource for op add with an empty path; the path must be present.
+	if c.KeepCertificate {
+		patches = append(patches, entry(clusterType, sdsCluster(c), map[string]any{"op": "add", "path": "", "value": sdsClusterJSON(c)}))
+	}
 	patches = append(patches, entry(clusterType, telemetryCluster(c), map[string]any{"op": "add", "path": "", "value": telemetryClusterJSON(c)}))
 	obj := map[string]any{
 		"apiVersion": "gateway.envoyproxy.io/v1alpha1",
@@ -150,7 +155,16 @@ func listenerPatches(c Config, l Listener) ([]any, error) {
 	}
 	var out []any
 	add := func(o map[string]any) { out = append(out, entry(listenerType, l.Name, o)) }
-	ptr := func(i int, suffix string) *string { s := "/filter_chains/" + strconv.Itoa(i) + suffix; return &s }
+	ptr := func(i int, suffix string) string { return "/filter_chains/" + strconv.Itoa(i) + suffix }
+
+	certificate := tlsBase + "/common_tls_context/tls_certificate_sds_secret_configs/0"
+	// agentChain selects a chain only while its certificate comes from the agent. Envoy Gateway applies
+	// each operation alone, also after one that failed. The secret of the agent in a chain with another
+	// source would never arrive, and Envoy would not start.
+	agentChain := func(name string) string {
+		return fmt.Sprintf("$.filter_chains[?(@.name=='%s' && @%s.common_tls_context.tls_certificate_sds_secret_configs[0].name=='%s')]",
+			name, strings.ReplaceAll(tlsBase, "/", "."), c.BaselineSecret)
+	}
 
 	targets := 0
 	for _, ch := range l.Chains {
@@ -160,6 +174,13 @@ func listenerPatches(c Config, l Listener) ([]any, error) {
 		targets++
 		jp := fmt.Sprintf("$.filter_chains[?(@.name=='%s')].filters[?(@.name=='%s' || @.name=='%s')]", ch.Name, hcmFilter, tcpProxyFilter)
 		add(map[string]any{"op": "add", "jsonPath": jp, "path": "/typed_config/access_log/-", "value": accessLog(c)})
+		if c.KeepCertificate {
+			continue
+		}
+		// Without a limit, a new proxy is not ready before it has its certificate. After the default of
+		// 15 s, Envoy opens the listener without one and resets each handshake. The copies and the
+		// session ticket keys inherit the value.
+		add(map[string]any{"op": "add", "jsonPath": agentChain(ch.Name), "path": certificate + "/sds_config/initial_fetch_timeout", "value": "0s"})
 	}
 	if targets == 0 {
 		return nil, fmt.Errorf("listener %s has no chain of the target listener", l.Name)
@@ -173,10 +194,10 @@ func listenerPatches(c Config, l Listener) ([]any, error) {
 				continue
 			}
 			// The two fields are a oneof: set the generated one, remove it, then add the SDS reference.
-			add(map[string]any{"op": "add", "path": *ptr(i, tlsBase+"/disable_stateless_session_resumption"), "value": false})
-			add(map[string]any{"op": "remove", "path": *ptr(i, tlsBase+"/disable_stateless_session_resumption")})
-			add(map[string]any{"op": "copy", "from": *ptr(i, tlsBase+"/common_tls_context/tls_certificate_sds_secret_configs/0"), "path": *ptr(i, tlsBase+"/session_ticket_keys_sds_secret_config")})
-			add(map[string]any{"op": "replace", "path": *ptr(i, tlsBase+"/session_ticket_keys_sds_secret_config/name"), "value": SecretName(c.Namespace, c.Policy, "stek")})
+			add(map[string]any{"op": "add", "path": ptr(i, tlsBase+"/disable_stateless_session_resumption"), "value": false})
+			add(map[string]any{"op": "remove", "path": ptr(i, tlsBase+"/disable_stateless_session_resumption")})
+			add(map[string]any{"op": "copy", "from": ptr(i, certificate), "jsonPath": agentChain(ch.Name), "path": tlsBase + "/session_ticket_keys_sds_secret_config"})
+			add(map[string]any{"op": "replace", "path": ptr(i, tlsBase+"/session_ticket_keys_sds_secret_config/name"), "value": SecretName(c.Namespace, c.Policy, "stek")})
 		}
 	}
 
@@ -206,30 +227,31 @@ func listenerPatches(c Config, l Listener) ([]any, error) {
 	for q, cc := range all {
 		src := cc.src
 		from := origIdx[src.Name] + q
-		add(map[string]any{"op": "test", "path": *ptr(from, "/name"), "value": src.Name})
-		add(map[string]any{"op": "test", "path": *ptr(from, tlsBase+"/common_tls_context/tls_certificate_sds_secret_configs/0/name"), "value": c.BaselineSecret})
-		add(map[string]any{"op": "copy", "from": *ptr(from, ""), "path": *ptr(q, "")})
-		add(map[string]any{"op": "replace", "path": *ptr(q, "/name"), "value": cc.name})
+		add(map[string]any{"op": "test", "path": ptr(from, "/name"), "value": src.Name})
+		add(map[string]any{"op": "copy", "from": ptr(from, ""), "path": ptr(q, "")})
+		add(map[string]any{"op": "replace", "path": ptr(q, "/name"), "value": cc.name})
 		if src.Hostname != "" {
-			add(map[string]any{"op": "remove", "path": *ptr(q, "/filter_chain_match")})
+			add(map[string]any{"op": "remove", "path": ptr(q, "/filter_chain_match")})
 		}
 		if cc.curves != nil {
-			add(map[string]any{"op": "add", "path": *ptr(q, tlsBase+"/common_tls_context/tls_params/ecdh_curves"), "value": cc.curves})
+			add(map[string]any{"op": "add", "path": ptr(q, tlsBase+"/common_tls_context/tls_params/ecdh_curves"), "value": cc.curves})
 		}
 		if !cc.canary {
 			continue
 		}
-		add(map[string]any{"op": "replace", "path": *ptr(q, tlsBase+"/common_tls_context/tls_certificate_sds_secret_configs/0/name"), "value": SecretName(c.Namespace, c.Policy, "canary")})
+		if !c.KeepCertificate {
+			add(map[string]any{"op": "replace", "jsonPath": agentChain(cc.name), "path": certificate + "/name", "value": SecretName(c.Namespace, c.Policy, "canary")})
+		}
 		if c.MinTLS13 {
-			add(map[string]any{"op": "add", "path": *ptr(q, tlsBase+"/common_tls_context/tls_params/tls_minimum_protocol_version"), "value": "TLSv1_3"})
+			add(map[string]any{"op": "add", "path": ptr(q, tlsBase+"/common_tls_context/tls_params/tls_minimum_protocol_version"), "value": "TLSv1_3"})
 		}
 		if c.STEK && !l.QUIC {
-			add(map[string]any{"op": "replace", "path": *ptr(q, tlsBase+"/session_ticket_keys_sds_secret_config/name"), "value": SecretName(c.Namespace, c.Policy, "stek-canary")})
+			add(map[string]any{"op": "replace", "path": ptr(q, tlsBase+"/session_ticket_keys_sds_secret_config/name"), "value": SecretName(c.Namespace, c.Policy, "stek-canary")})
 		}
 	}
 	if c.BaselineCurves != nil {
 		for _, ch := range targetChains(l) {
-			add(map[string]any{"op": "add", "path": *ptr(origIdx[ch.Name]+len(all), tlsBase+"/common_tls_context/tls_params/ecdh_curves"), "value": c.BaselineCurves})
+			add(map[string]any{"op": "add", "path": ptr(origIdx[ch.Name]+len(all), tlsBase+"/common_tls_context/tls_params/ecdh_curves"), "value": c.BaselineCurves})
 		}
 	}
 	if len(all) > 0 {
@@ -366,7 +388,7 @@ func exemptionPredicate(e Exemption) (map[string]any, error) {
 				"typed_config": map[string]any{
 					"@type":       "type.googleapis.com/envoy.extensions.matching.input_matchers.ip.v3.Ip",
 					"cidr_ranges": ranges,
-					"stat_prefix": "valence_exemption",
+					"stat_prefix": "epitaxy_exemption",
 				},
 			},
 		}})
@@ -389,14 +411,14 @@ func accessLog(c Config) map[string]any {
 	}
 	var attrs []any
 	for _, o := range ops {
-		attrs = append(attrs, map[string]any{"key": "valence." + strings.ToLower(o), "value": map[string]any{"string_value": "%" + o + "%"}})
+		attrs = append(attrs, map[string]any{"key": "epitaxy." + strings.ToLower(o), "value": map[string]any{"string_value": "%" + o + "%"}})
 	}
 	return map[string]any{
 		"name": "envoy.access_loggers.open_telemetry",
 		"typed_config": map[string]any{
 			"@type": "type.googleapis.com/envoy.extensions.access_loggers.open_telemetry.v3.OpenTelemetryAccessLogConfig",
 			"common_config": map[string]any{
-				"log_name":              "valence",
+				"log_name":              "epitaxy",
 				"transport_api_version": "V3",
 				"grpc_service":          map[string]any{"envoy_grpc": map[string]any{"cluster_name": telemetryCluster(c)}},
 			},
@@ -405,7 +427,37 @@ func accessLog(c Config) map[string]any {
 	}
 }
 
-func telemetryCluster(c Config) string { return "valence-telemetry-" + c.Policy }
+func telemetryCluster(c Config) string { return "epitaxy-telemetry-" + c.Policy }
+
+// sdsCluster is the cluster of the SDS socket of the agent. Envoy Gateway generates one only for a
+// listener with a gateway.envoyproxy.io/sds Secret.
+func sdsCluster(c Config) string {
+	if c.KeepCertificate {
+		return "epitaxy-sds-" + c.Policy
+	}
+	return SDSClusterName(c.SDSURL)
+}
+
+func sdsClusterJSON(c Config) map[string]any {
+	name := sdsCluster(c)
+	return map[string]any{
+		"name":            name,
+		"type":            "STATIC",
+		"connect_timeout": "10s",
+		"typed_extension_protocol_options": map[string]any{
+			"envoy.extensions.upstreams.http.v3.HttpProtocolOptions": map[string]any{
+				"@type":                "type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions",
+				"explicit_http_config": map[string]any{"http2_protocol_options": map[string]any{}},
+			},
+		},
+		"load_assignment": map[string]any{
+			"cluster_name": name,
+			"endpoints": []any{map[string]any{"lb_endpoints": []any{map[string]any{"endpoint": map[string]any{
+				"address": map[string]any{"pipe": map[string]any{"path": strings.TrimPrefix(c.SDSURL, "unix://")}},
+			}}}}},
+		},
+	}
+}
 
 func sdsConfig(c Config, name string) map[string]any {
 	return map[string]any{
@@ -414,7 +466,7 @@ func sdsConfig(c Config, name string) map[string]any {
 			"api_config_source": map[string]any{
 				"api_type":              "GRPC",
 				"transport_api_version": "V3",
-				"grpc_services":         []any{map[string]any{"envoy_grpc": map[string]any{"cluster_name": SDSClusterName(c.SDSURL)}}},
+				"grpc_services":         []any{map[string]any{"envoy_grpc": map[string]any{"cluster_name": sdsCluster(c)}}},
 			},
 			"resource_api_version": "V3",
 		},
@@ -422,8 +474,8 @@ func sdsConfig(c Config, name string) map[string]any {
 }
 
 // telemetryClusterJSON is the OTLP cluster to the engine. It uses TLS 1.3 with
-// X25519MLKEM768 only (the maximum must be explicit: Envoy defaults to TLS 1.2 for a client), the client certificate valence/telemetry-client and the
-// internal CA valence/telemetry-trust from the node agent.
+// X25519MLKEM768 only (the maximum must be explicit: Envoy defaults to TLS 1.2 for a client), the client certificate epitaxy/telemetry-client and the
+// internal CA epitaxy/telemetry-trust from the node agent.
 func telemetryClusterJSON(c Config) map[string]any {
 	name := telemetryCluster(c)
 	return map[string]any{
@@ -432,8 +484,11 @@ func telemetryClusterJSON(c Config) map[string]any {
 		"connect_timeout": "10s",
 		"typed_extension_protocol_options": map[string]any{
 			"envoy.extensions.upstreams.http.v3.HttpProtocolOptions": map[string]any{
-				"@type":                "type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions",
-				"explicit_http_config": map[string]any{"http2_protocol_options": map[string]any{}},
+				"@type": "type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions",
+				"explicit_http_config": map[string]any{"http2_protocol_options": map[string]any{
+					// The log stream is long, and nothing else finds an engine node that disappeared.
+					"connection_keepalive": map[string]any{"interval": "20s", "timeout": "10s"},
+				}},
 			},
 		},
 		"load_assignment": map[string]any{
@@ -449,12 +504,12 @@ func telemetryClusterJSON(c Config) map[string]any {
 				"sni":   c.TelemetryHost,
 				"common_tls_context": map[string]any{
 					"tls_params":                         map[string]any{"tls_minimum_protocol_version": "TLSv1_3", "tls_maximum_protocol_version": "TLSv1_3", "ecdh_curves": []any{"X25519MLKEM768"}},
-					"tls_certificate_sds_secret_configs": []any{sdsConfig(c, "valence/telemetry-client")},
+					"tls_certificate_sds_secret_configs": []any{sdsConfig(c, "epitaxy/telemetry-client")},
 					"combined_validation_context": map[string]any{
 						"default_validation_context": map[string]any{"match_typed_subject_alt_names": []any{map[string]any{
 							"san_type": "DNS", "matcher": map[string]any{"exact": c.TelemetryHost},
 						}}},
-						"validation_context_sds_secret_config": sdsConfig(c, "valence/telemetry-trust"),
+						"validation_context_sds_secret_config": sdsConfig(c, "epitaxy/telemetry-trust"),
 					},
 				},
 			},

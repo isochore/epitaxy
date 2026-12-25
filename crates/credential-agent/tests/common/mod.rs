@@ -108,7 +108,7 @@ impl TestCa {
         params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
         params
             .distinguished_name
-            .push(rcgen::DnType::CommonName, "valence test CA");
+            .push(rcgen::DnType::CommonName, "epitaxy test CA");
         let key = KeyPair::generate_for(alg).unwrap();
         let pem = params.self_signed(&key).unwrap().pem();
         let key_pem = key.serialize_pem();
@@ -239,7 +239,7 @@ impl FakeOperator {
             )
         });
         let tls_ca = TestCa::new(&rcgen::PKCS_ECDSA_P256_SHA256);
-        let server_name = "valence-operator.valence-system.svc".to_owned();
+        let server_name = "epitaxy-operator.epitaxy-system.svc".to_owned();
         let (crt, key) = tls_ca.server(&server_name);
         let ca_file = write(dir, "operator-ca.crt", &tls_ca.pem);
         let (crt, key) = (
@@ -457,7 +457,7 @@ pub fn digest(n: u8) -> Vec<u8> {
 }
 
 pub fn plan(policy: (&str, &str), canary: CredentialSlot) -> SdsResourcePlan {
-    let name = |c: &str| format!("valence/{}/{}/{c}", policy.0, policy.1);
+    let name = |c: &str| format!("epitaxy/{}/{}/{c}", policy.0, policy.1);
     SdsResourcePlan {
         resources: vec![
             SdsResource {
@@ -559,6 +559,22 @@ pub fn chain(s: &Secret) -> String {
         },
         _ => panic!("{} is not a certificate", s.name),
     }
+}
+
+/// The keys of a `TlsSessionTicketKeys` secret.
+pub fn ticket_keys(s: &Secret) -> Vec<Vec<u8>> {
+    use envoy_types::pb::envoy::config::core::v3::data_source::Specifier;
+    use envoy_types::pb::envoy::extensions::transport_sockets::tls::v3::secret::Type;
+    let Some(Type::SessionTicketKeys(t)) = &s.r#type else {
+        panic!("{} has no ticket keys", s.name)
+    };
+    t.keys
+        .iter()
+        .map(|k| match &k.specifier {
+            Some(Specifier::InlineBytes(b)) => b.clone(),
+            _ => panic!("no inline key"),
+        })
+        .collect()
 }
 
 /// The public key algorithm OID of the leaf in a PEM chain.

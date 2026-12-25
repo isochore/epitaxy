@@ -2,7 +2,7 @@
 
 # Algorithms
 
-The codepoints, OIDs and security levels that all components share. The quantum level is the NIST security category; 0 means that a quantum computer breaks the algorithm.
+The codepoints, OIDs and security levels that all components share. The quantum level is the NIST security category; 0 means that a quantum computer breaks the algorithm, or that no standard gives it a category.
 
 ## Algorithms
 

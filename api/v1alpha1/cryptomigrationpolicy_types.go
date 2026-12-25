@@ -36,13 +36,18 @@ type CryptoMigrationPolicyList struct {
 
 // +kubebuilder:validation:XValidation:rule="has(self.workloadSelector) || (has(self.targetRefs) && size(self.targetRefs) > 0)",message="set workloadSelector or at least one targetRef"
 // +kubebuilder:validation:XValidation:rule="self.credentialBindings.deliveryMode != 'ControlPlanePodCertificateRequest' || self.rolloutStrategy.executionMode == 'ReplicaCanary'",message="ControlPlanePodCertificateRequest requires ReplicaCanary"
+// +kubebuilder:validation:XValidation:rule="!has(self.targetRefs) || size(self.targetRefs) == 0 || self.rolloutStrategy.executionMode == 'DownstreamListenerWeighted'",message="only DownstreamListenerWeighted uses targetRefs"
+// +kubebuilder:validation:XValidation:rule="self.credentialBindings.deliveryMode != 'ExistingCertificate' || self.targetProfile.certificateStrategy == 'ClassicalCertWithHybridKEM'",message="ExistingCertificate requires certificateStrategy ClassicalCertWithHybridKEM"
+// +kubebuilder:validation:XValidation:rule="self.credentialBindings.deliveryMode == oldSelf.credentialBindings.deliveryMode || (self.credentialBindings.deliveryMode != 'ExistingCertificate' && (oldSelf.credentialBindings.deliveryMode != 'ExistingCertificate' || self.rolloutStrategy.executionMode == 'DownstreamListenerWeighted'))",message="a policy cannot change to ExistingCertificate, and only a policy of a Gateway can change from it; delete the policy and create a new one"
 type CryptoMigrationPolicySpec struct {
 	// Selects the Deployment for ReplicaCanary and UpstreamBackendWeighted. It must match exactly one
 	// Deployment in the namespace of the policy.
 	// +optional
 	WorkloadSelector *metav1.LabelSelector `json:"workloadSelector,omitempty"`
-	// The Gateway and listener (sectionName) for DownstreamListenerWeighted.
+	// The listeners (sectionName) for DownstreamListenerWeighted, all of one Gateway in the namespace of
+	// the policy. A Gateway has at most one policy.
 	// +optional
+	// +kubebuilder:validation:MaxItems=64
 	TargetRefs []gwapiv1.LocalPolicyTargetReferenceWithSectionName `json:"targetRefs,omitempty"`
 	// The cryptography that the workload must reach.
 	// Required, because the default certificateStrategy needs targetSignatureAlgorithm.
@@ -121,11 +126,14 @@ type ExternalIssuerReference struct {
 }
 
 // CredentialBindingsSpec selects the delivery of certificates and keys to the workload.
+// +kubebuilder:validation:XValidation:rule="self.deliveryMode != 'ExistingCertificate' || !(has(self.pqcIssuerRef) || has(self.classicalFallbackIssuerRef) || has(self.trustBundleSelector))",message="ExistingCertificate uses no issuer and no trustBundleSelector"
 type CredentialBindingsSpec struct {
-	// EnvoySds (default) serves Envoy Gateway proxies over SDS. ValenceCsiEphemeral mounts a csi.valence.io
+	// EnvoySds (default) serves Envoy Gateway proxies over SDS. EpitaxyCsiEphemeral mounts a csi.epitaxy.isochore.github.io
 	// volume. ControlPlanePodCertificateRequest uses Kubernetes pod certificates and needs ReplicaCanary.
+	// ExistingCertificate changes only the key exchange: the workload keeps its certificate, and you renew it.
+	// It needs certificateStrategy ClassicalCertWithHybridKEM and no issuer.
 	// +optional
-	// +kubebuilder:validation:Enum=EnvoySds;ValenceCsiEphemeral;ControlPlanePodCertificateRequest
+	// +kubebuilder:validation:Enum=EnvoySds;EpitaxyCsiEphemeral;ControlPlanePodCertificateRequest;ExistingCertificate
 	// +kubebuilder:default=EnvoySds
 	DeliveryMode string `json:"deliveryMode,omitempty"`
 	// Issuer of the post-quantum certificate. Required unless certificateStrategy is ClassicalCertWithHybridKEM.
@@ -134,17 +142,20 @@ type CredentialBindingsSpec struct {
 	// Issuer of the classical certificate (ECDSA P-256).
 	// +optional
 	ClassicalFallbackIssuerRef *ExternalIssuerReference `json:"classicalFallbackIssuerRef,omitempty"`
-	// Signer of pod certificates. The Valence signer only issues for the default, valence.io/workload.
+	// Signer of pod certificates. The Epitaxy signer only issues for the default, epitaxy.isochore.github.io/workload.
 	// +optional
-	// +kubebuilder:default="valence.io/workload"
+	// +kubebuilder:default="epitaxy.isochore.github.io/workload"
 	PodCertificateSignerName string `json:"podCertificateSignerName,omitempty"`
-	// Labels that the operator puts on the ClusterTrustBundle of the policy. Callers select the bundle by these
-	// labels. TrustSync uses them to find the callers that already trust the post-quantum CA.
+	// Labels of the bundles of other publishers, for example SPIRE. TrustSync accepts a caller of such a bundle when
+	// it contains the post-quantum CA. The operator also copies matchLabels to the ClusterTrustBundle of the policy.
+	// Callers must select that bundle by the label epitaxy.isochore.github.io/policy-namespace, which only the operator sets.
 	// +optional
+	// +kubebuilder:validation:XValidation:rule="!(has(self.matchLabels) && 'epitaxy.isochore.github.io/policy-namespace' in self.matchLabels) && !(has(self.matchExpressions) && self.matchExpressions.exists(e, e.key == 'epitaxy.isochore.github.io/policy-namespace'))",message="only the operator sets the label epitaxy.isochore.github.io/policy-namespace"
 	TrustBundleSelector *metav1.LabelSelector `json:"trustBundleSelector,omitempty"`
 	// A pointer, because false is valid and differs from the default.
 
-	// Rotates the session ticket keys when enforcement starts, for EnvoySds only. The default is true.
+	// Manages the session ticket keys from the start of enforcement, for EnvoySds only. All proxies share one
+	// key ring, and a new key comes every 24 hours. The default is true.
 	// +optional
 	// +kubebuilder:default=true
 	RotateSessionTicketsOnEnforce *bool `json:"rotateSessionTicketsOnEnforce,omitempty"`
@@ -185,7 +196,8 @@ type CanaryRolloutSpec struct {
 	// +optional
 	// +kubebuilder:default="30m"
 	StepSoakDuration metav1.Duration `json:"stepSoakDuration,omitzero"`
-	// Canary handshakes in the breaker window that the breaker needs before it can judge. The default is 500.
+	// Canary handshakes in the breaker window that a step needs before it can pass. With fewer handshakes,
+	// the breaker trips only on clear evidence of failure. The default is 500.
 	// +optional
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:default=500
@@ -231,6 +243,8 @@ type CanaryRolloutSpec struct {
 	// +kubebuilder:default=5
 	CallerPrefixAlertCap int32 `json:"callerPrefixAlertCap,omitempty"`
 	// Distinct caller prefixes with failures on one node that trip the local fuse. The default is 8.
+	// A trip in the ML-DSA stages restores the classical certificate on the node; in the hybrid stages it is
+	// only a report to the operator.
 	// +optional
 	// +kubebuilder:validation:Minimum=3
 	// +kubebuilder:default=8
@@ -335,7 +349,7 @@ type BreakerStatus struct {
 	// Closed, Tripped (the rollback is not programmed yet) or HoldForReview (waits for an acknowledgement).
 	// +kubebuilder:validation:Enum=Closed;Tripped;HoldForReview
 	State string `json:"state,omitempty"`
-	// Rollout generation that tripped. Acknowledge this value with the annotation valence.io/acknowledge-trip.
+	// Rollout generation that tripped. Acknowledge this value with the annotation epitaxy.isochore.github.io/acknowledge-trip.
 	TrippedGeneration int64 `json:"trippedGeneration,omitempty"`
 	// Bound that tripped: ClusterBound, EwmaBound, AbsoluteCeiling or LocalFuse.
 	// +kubebuilder:validation:Enum=ClusterBound;EwmaBound;AbsoluteCeiling;LocalFuse

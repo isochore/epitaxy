@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/isoyuki/valence/internal/composite"
-	"github.com/isoyuki/valence/internal/tai"
+	"github.com/isochore/epitaxy/internal/composite"
+	"github.com/isochore/epitaxy/internal/tai"
 )
 
 var now = time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)

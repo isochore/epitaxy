@@ -5,18 +5,18 @@
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: valence-system
+  name: epitaxy-system
 ---
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: valence-credential-agent
-  namespace: valence-system
+  name: epitaxy-credential-agent
+  namespace: epitaxy-system
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: valence-credential-agent
+  name: epitaxy-credential-agent
 rules:
 - apiGroups: [authentication.k8s.io]
   resources: [tokenreviews]
@@ -28,31 +28,31 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: valence-credential-agent
+  name: epitaxy-credential-agent
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: valence-credential-agent
+  name: epitaxy-credential-agent
 subjects:
 - kind: ServiceAccount
-  name: valence-credential-agent
-  namespace: valence-system
+  name: epitaxy-credential-agent
+  namespace: epitaxy-system
 ---
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
-  name: valence-credential-agent
-  namespace: valence-system
+  name: epitaxy-credential-agent
+  namespace: epitaxy-system
 spec:
   selector:
     matchLabels:
-      app.kubernetes.io/name: valence-credential-agent
+      app.kubernetes.io/name: epitaxy-credential-agent
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: valence-credential-agent
+        app.kubernetes.io/name: epitaxy-credential-agent
     spec:
-      serviceAccountName: valence-credential-agent
+      serviceAccountName: epitaxy-credential-agent
       containers:
       - name: agent
         image: IMAGE
@@ -86,23 +86,23 @@ spec:
           mountPath: /var/lib/kubelet
           mountPropagation: Bidirectional
         - name: state
-          mountPath: /var/lib/valence/agent
+          mountPath: /var/lib/epitaxy/agent
         - name: run
-          mountPath: /var/run/valence
+          mountPath: /var/run/epitaxy
         - name: operator-token
-          mountPath: /var/run/secrets/valence/operator
+          mountPath: /var/run/secrets/epitaxy/operator
           readOnly: true
         - name: ca
-          mountPath: /etc/valence/ca
+          mountPath: /etc/epitaxy/ca
           readOnly: true
         - name: tls
-          mountPath: /etc/valence/tls
+          mountPath: /etc/epitaxy/tls
           readOnly: true
       - name: registrar
         image: registry.k8s.io/sig-storage/csi-node-driver-registrar:v2.18.1@sha256:f847fb218cdf1d0f0fa79772ca6f46e11d25635eb49c06efb5dccd00b5245ef5
         args:
         - --csi-address=/csi/csi.sock
-        - --kubelet-registration-path=/var/lib/kubelet/plugins/csi.valence.io/csi.sock
+        - --kubelet-registration-path=/var/lib/kubelet/plugins/csi.epitaxy.isochore.github.io/csi.sock
         securityContext:
           readOnlyRootFilesystem: true
           allowPrivilegeEscalation: false
@@ -116,7 +116,7 @@ spec:
       volumes:
       - name: plugin
         hostPath:
-          path: /var/lib/kubelet/plugins/csi.valence.io
+          path: /var/lib/kubelet/plugins/csi.epitaxy.isochore.github.io
           type: DirectoryOrCreate
       - name: registration
         hostPath:
@@ -128,22 +128,22 @@ spec:
           type: Directory
       - name: state
         hostPath:
-          path: /var/lib/valence/agent
+          path: /var/lib/epitaxy/agent
           type: DirectoryOrCreate
       - name: run
         hostPath:
-          path: /var/run/valence
+          path: /var/run/epitaxy
           type: DirectoryOrCreate
       - name: operator-token
         projected:
           sources:
           - serviceAccountToken:
-              audience: valence-operator
+              audience: epitaxy-operator
               expirationSeconds: 3600
               path: token
       - name: ca
         configMap:
-          name: valence-internal-ca
+          name: epitaxy-internal-ca
       - name: tls
         secret:
-          secretName: valence-credential-agent-tls
+          secretName: epitaxy-credential-agent-tls

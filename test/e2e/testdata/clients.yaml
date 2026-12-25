@@ -34,13 +34,13 @@ spec:
         volumeMounts:
         - {name: trust, mountPath: /trust, readOnly: true}
       volumes:
-      # The classical CA of the platform, and the anchors that Valence publishes for the policy.
+      # The classical CA of the platform, and the anchors that Epitaxy publishes for the policy.
       - name: trust
         projected:
           sources:
           - configMap: {name: e2e-ca, items: [{key: ca.crt, path: classical.crt}]}
           - clusterTrustBundle:
-              signerName: valence.io/workload
-              labelSelector: {matchLabels: {valence.io/trust: {{.NS}}}}
+              signerName: epitaxy.isochore.github.io/workload
+              labelSelector: {matchLabels: {epitaxy.isochore.github.io/policy-namespace: {{.NS}}}}
               path: policy.crt
               optional: true

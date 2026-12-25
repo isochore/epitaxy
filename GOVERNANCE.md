@@ -1,4 +1,4 @@
-# Valence governance
+# Epitaxy governance
 
 ## Roles
 

@@ -15,15 +15,17 @@ The condition message gives the names and the numbers for your case.
 |---|---|---|---|
 | `Resolved` | True | The operator found the target. | Nothing. |
 | `ProtectedNamespace` | False | The policy is in a protected namespace. | Move the workload and the policy to another namespace. |
+| `NamespaceNotListed` | False | The Helm value `operator.namespaces` has a list without the namespace of the policy, so the operator may not change it. A deleted policy also waits here, when the operator acted on it before. | Add the namespace to the list. |
 | `UnsupportedExecutionMode` | False | The operator does not know the execution mode. | Set a supported `executionMode`. |
-| `SectionNameRequired` | False | The Gateway `targetRef` has no listener name. | Set `targetRef.sectionName`. |
-| `GatewayRequired` | False | `DownstreamListenerWeighted` has no Gateway target. | Set `targetRef` to a Gateway. |
+| `SectionNameRequired` | False | An entry of `targetRefs` has no listener name. | Set its `sectionName`. |
+| `GatewayRequired` | False | `DownstreamListenerWeighted` has no Gateway target, or an entry of `targetRefs` is not a Gateway. | Name only listeners of one Gateway in `targetRefs`. |
+| `MultipleGateways` | False | `targetRefs` names two Gateways. | Create one policy for each Gateway. |
 | `WorkloadSelectorRequired` | False | The execution mode needs a workload selector. | Set `workloadSelector`. |
 | `InvalidWorkloadSelector` | False | The selector is empty or not valid. | Set a selector that selects one Deployment. |
 | `WorkloadNotFound` | False | No Deployment matches the selector. | Correct the selector, or create the Deployment. |
-| `MultipleWorkloads` | False | More than one Deployment matches the selector. Canary Deployments of Valence do not count. | Make the selector match one Deployment. |
-| `GatewayNotFound` | False | The Gateway does not exist. | Correct `targetRef`, or create the Gateway. |
-| `ListenerNotFound` | False | The Gateway has no listener with that name. | Correct `targetRef.sectionName`. |
+| `MultipleWorkloads` | False | More than one Deployment matches the selector. Canary Deployments of Epitaxy do not count. | Make the selector match one Deployment. |
+| `GatewayNotFound` | False | The Gateway does not exist. | Correct `targetRefs`, or create the Gateway. |
+| `ListenerNotFound` | False | The Gateway has no listener with that name. | Correct the `sectionName`. |
 | `UnsupportedListener` | False | The listener is not HTTPS with TLS termination. | Target an HTTPS listener in `Terminate` mode. |
 | `HTTPRouteRuleUnsupported` | False | A route rule has two baseline Services, or has other backends next to the baseline Service. | Split the route rule, so that it has one backend. |
 
@@ -32,7 +34,7 @@ The condition message gives the names and the numbers for your case.
 | Reason | Status | What happened | What you do |
 |---|---|---|---|
 | `NoConflict` | False | No other policy selects the target. | Nothing. |
-| `SelectedByOlderPolicy` | True | An older policy selects the same target. | Delete one of the two policies. |
+| `SelectedByOlderPolicy` | True | An older policy selects the same Deployment or the same Gateway, also when it names another listener. | Delete one of the two policies. For a Gateway, name all listeners in one policy. |
 
 ## `Progressing`
 
@@ -41,11 +43,11 @@ The condition message gives the names and the numbers for your case.
 | `Programming` | False | A new stage or step is not programmed yet. | Wait. If it does not change, read `DataPlaneProgrammed`. |
 | `Soaking` | True | The data plane is programmed, and the soak time runs. | Wait. |
 | `Complete` | False | The rollout reached its last stage. | Nothing. |
-| `BreakerOpen` | False | The circuit breaker tripped. | Find the cause in `status.breaker`. Then set the annotation `valence.io/acknowledge-trip` to `status.breaker.trippedGeneration`. |
+| `BreakerOpen` | False | The circuit breaker tripped. | Find the cause in `status.breaker`. Then set the annotation `epitaxy.isochore.github.io/acknowledge-trip` to `status.breaker.trippedGeneration`. |
 | `InsufficientCanarySamples` | True | The canary does not yet have enough fresh handshakes to pass. | Send traffic to the workload, or wait. |
 | `NoHybridCallers` | True | No caller made a hybrid handshake with the canary. | Send a hybrid handshake, for example with `openssl s_client -groups X25519MLKEM768`. Or set `downgradeProtection.mode` to `AuditAndAlert`, or accept classical callers. |
 | `HybridNotNegotiated` | True | Callers offered hybrid groups, but no handshake used one. | Configure the TLS library of the workload for a hybrid group. |
-| `ClassicalCallersBlockEnforcement` | True | Enforcement would cut off callers that offer no hybrid group. | Upgrade the callers. With `ProxyReject`, you can add `downgradeProtection.exemptions`. Or set `valence.io/accept-classical-callers` to `status.stageGeneration`. |
+| `ClassicalCallersBlockEnforcement` | True | Enforcement would cut off callers that offer no hybrid group, or the evidence covers less than its period of 24 hours, or a node does not report, or `epitaxy-cbom-engine` does not update the evidence. The message has the earliest end of the wait. | Upgrade the callers, or wait. With `ProxyReject`, you can add `downgradeProtection.exemptions`. Or set `epitaxy.isochore.github.io/accept-classical-callers` to `status.stageGeneration`. |
 | `CanaryPodsNotInjected` | True | Canary pods started without the pod webhook. | Make sure that the operator runs. Then delete those pods. |
 | `PodsNotGuarded` | True | The kernel guard does not cover some pods. | Restart the workload. |
 | `ProxyProtocolListener` | True | The listener uses the PROXY protocol. | Turn off the PROXY protocol. To keep the client address, use `externalTrafficPolicy: Local`. |
@@ -70,6 +72,17 @@ A trip in a canary stage does not set this condition.
 | `TripInPurePQCEnforced` | True | The breaker tripped in `PurePQCEnforced`, and the policy rolled back. | Find the cause. Then acknowledge the trip. |
 | `Resumed` | False | The trip was acknowledged. | Nothing. |
 
+## `RollbackHeld`
+
+The breaker sees failures, and it does not roll back, because the migration is complete or `classicalSunsetDeadline` has passed. The condition is absent when there are no such failures.
+The [runbook](../operations/runbooks.md#failures-after-a-finished-migration) has the steps.
+
+| Reason | Status | What happened | What you do |
+|---|---|---|---|
+| `EwmaBound` | True | The failure rate is higher than the last known baseline. | Find the clients that fail. |
+| `AbsoluteCeiling` | True | The failure rate is higher than `maxAbsoluteFailureBps`. | Find the clients that fail. |
+| `ClusterBound` | True | The new configuration fails more often than the baseline. | Find the clients that fail. |
+
 ## `TrustSynced`
 
 This condition can also have a reason of `TrustBundlePublished`, if publication fails.
@@ -77,8 +90,8 @@ This condition can also have a reason of `TrustBundlePublished`, if publication 
 | Reason | Status | What happened | What you do |
 |---|---|---|---|
 | `AnchorUnavailable` | Unknown | The post-quantum test certificate has no CA yet. | Examine `PreFlightCertificateIssuance`. |
-| `CallersUnknown` | Unknown | The `LiveCBOM` of the workload is not available. | Make sure that valence-apiserver and the CBOM engine run. |
-| `CallersUnsynced` | False | Some callers do not trust the new anchors. They are in `status.unsyncedTrustCallers`. | Project the `ClusterTrustBundle` into the callers, with labels that match `trustBundleSelector`. SPIRE callers use the `csi.spiffe.io` volume. For other methods, set `valence.io/trust-synced` on the pod. |
+| `CallersUnknown` | Unknown | The `LiveCBOM` of the workload is not available. | Make sure that epitaxy-apiserver and the CBOM engine run. |
+| `CallersUnsynced` | False | Some callers do not trust the new anchors. They are in `status.unsyncedTrustCallers`. | Project the `ClusterTrustBundle` into the callers, by its name or by the signer and the label `epitaxy.isochore.github.io/policy-namespace`. The operator does not accept a projection by other labels only. SPIRE callers use the `csi.spiffe.io` volume, and `trustBundleSelector` must match the bundle of SPIRE. For other methods, set `epitaxy.isochore.github.io/trust-synced` on the pod. |
 | `WaitingForKubelet` | Unknown | The callers select the anchors, and the kubelets did not write them yet. | Wait. |
 | `Synced` | True | All in-cluster callers have the anchors. | Nothing. |
 
@@ -96,16 +109,17 @@ This condition can also have a reason of `TrustBundlePublished`, if publication 
 
 | Reason | Status | What happened | What you do |
 |---|---|---|---|
-| `DeliveryModeWithoutSds` | True | The delivery mode is not `EnvoySds`, so Valence does not manage session ticket keys. | Manage the session ticket keys in the workload. |
+| `DeliveryModeWithoutSds` | True | The delivery mode is not `EnvoySds`, so Epitaxy does not manage session ticket keys. | Manage the session ticket keys in the workload. |
 
 ## `ClassicalCallers`
 
 | Reason | Status | What happened | What you do |
 |---|---|---|---|
 | `NoTelemetry` | Unknown | No server handshakes are reported yet. | Send traffic. Make sure that the probe runs. |
-| `None` | False | Each observed caller offers a hybrid group. | Nothing. |
-| `CutOffByEnforcement` | True | Some callers offer no hybrid group, and the enforced stages will cut them off. | Upgrade the callers before enforcement. |
-| `Observed` | True | Some callers offer no hybrid group. `AuditAndAlert` continues to serve them. | Upgrade the callers. |
+| `NodesNotObserved` | Unknown | No caller without a hybrid group is known, but the probe of a node with a pod of the workload does not report. | Make sure that `epitaxy-probe` runs on the nodes in the message. |
+| `None` | False | Each caller since the start of the evidence offers a hybrid group. | Nothing. |
+| `CutOffByEnforcement` | True | Some callers of the last 24 hours offer no hybrid group, and the enforced stages will cut them off. | Upgrade the callers before enforcement. |
+| `Observed` | True | Some callers of the last 24 hours offer no hybrid group. `AuditAndAlert` continues to serve them. | Upgrade the callers. |
 
 ## `PodsGuarded`
 
@@ -157,8 +171,10 @@ The check cannot see a ClientHello that is lost completely. With the default rat
 
 | Reason | Status | What happened | What you do |
 |---|---|---|---|
-| `EnvoyCredentialUnsupported` | False | Envoy cannot serve the credential type. | Use a native workload with `deliveryMode` `ValenceCsiEphemeral`. |
+| `EnvoyCredentialUnsupported` | False | Envoy cannot serve the credential type. | Use a native workload with `deliveryMode` `EpitaxyCsiEphemeral`. |
 | `DeliveryModeUnsupported` | False | The delivery mode cannot deliver the credential. | Use the delivery mode that the message names. |
+| `TelemetryVolumeMissing` | False | With `ExistingCertificate`, an Envoy pod has no `csi.epitaxy.isochore.github.io` volume with `mode: telemetry` for this policy. | Set the volume in the `EnvoyProxy`, and restart the pods that the message names. |
+| `NoPods` | Unknown | With `ExistingCertificate`, the Gateway has no Envoy pod. | Start at least one pod. |
 | `AgentKeyUnsupported` | False | The credential agent cannot generate the key type. | Use a composite with ECDSA P-256, P-384, P-521, or Ed25519. |
 
 ## `PreFlightCertificateIssuance`
@@ -199,13 +215,13 @@ The check cannot see a ClientHello that is lost completely. With the default rat
 
 | Reason | Status | What happened | What you do |
 |---|---|---|---|
-| `NotProgrammed` | False | Envoy Gateway did not program the test `EnvoyPatchPolicy`. | Enable `EnvoyPatchPolicy` in Envoy Gateway. |
+| `NotProgrammed` | False | Envoy Gateway did not program the test `EnvoyPatchPolicy`. | Enable `EnvoyPatchPolicy` in Envoy Gateway. If the message has `jsonPointers were found`, point the listener to the certificate reference of the agent. |
 
 ## `PreFlightSdsSecretReference`
 
 | Reason | Status | What happened | What you do |
 |---|---|---|---|
-| `DeliveryModeUnsupported` | False | `DownstreamListenerWeighted` needs `deliveryMode` `EnvoySds`. | Set `deliveryMode` to `EnvoySds`. |
+| `DeliveryModeUnsupported` | False | `DownstreamListenerWeighted` needs `deliveryMode` `EnvoySds` or `ExistingCertificate`. | Set one of these modes. |
 | `NoCertificateRef` | False | The listener has no `certificateRefs`. | Add a certificate reference to the listener. |
 | `RefsNotResolved` | False | The listener does not report `ResolvedRefs=True`. | Correct the certificate reference. |
 
@@ -242,7 +258,7 @@ The check cannot see a ClientHello that is lost completely. With the default rat
 | Reason | Status | What happened | What you do |
 |---|---|---|---|
 | `FeatureGateDisabled` | False | The policy needs a [feature gate](feature-gates.md) that is off. | Enable the gate. |
-| `PodCertificateKeyUnsupported` | False | The API server rejects the pod certificate key type. | Enable the Kubernetes feature gate `PodCertificateMLDSA` (1.38 or later). Then restart valence-operator. |
+| `PodCertificateKeyUnsupported` | False | The API server rejects the pod certificate key type. | Enable the Kubernetes feature gate `PodCertificateMLDSA` (1.38 or later). Then restart epitaxy-operator. |
 
 ## Circuit breaker reasons
 

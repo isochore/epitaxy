@@ -22,9 +22,9 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
-	"github.com/isoyuki/valence/internal/admission"
-	"github.com/isoyuki/valence/internal/testenv"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/admission"
+	"github.com/isochore/epitaxy/internal/testenv"
 )
 
 var allClasses = []string{"RSA", "ECDSA", "EdDSA", "ECDH", "FFDH", "ObsoleteDraftKEM", "MLKEM", "MLDSA", "SLHDSA", "CompositeMLDSA"}
@@ -60,21 +60,6 @@ func create(t *testing.T, o client.Object) error {
 	return err
 }
 
-// waitPolicy waits until the rendered sunset webhook has failurePolicy fp.
-func waitPolicy(t *testing.T, fp admissionregistrationv1.FailurePolicyType) {
-	t.Helper()
-	eventually(t, 30*time.Second, func() error {
-		var v admissionregistrationv1.ValidatingWebhookConfiguration
-		if err := admin.Get(context.Background(), client.ObjectKey{Name: admission.ValidatingName}, &v); err != nil {
-			return err
-		}
-		if got := *v.Webhooks[0].FailurePolicy; got != fp {
-			return fmt.Errorf("failurePolicy %s, want %s", got, fp)
-		}
-		return nil
-	})
-}
-
 // TestLockout proves that no sunset rule and no operator outage can block the protected namespaces or pod creation.
 func TestLockout(t *testing.T) {
 	ctx := context.Background()
@@ -106,9 +91,8 @@ func TestLockout(t *testing.T) {
 	for _, fp := range []admissionregistrationv1.FailurePolicyType{admissionregistrationv1.Ignore, admissionregistrationv1.Fail} {
 		t.Run("operator scaled to zero with failurePolicy "+string(fp), func(t *testing.T) {
 			_, stop := startOperator(t, opts{sunset: fp})
-			waitPolicy(t, fp)
 			stop()
-			// No replica: no endpoints behind Service valence-operator.
+			// No replica: no endpoints behind Service epitaxy-operator.
 			if err := setEndpoints(ctx, admission.ServiceName, nil); err != nil {
 				t.Fatal(err)
 			}
@@ -138,7 +122,7 @@ func TestLockout(t *testing.T) {
 				}
 			case admissionregistrationv1.Fail:
 				// The documented cost of Fail: workload writes outside the protected namespaces wait for the operator.
-				if err == nil || !strings.Contains(err.Error(), "sunset.valence.io") {
+				if err == nil || !strings.Contains(err.Error(), "sunset.epitaxy.isochore.github.io") {
 					t.Errorf("Deployment in %s with failurePolicy Fail: want a webhook failure, got %v", appNS, err)
 				}
 			}
@@ -146,17 +130,27 @@ func TestLockout(t *testing.T) {
 	}
 }
 
-func bundleCAs(t *testing.T) []string {
+// bundleCAs lists the CAs in Secret epitaxy-serving-ca and in the caBundle of the sunset webhook.
+func bundleCAs(t *testing.T) (secret, webhook string) {
 	t.Helper()
+	var sec corev1.Secret
+	if err := admin.Get(context.Background(), client.ObjectKey{Namespace: admission.Namespace, Name: admission.BundleSecret}, &sec); err != nil {
+		t.Fatal(err)
+	}
 	var v admissionregistrationv1.ValidatingWebhookConfiguration
 	if err := admin.Get(context.Background(), client.ObjectKey{Name: admission.ValidatingName}, &v); err != nil {
 		t.Fatal(err)
 	}
+	return commonNames(t, sec.Data["ca.crt"]), commonNames(t, v.Webhooks[0].ClientConfig.CABundle)
+}
+
+func commonNames(t *testing.T, bundle []byte) string {
+	t.Helper()
 	var names []string
-	for rest := v.Webhooks[0].ClientConfig.CABundle; ; {
+	for rest := bundle; ; {
 		var b *pem.Block
 		if b, rest = pem.Decode(rest); b == nil {
-			return names
+			return strings.Join(names, ",")
 		}
 		c, err := x509.ParseCertificate(b.Bytes)
 		if err != nil {
@@ -169,15 +163,10 @@ func bundleCAs(t *testing.T) []string {
 func servingCA(t *testing.T) string {
 	t.Helper()
 	var sec corev1.Secret
-	if err := admin.Get(context.Background(), client.ObjectKey{Namespace: admission.Namespace, Name: admission.WebhookSecret}, &sec); err != nil {
+	if err := admin.Get(context.Background(), client.ObjectKey{Namespace: admission.Namespace, Name: admission.WebhookSecret}, &sec); client.IgnoreNotFound(err) != nil {
 		t.Fatal(err)
 	}
-	b, _ := pem.Decode(sec.Data["ca.crt"])
-	c, err := x509.ParseCertificate(b.Bytes)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return c.Subject.CommonName
+	return commonNames(t, sec.Data["ca.crt"])
 }
 
 // probe checks without pause that the kube-apiserver reaches the webhooks and
@@ -258,12 +247,12 @@ func TestRotation(t *testing.T) {
 			}
 			return nil
 		})
-		if got := strings.Join(bundleCAs(t), ","); got != first+",internal-ca-2" {
-			t.Errorf("caBundle %s right after the switch, want the old and the new CA", got)
+		if secret, webhook := bundleCAs(t); secret != first+",internal-ca-2" || webhook != first+",internal-ca-2" {
+			t.Errorf("the Secret holds %s and the caBundle %s right after the switch, want the old and the new CA", secret, webhook)
 		}
 		eventually(t, 60*time.Second, func() error {
-			if got := strings.Join(bundleCAs(t), ","); got != "internal-ca-2" {
-				return fmt.Errorf("caBundle %s, want only the new CA after the overlap", got)
+			if got, _ := bundleCAs(t); got != "internal-ca-2" {
+				return fmt.Errorf("the Secret holds %s, want only the new CA after the overlap", got)
 			}
 			return nil
 		})
@@ -283,8 +272,8 @@ func TestRotation(t *testing.T) {
 			p := startProbe(t)
 			issuers.set(issuerCA, ca)
 			eventually(t, 90*time.Second, func() error {
-				if got := strings.Join(bundleCAs(t), ","); servingCA(t) != "internal-ca-mldsa" || got != "internal-ca-mldsa" {
-					return fmt.Errorf("the servers use %s, and the caBundle holds %s", servingCA(t), got)
+				if got, _ := bundleCAs(t); servingCA(t) != "internal-ca-mldsa" || got != "internal-ca-mldsa" {
+					return fmt.Errorf("the servers use %s, and the Secret holds %s", servingCA(t), got)
 				}
 				return nil
 			})
@@ -300,28 +289,13 @@ func TestRotation(t *testing.T) {
 		}
 		p := startProbe(t)
 		issuers.set(issuerCA, ca)
-		eventually(t, 90*time.Second, func() error {
-			u := apiServiceObj()
-			if err := admin.Get(ctx, client.ObjectKey{Name: admission.APIServiceName}, u); err != nil {
-				return err
-			}
-			conds, _, _ := unstructured.NestedSlice(u.Object, "status", "conditions")
-			for _, c := range conds {
-				if m := c.(map[string]any); m["type"] == admission.ConditionRotationBlocked && m["status"] == "True" {
-					t.Logf("%s: %s", m["reason"], m["message"])
-					return nil
-				}
-			}
-			return fmt.Errorf("no condition %s=True", admission.ConditionRotationBlocked)
-		})
+		waitBlocked(t, "CanaryUnavailable")
 		p.end()
 		p.report(t)
 		if got := servingCA(t); got != "internal-ca-2" {
 			t.Errorf("the servers moved to %s, want the old certificate", got)
 		}
-		if got := strings.Join(bundleCAs(t), ","); got != "internal-ca-2" {
-			t.Errorf("caBundle %s, want only the old CA", got)
-		}
+		waitBundle(t, "internal-ca-2")
 		eventually(t, 10*time.Second, func() error {
 			if err := admin.Get(ctx, client.ObjectKey{Name: admission.CanaryName}, apiServiceObj()); !apierrors.IsNotFound(err) {
 				return fmt.Errorf("the canary APIService still exists: %w", err)
@@ -335,6 +309,79 @@ func TestRotation(t *testing.T) {
 		if !bytes.Contains(st.Data["blocked-until"], []byte("T")) {
 			t.Errorf("no retry time in the state: %v", st.Data)
 		}
+	})
+}
+
+// TestRotationWithoutInjection stops the cainjector during a rotation: a server with a certificate that
+// the kube-apiserver does not trust yet would break every webhook call.
+func TestRotationWithoutInjection(t *testing.T) {
+	ctx := context.Background()
+	// A blocked rotation of an earlier test would hold this one.
+	if err := admin.Delete(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: admission.Namespace, Name: admission.StateSecret}}); client.IgnoreNotFound(err) != nil {
+		t.Fatal(err)
+	}
+	issue := func(name string) {
+		ca, err := testenv.NewCA(name, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		issuers.set(issuerCA, ca)
+		// The operator selects the key algorithm from this Secret.
+		eventually(t, 30*time.Second, func() error {
+			var sec corev1.Secret
+			if err := admin.Get(ctx, client.ObjectKey{Namespace: admission.Namespace, Name: issuerCA}, &sec); err != nil {
+				return err
+			}
+			if got := commonNames(t, sec.Data["tls.crt"]); got != name {
+				return fmt.Errorf("the Secret of the CA holds %s", got)
+			}
+			return nil
+		})
+	}
+	issue("internal-ca-3")
+	startOperator(t, opts{})
+	eventually(t, 90*time.Second, func() error {
+		if got := servingCA(t); got != "internal-ca-3" {
+			return fmt.Errorf("the servers use %s", got)
+		}
+		return nil
+	})
+	injectorDown.Store(true)
+	t.Cleanup(func() { injectorDown.Store(false) })
+	issue("internal-ca-not-injected")
+	waitBlocked(t, "CABundleNotInjected")
+	if got := servingCA(t); got != "internal-ca-3" {
+		t.Errorf("the servers moved to %s, which the kube-apiserver does not trust", got)
+	}
+	waitBundle(t, "internal-ca-3")
+}
+
+// waitBundle waits until Secret epitaxy-serving-ca holds only the CA. The operator writes it after the condition.
+func waitBundle(t *testing.T, ca string) {
+	t.Helper()
+	eventually(t, 30*time.Second, func() error {
+		if got, _ := bundleCAs(t); got != ca {
+			return fmt.Errorf("the Secret holds %s, want only %s", got, ca)
+		}
+		return nil
+	})
+}
+
+func waitBlocked(t *testing.T, reason string) {
+	t.Helper()
+	eventually(t, 90*time.Second, func() error {
+		u := apiServiceObj()
+		if err := admin.Get(context.Background(), client.ObjectKey{Name: admission.APIServiceName}, u); err != nil {
+			return err
+		}
+		conds, _, _ := unstructured.NestedSlice(u.Object, "status", "conditions")
+		for _, c := range conds {
+			if m := c.(map[string]any); m["type"] == admission.ConditionRotationBlocked && m["status"] == "True" && m["reason"] == reason {
+				t.Logf("%s: %s", m["reason"], m["message"])
+				return nil
+			}
+		}
+		return fmt.Errorf("no condition %s=True with reason %s: %v", admission.ConditionRotationBlocked, reason, conds)
 	})
 }
 

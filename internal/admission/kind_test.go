@@ -10,10 +10,12 @@
 package admission_test
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -26,7 +28,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/isoyuki/valence/internal/testenv"
+	"github.com/isochore/epitaxy/internal/testenv"
 )
 
 const kindNodeImage = "kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5"
@@ -106,7 +108,7 @@ func setupKind(t *testing.T) *kind {
 			t.Fatalf("kind create cluster: %v\n%s", err, out)
 		}
 	}
-	if os.Getenv("VALENCE_KEEP_KIND") == "" {
+	if os.Getenv("EPITAXY_KEEP_KIND") == "" {
 		t.Cleanup(func() { _ = exec.Command("kind", "delete", "cluster", "--name", k.name).Run() })
 	}
 	cfg, err := exec.Command("kind", "get", "kubeconfig", "--name", k.name).Output()
@@ -127,37 +129,43 @@ func setupKind(t *testing.T) *kind {
 	}
 	k.run("apply", "--server-side", "-f", cm)
 	k.run("-n", "cert-manager", "wait", "--for=condition=Available", "deployment", "--all", "--timeout=300s")
+	// The API server rejects the webhook certificate until cainjector writes the CA.
+	k.run("wait", "--for=jsonpath={.webhooks[0].clientConfig.caBundle}", "--timeout=180s",
+		"mutatingwebhookconfiguration/cert-manager-webhook", "validatingwebhookconfiguration/cert-manager-webhook")
 	k.run("apply", "-f", repoFile("config", "crd"))
-	k.apply("apiVersion: v1\nkind: Namespace\nmetadata: {name: valence-system}\n")
+	k.apply("apiVersion: v1\nkind: Namespace\nmetadata: {name: epitaxy-system}\n")
 	k.apply(readFile(t, "config", "rbac", "role.yaml"))
 	k.apply(readFile(t, "internal", "admission", "testdata", "kind", "operator.yaml"))
 	k.apply(readFile(t, "config", "samples", "emergency-bypass.yaml"))
+	k.apply(readFile(t, "config", "samples", "operator-limits.yaml"))
+	webhooks, err := testenv.WebhookManifest("--set=webhooks.sunset.failurePolicy=Fail")
+	if err != nil {
+		t.Fatal(err)
+	}
+	k.apply(webhooks)
 
-	// valence-apiserver with one replica and a signing key that verifies nothing: the test needs the aggregation path only.
+	// epitaxy-apiserver with one replica and a signing key that verifies nothing: the test needs the aggregation path only.
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	der, _ := x509.MarshalPKIXPublicKey(key.Public())
 	pub := filepath.Join(t.TempDir(), "cosign.pub")
 	if err := os.WriteFile(pub, pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	k.run("-n", "valence-system", "create", "configmap", "valence-cbom-signing-pub", "--from-file=cosign.pub="+pub)
+	k.run("-n", "epitaxy-system", "create", "configmap", "epitaxy-cbom-signing-pub", "--from-file=cosign.pub="+pub)
 	k.apply(readFile(t, "config", "apiserver", "rbac.yaml"))
 	dep := readFile(t, "config", "apiserver", "deployment.yaml")
-	dep = strings.Replace(strings.Replace(dep, "image: valence-apiserver:dev", "image: "+getenv(t, "APISERVER_IMAGE"), 1), "replicas: 2", "replicas: 1", 1)
+	dep = strings.Replace(strings.Replace(dep, "image: epitaxy-apiserver:dev", "image: "+getenv(t, "APISERVER_IMAGE"), 1), "replicas: 2", "replicas: 1", 1)
 	k.apply(dep)
-	k.run("-n", "valence-system", "wait", "--for=condition=Available", "deployment/valence-operator", "--timeout=300s")
+	k.run("-n", "epitaxy-system", "wait", "--for=condition=Available", "deployment/epitaxy-operator", "--timeout=300s")
 	eventually(t, 5*time.Minute, func() error {
-		if _, err := k.try("get", "mutatingwebhookconfiguration", "valence-pods"); err != nil {
-			return err
-		}
 		if out, err := k.try("get", "livecboms", "-A"); err != nil {
 			return fmt.Errorf("%w: %s", err, out)
 		}
 		return nil
 	})
-	k.run("-n", "valence-system", "wait", "--for=condition=Available", "deployment/valence-apiserver", "--timeout=300s")
+	k.run("-n", "epitaxy-system", "wait", "--for=condition=Available", "deployment/epitaxy-apiserver", "--timeout=300s")
 	// One summary, so the LiveCBOM list has a row.
-	k.apply(`apiVersion: valence.io/v1alpha1
+	k.apply(`apiVersion: epitaxy.isochore.github.io/v1alpha1
 kind: WorkloadCryptoSummary
 metadata: {name: deployment-demo, namespace: default}
 spec: {workloadRef: {group: apps, kind: Deployment, name: demo}}
@@ -173,7 +181,7 @@ func policyYAML(ns, name string, groups ...string) string {
 	if len(groups) > 0 {
 		g = "\n    preferredTlsGroups: [" + strings.Join(groups, ", ") + "]"
 	}
-	return fmt.Sprintf(`apiVersion: valence.io/v1alpha1
+	return fmt.Sprintf(`apiVersion: epitaxy.isochore.github.io/v1alpha1
 kind: CryptoMigrationPolicy
 metadata: {name: %[2]s, namespace: %[1]s}
 spec:
@@ -282,11 +290,11 @@ func TestKind(t *testing.T) {
 
 func kindPodCertificate(t *testing.T, k *kind) {
 	pod := podName(k, "pki", "pcrapp")
-	vol := k.run("-n", "pki", "get", "pod", pod, "-o", "jsonpath={.spec.volumes[?(@.name=='valence-credentials')].projected.sources[0].podCertificate}")
-	if !strings.Contains(vol, `"keyType":"ECDSAP256"`) || !strings.Contains(vol, "valence.io/workload") {
+	vol := k.run("-n", "pki", "get", "pod", pod, "-o", "jsonpath={.spec.volumes[?(@.name=='epitaxy-credentials')].projected.sources[0].podCertificate}")
+	if !strings.Contains(vol, `"keyType":"ECDSAP256"`) || !strings.Contains(vol, "epitaxy.isochore.github.io/workload") {
 		t.Fatalf("injected podCertificate source %s", vol)
 	}
-	chain := parseChain(t, k.run("-n", "pki", "exec", pod, "--", "cat", "/var/run/valence/credentials/tls.crt"))
+	chain := parseChain(t, k.run("-n", "pki", "exec", pod, "--", "cat", "/var/run/epitaxy/credentials/tls.crt"))
 	if len(chain) < 2 {
 		t.Fatalf("chain has %d certificates", len(chain))
 	}
@@ -344,7 +352,7 @@ func kindRuntimes(t *testing.T, k *kind) {
 	}
 	for _, app := range apps {
 		eventually(t, 5*time.Minute, func() error {
-			out, err := k.try("-n", "rt", "get", "pod", "-l", "app="+app, "-o", `jsonpath={range .items[*]}{.metadata.annotations.valence\.io/injected} {.status.phase} {.metadata.labels.valence\.io/cohort}{"\n"}{end}`)
+			out, err := k.try("-n", "rt", "get", "pod", "-l", "app="+app, "-o", `jsonpath={range .items[*]}{.metadata.annotations.epitaxy\.isochore\.github\.io/injected} {.status.phase} {.metadata.labels.epitaxy\.isochore\.github\.io/cohort}{"\n"}{end}`)
 			lines := strings.Fields(strings.TrimSpace(out))
 			if err != nil {
 				return fmt.Errorf("pods of %s: %w: %s", app, err, out)
@@ -411,7 +419,7 @@ func kindRuntimes(t *testing.T, k *kind) {
 // kindRotation replaces the internal CA and checks that the webhooks and the
 // LiveCBOM API answer during the whole rotation.
 func kindRotation(t *testing.T, k *kind) {
-	k.apply(`apiVersion: valence.io/v1alpha1
+	k.apply(`apiVersion: epitaxy.isochore.github.io/v1alpha1
 kind: CryptoSunsetRule
 metadata: {name: kind-probe}
 spec:
@@ -444,12 +452,21 @@ spec: {secretName: probe, dnsNames: [a.example], privateKey: {algorithm: RSA}, i
 		return nil
 	})
 	caOf := func() string {
-		return k.run("-n", "valence-system", "get", "secret", "valence-operator-webhook-tls", "-o", "jsonpath={.data.ca\\.crt}")
+		return k.run("-n", "epitaxy-system", "get", "secret", "epitaxy-operator-webhook-tls", "-o", "jsonpath={.data.ca\\.crt}")
 	}
-	bundleLen := func() int {
-		return len(k.run("get", "validatingwebhookconfiguration", "valence-sunset", "-o", "jsonpath={.webhooks[0].clientConfig.caBundle}"))
+	oldCA := caOf()
+	webhook := []string{"get", "validatingwebhookconfiguration", "epitaxy-sunset", "-o", "jsonpath={.webhooks[0].clientConfig.caBundle}"}
+	bundle := []string{"-n", "epitaxy-system", "get", "secret", "epitaxy-serving-ca", "-o", "jsonpath={.data.ca\\.crt}"}
+	holdsOldCA := func(in []string) bool {
+		var pems [2][]byte
+		for i, s := range []string{k.run(in...), oldCA} {
+			var err error
+			if pems[i], err = base64.StdEncoding.DecodeString(s); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return bytes.Contains(pems[0], bytes.TrimSpace(pems[1]))
 	}
-	oldCA, oldLen := caOf(), bundleLen()
 
 	var stop atomic.Bool
 	var mu sync.Mutex
@@ -477,7 +494,7 @@ spec: {secretName: probe, dnsNames: [a.example], privateKey: {algorithm: RSA}, i
 		}
 	}()
 	start := time.Now()
-	k.run("-n", "valence-system", "delete", "secret", "valence-internal-ca")
+	k.run("-n", "epitaxy-system", "delete", "secret", "epitaxy-internal-ca")
 	eventually(t, 10*time.Minute, func() error {
 		if caOf() == oldCA {
 			return fmt.Errorf("the servers still use the old CA")
@@ -485,16 +502,19 @@ spec: {secretName: probe, dnsNames: [a.example], privateKey: {algorithm: RSA}, i
 		return nil
 	})
 	t.Logf("servers moved to the new CA after %s", time.Since(start).Round(time.Second))
-	if n := bundleLen(); n <= oldLen {
-		t.Errorf("caBundle did not hold the old and the new CA while the servers moved")
+	if !holdsOldCA(webhook) {
+		t.Errorf("the caBundle lost the old CA while the servers moved")
 	}
 	eventually(t, 6*time.Minute, func() error {
-		if n := bundleLen(); n > oldLen {
-			return fmt.Errorf("the old CA is still in the caBundle")
+		if holdsOldCA(bundle) {
+			return fmt.Errorf("the old CA is still in Secret epitaxy-serving-ca")
 		}
 		return nil
 	})
-	t.Logf("old CA removed after %s", time.Since(start).Round(time.Second))
+	if !holdsOldCA(webhook) {
+		t.Errorf("cert-manager removed a CA that is still valid; the documentation says that it does not")
+	}
+	t.Logf("old CA removed from the Secret after %s", time.Since(start).Round(time.Second))
 	// The apiserver reloads its mounted Secret; keep probing after the old CA is gone.
 	time.Sleep(90 * time.Second)
 	stop.Store(true)
@@ -509,21 +529,21 @@ spec: {secretName: probe, dnsNames: [a.example], privateKey: {algorithm: RSA}, i
 }
 
 func kindScaledToZero(t *testing.T, k *kind) {
-	k.run("-n", "valence-system", "scale", "deployment", "valence-operator", "--replicas=0")
-	k.run("-n", "valence-system", "wait", "--for=delete", "pod", "-l", "app.kubernetes.io/name=valence-operator", "--timeout=120s")
+	k.run("-n", "epitaxy-system", "scale", "deployment", "epitaxy-operator", "--replicas=0")
+	k.run("-n", "epitaxy-system", "wait", "--for=delete", "pod", "-l", "app.kubernetes.io/name=epitaxy-operator", "--timeout=120s")
 	t.Cleanup(func() {
-		k.run("-n", "valence-system", "scale", "deployment", "valence-operator", "--replicas=1")
-		k.run("-n", "valence-system", "wait", "--for=condition=Available", "deployment/valence-operator", "--timeout=180s")
+		k.run("-n", "epitaxy-system", "scale", "deployment", "epitaxy-operator", "--replicas=1")
+		k.run("-n", "epitaxy-system", "wait", "--for=condition=Available", "deployment/epitaxy-operator", "--timeout=180s")
 	})
 	for _, ns := range []string{"kube-system", "default"} {
 		start := time.Now()
-		k.run("-n", ns, "run", "zero-"+ns, "--image=docker.io/library/busybox:1.37.0", "--restart=Never", "--command", "--", "true")
+		k.run("-n", ns, "run", "zero-"+ns, "--image=docker.io/library/busybox:1.38.0", "--restart=Never", "--command", "--", "true")
 		t.Logf("pod in %s created in %s with the operator scaled to zero", ns, time.Since(start).Round(time.Millisecond))
 		k.run("-n", ns, "delete", "pod", "zero-"+ns, "--wait=false")
 	}
 	// The operator Deployment stays writable, so it can come back.
-	k.run("-n", "valence-system", "annotate", "deployment", "valence-operator", "valence.test/touched=yes", "--overwrite")
-	if out, err := k.try("-n", "default", "create", "deployment", "zero", "--image=docker.io/library/busybox:1.37.0"); err == nil {
+	k.run("-n", "epitaxy-system", "annotate", "deployment", "epitaxy-operator", "epitaxy.test/touched=yes", "--overwrite")
+	if out, err := k.try("-n", "default", "create", "deployment", "zero", "--image=docker.io/library/busybox:1.38.0"); err == nil {
 		t.Errorf("failurePolicy Fail: a Deployment outside the protected namespaces must wait for the operator, got %s", out)
 	} else {
 		t.Logf("failurePolicy Fail, Deployment in default: %s", strings.TrimSpace(out))

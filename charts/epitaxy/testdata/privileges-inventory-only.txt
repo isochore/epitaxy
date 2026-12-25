@@ -1,0 +1,56 @@
+# Every privilege of every pod with inventoryOnly=true, in the format of privileges.txt. No container
+# is privileged, and the only objects that a pod can change are the summaries, the Lease of the
+# engine and the certificate of the engine.
+
+# The probe reads handshake bytes of the sockets on its node. It has the CA of the engine and no Secret.
+epitaxy-probe probe not-restricted
+epitaxy-probe probe CAP_BPF
+epitaxy-probe probe CAP_NET_ADMIN
+epitaxy-probe probe seccomp RuntimeDefault
+epitaxy-probe probe apparmor Unconfined
+epitaxy-probe probe selinux spc_t
+epitaxy-probe probe hostPath /sys/fs/cgroup ro
+epitaxy-probe probe hostPath /sys/fs/bpf rw
+epitaxy-probe probe configMap epitaxy-cbom-engine-ca ro
+epitaxy-probe rbac cluster get,list,watch pods
+epitaxy-probe rbac cluster get,list,watch cryptomigrationpolicies.epitaxy.isochore.github.io
+
+epitaxy-cbom-engine engine secret epitaxy-cbom-engine-tls ro
+epitaxy-cbom-engine rbac cluster get,list,watch pods
+epitaxy-cbom-engine rbac cluster get,list,watch namespaces
+epitaxy-cbom-engine rbac cluster get services
+epitaxy-cbom-engine rbac cluster get replicasets.apps
+epitaxy-cbom-engine rbac cluster get jobs.batch
+epitaxy-cbom-engine rbac cluster get,list,watch servicecidrs.networking.k8s.io
+epitaxy-cbom-engine rbac cluster get,list,watch certificaterequests.cert-manager.io
+epitaxy-cbom-engine rbac cluster get,list,watch certificates.cert-manager.io
+epitaxy-cbom-engine rbac cluster get,list,watch podcertificaterequests.certificates.k8s.io
+epitaxy-cbom-engine rbac cluster get,list,watch ciliumnodes.cilium.io
+epitaxy-cbom-engine rbac cluster get,list,watch validatingwebhookconfigurations.admissionregistration.k8s.io
+epitaxy-cbom-engine rbac cluster get,list,watch mutatingwebhookconfigurations.admissionregistration.k8s.io
+epitaxy-cbom-engine rbac cluster get,list,watch apiservices.apiregistration.k8s.io
+epitaxy-cbom-engine rbac cluster get,list,watch cryptomigrationpolicies.epitaxy.isochore.github.io
+epitaxy-cbom-engine rbac cluster get,list,watch cryptosunsetrules.epitaxy.isochore.github.io
+epitaxy-cbom-engine rbac cluster create,get,list,patch workloadcryptosummaries.epitaxy.isochore.github.io
+epitaxy-cbom-engine rbac cluster patch workloadcryptosummaries/status.epitaxy.isochore.github.io
+epitaxy-cbom-engine rbac cluster create tokenreviews.authentication.k8s.io
+epitaxy-cbom-engine rbac cluster role system:service-account-issuer-discovery
+epitaxy-cbom-engine rbac epitaxy-system create leases.coordination.k8s.io
+epitaxy-cbom-engine rbac epitaxy-system get,update leases.coordination.k8s.io/epitaxy-cbom-engine
+
+# Runs once per install and upgrade.
+epitaxy-create-engine-certificate rbac epitaxy-system create secrets
+epitaxy-create-engine-certificate rbac epitaxy-system create configmaps
+epitaxy-create-engine-certificate rbac epitaxy-system get,update secrets/epitaxy-cbom-engine-tls
+epitaxy-create-engine-certificate rbac epitaxy-system get,update secrets/epitaxy-cbom-engine-ca
+epitaxy-create-engine-certificate rbac epitaxy-system get,update configmaps/epitaxy-cbom-engine-tls
+epitaxy-create-engine-certificate rbac epitaxy-system get,update configmaps/epitaxy-cbom-engine-ca
+
+# Runs on each node after an uninstall and removes the pins of the probe. It has no API token.
+epitaxy-probe-cleanup cleanup not-restricted
+epitaxy-probe-cleanup cleanup seccomp RuntimeDefault
+epitaxy-probe-cleanup cleanup apparmor Unconfined
+epitaxy-probe-cleanup cleanup selinux spc_t
+epitaxy-probe-cleanup cleanup hostPath /sys/fs/bpf rw
+epitaxy-wait-cleanup rbac epitaxy-system delete,get daemonsets.apps/epitaxy-probe-cleanup
+epitaxy-wait-cleanup rbac epitaxy-system list pods

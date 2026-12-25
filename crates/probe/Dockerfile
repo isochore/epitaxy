@@ -23,9 +23,9 @@ ENV LIBBPF_SYS_LIBRARY_PATH=/libelf
 RUN cargo install --locked cargo-auditable@0.7.8
 WORKDIR /src
 COPY . .
-RUN cargo auditable build --release --locked -p probe --bin valence-probe
+RUN cargo auditable build --release --locked -p probe --bin epitaxy-probe
 
 # libbpf, libelf, zlib and zstd link statically; only the C library comes from the image.
 FROM gcr.io/distroless/cc-debian13@sha256:d3060f1f46d2e4b2e11b5dfc1244df4402ec9f3e3cc2ecca5eae6bd1ee76890a
-COPY --from=build /src/target/release/valence-probe /usr/bin/valence-probe
-ENTRYPOINT ["/usr/bin/valence-probe"]
+COPY --from=build /src/target/release/epitaxy-probe /usr/bin/epitaxy-probe
+ENTRYPOINT ["/usr/bin/epitaxy-probe"]

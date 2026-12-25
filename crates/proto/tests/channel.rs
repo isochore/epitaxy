@@ -79,7 +79,7 @@ async fn call(
     token: &Path,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let tls = Arc::new(channel::client_config(ca)?);
-    let ch = channel::connect(addr, "agent.valence-system.svc", tls).await?;
+    let ch = channel::connect(addr, "agent.epitaxy-system.svc", tls).await?;
     let mut client = NodeLocalClient::with_interceptor(ch, TokenFile(token.to_owned()));
     client
         .outcomes(tokio_stream::iter(Vec::<CanaryOutcome>::new()))
@@ -89,7 +89,7 @@ async fn call(
 
 async fn raw_handshake(addr: &str, config: rustls::ClientConfig) -> Result<(), std::io::Error> {
     let tcp = TcpStream::connect(addr).await?;
-    let name = ServerName::try_from("agent.valence-system.svc").unwrap();
+    let name = ServerName::try_from("agent.epitaxy-system.svc").unwrap();
     tokio_rustls::TlsConnector::from(Arc::new(config))
         .connect(name, tcp)
         .await
@@ -109,7 +109,7 @@ fn roots(ca_pem: &str) -> rustls::RootCertStore {
 async fn handshake_is_tls13_with_x25519mlkem768_only() {
     let dir = tempfile::tempdir().unwrap();
     let (ca, ca_pem) = Ca::new();
-    let (crt, key) = ca.leaf("agent.valence-system.svc");
+    let (crt, key) = ca.leaf("agent.epitaxy-system.svc");
     write(dir.path(), "ca.crt", &ca_pem);
     write(dir.path(), "tls.crt", &crt);
     write(dir.path(), "tls.key", &key);
@@ -124,7 +124,7 @@ async fn handshake_is_tls13_with_x25519mlkem768_only() {
     // The client side of the shared configuration negotiates the hybrid group.
     let tls = channel::client_config(dir.path().join("ca.crt")).unwrap();
     let tcp = TcpStream::connect(&addr).await.unwrap();
-    let name = ServerName::try_from("agent.valence-system.svc").unwrap();
+    let name = ServerName::try_from("agent.epitaxy-system.svc").unwrap();
     let stream = tokio_rustls::TlsConnector::from(Arc::new(tls))
         .connect(name, tcp)
         .await
@@ -167,7 +167,7 @@ async fn handshake_is_tls13_with_x25519mlkem768_only() {
 async fn files_reload_without_restart() {
     let dir = tempfile::tempdir().unwrap();
     let (ca1, ca1_pem) = Ca::new();
-    let (crt, key) = ca1.leaf("agent.valence-system.svc");
+    let (crt, key) = ca1.leaf("agent.epitaxy-system.svc");
     write(dir.path(), "ca.crt", &ca1_pem);
     write(dir.path(), "tls.crt", &crt);
     write(dir.path(), "tls.key", &key);
@@ -184,7 +184,7 @@ async fn files_reload_without_restart() {
 
     // Rotate the CA, the server certificate and the token in place.
     let (ca2, ca2_pem) = Ca::new();
-    let (crt2, key2) = ca2.leaf("agent.valence-system.svc");
+    let (crt2, key2) = ca2.leaf("agent.epitaxy-system.svc");
     write(dir.path(), "ca.crt", &ca2_pem);
     write(dir.path(), "tls.crt", &crt2);
     write(dir.path(), "tls.key", &key2);
@@ -196,6 +196,51 @@ async fn files_reload_without_restart() {
     // An unreadable token fails the call on the client side.
     std::fs::remove_file(&token).unwrap();
     assert!(call(&addr, &ca, &token).await.is_err());
+}
+
+/// A peer that does not answer, as the address of a deleted pod.
+#[tokio::test]
+async fn silent_peer_fails_the_dial_and_ends_open_calls() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ca, ca_pem) = Ca::new();
+    let (crt, key) = ca.leaf("agent.epitaxy-system.svc");
+    write(dir.path(), "ca.crt", &ca_pem);
+    write(dir.path(), "tls.crt", &crt);
+    write(dir.path(), "tls.key", &key);
+    write(dir.path(), "token", "token-1");
+    let tls = Arc::new(channel::client_config(dir.path().join("ca.crt")).unwrap());
+
+    // The proxy forwards one connection until `silent` turns true, and accepts no other one.
+    let (server, _) = serve(dir.path()).await;
+    let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = proxy.local_addr().unwrap().to_string();
+    let (silent, mut stop) = tokio::sync::watch::channel(false);
+    tokio::spawn(async move {
+        let (mut a, _) = proxy.accept().await.unwrap();
+        let mut b = TcpStream::connect(server).await.unwrap();
+        tokio::select! {
+            _ = tokio::io::copy_bidirectional(&mut a, &mut b) => {}
+            _ = stop.wait_for(|s| *s) => {}
+        }
+        std::future::pending::<()>().await;
+        drop((proxy, a, b));
+    });
+    let ch = channel::connect(&addr, "agent.epitaxy-system.svc", tls.clone())
+        .await
+        .unwrap();
+    let mut client = NodeLocalClient::new(ch);
+    let empty = || tokio_stream::iter(Vec::<CanaryOutcome>::new());
+    client.outcomes(empty()).await.unwrap();
+
+    silent.send(true).unwrap();
+    // The paused clock advances to the next timer when no task can run.
+    tokio::time::pause();
+    let limit = std::time::Duration::from_secs(60);
+    let call = tokio::time::timeout(limit, client.outcomes(empty())).await;
+    call.expect("the open call did not end").unwrap_err();
+    let dial = channel::connect(&addr, "agent.epitaxy-system.svc", tls);
+    let dial = tokio::time::timeout(limit, dial).await;
+    dial.expect("the dial did not end").unwrap_err();
 }
 
 /// TokenReview against a real API server. `make test-agent-e2e` creates the kind cluster and sets
@@ -245,9 +290,9 @@ async fn token_review_returns_bound_pod_and_node() {
         resp.status.unwrap().token.unwrap()
     };
 
-    let auth = channel::Authenticator::new(client.clone(), "valence-credential-agent");
+    let auth = channel::Authenticator::new(client.clone(), "epitaxy-credential-agent");
     let bound = auth
-        .review(&token("valence-credential-agent", true).await)
+        .review(&token("epitaxy-credential-agent", true).await)
         .await
         .unwrap();
     assert_eq!(
@@ -263,19 +308,19 @@ async fn token_review_returns_bound_pod_and_node() {
     let mut md = tonic::metadata::MetadataMap::new();
     md.insert(
         "authorization",
-        format!("Bearer {}", token("valence-credential-agent", true).await)
+        format!("Bearer {}", token("epitaxy-credential-agent", true).await)
             .parse()
             .unwrap(),
     );
     assert_eq!(auth.authenticate(&md).await.unwrap().uid, uid);
 
     let err = auth
-        .review(&token("valence-operator", true).await)
+        .review(&token("epitaxy-operator", true).await)
         .await
         .unwrap_err();
     assert_eq!(err.code(), tonic::Code::Unauthenticated, "{err}");
     let err = auth
-        .review(&token("valence-credential-agent", false).await)
+        .review(&token("epitaxy-credential-agent", false).await)
         .await
         .unwrap_err();
     assert_eq!(err.code(), tonic::Code::PermissionDenied, "{err}");
@@ -286,7 +331,7 @@ async fn token_review_returns_bound_pod_and_node() {
     assert_eq!(err.code(), tonic::Code::Unauthenticated);
 
     // A bound token is invalid once its pod is gone.
-    let stale = token("valence-credential-agent", true).await;
+    let stale = token("epitaxy-credential-agent", true).await;
     pods.delete(
         "p",
         &DeleteParams {

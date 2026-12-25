@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Command reference-ca is the Valence reference CA for the alpha certificate features.
+// Command reference-ca is the Epitaxy reference CA for the alpha certificate features.
 // It is test infrastructure.
 //
 //	reference-ca controller   a cert-manager external issuer (ReferenceClusterIssuer)
@@ -12,7 +12,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/isoyuki/valence/test/reference-peers/fixtures"
+	"github.com/isochore/epitaxy/test/reference-peers/fixtures"
 )
 
 func main() {

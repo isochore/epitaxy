@@ -27,10 +27,10 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
-	"github.com/isoyuki/valence/internal/agentsync"
+	"github.com/isochore/epitaxy/internal/agentsync"
 )
 
-const deploymentLabel = "testenv.valence.io/deployment"
+const deploymentLabel = "testenv.epitaxy.isochore.github.io/deployment"
 
 // Controllers plays the controllers that envtest lacks: the Deployment,
 // ReplicaSet and EndpointSlice controllers, Envoy Gateway status, and a cert-manager CA issuer
@@ -78,7 +78,7 @@ func (k *Controllers) deployments(ctx context.Context, ns string) error {
 		want := int(ptr.Deref(d.Spec.Replicas, 1))
 		have := map[string]bool{}
 		for _, p := range pods.Items {
-			idx, _ := strconv.Atoi(p.Labels["testenv.valence.io/index"])
+			idx, _ := strconv.Atoi(p.Labels["testenv.epitaxy.isochore.github.io/index"])
 			if p.Labels[appsv1.DefaultDeploymentUniqueLabelKey] != hash || idx >= want {
 				if err := k.C.Delete(ctx, &p, client.GracePeriodSeconds(0)); client.IgnoreNotFound(err) != nil {
 					return err
@@ -104,10 +104,10 @@ func (k *Controllers) deployments(ctx context.Context, ns string) error {
 			if k.Inject != nil {
 				k.Inject(pod)
 			} else {
-				pod.Annotations["valence.io/injected"] = "1"
+				pod.Annotations["epitaxy.isochore.github.io/injected"] = "1"
 			}
 			pod.Labels[deploymentLabel], pod.Labels[appsv1.DefaultDeploymentUniqueLabelKey] = d.Name, hash
-			pod.Labels["testenv.valence.io/index"] = strconv.Itoa(n)
+			pod.Labels["testenv.epitaxy.isochore.github.io/index"] = strconv.Itoa(n)
 			pod.Spec.NodeName = k.Nodes[n%len(k.Nodes)]
 			if err := k.C.Create(ctx, pod); client.IgnoreAlreadyExists(err) != nil {
 				return err

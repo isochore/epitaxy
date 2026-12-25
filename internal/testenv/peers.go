@@ -17,6 +17,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -24,8 +25,8 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/certwatcher"
 
-	"github.com/isoyuki/valence/internal/channel"
-	agilityv1 "github.com/isoyuki/valence/proto/valence/agility/v1"
+	"github.com/isochore/epitaxy/internal/channel"
+	agilityv1 "github.com/isochore/epitaxy/proto/epitaxy/agility/v1"
 )
 
 // FreeAddr returns a free loopback TCP address.
@@ -67,7 +68,9 @@ func StartEngineOn(tlsDir, addr string) (*Engine, error) {
 		return nil, err
 	}
 	e := &Engine{Addr: l.Addr().String(), streams: map[types.NamespacedName][]chan *agilityv1.CohortSlice{}}
-	e.srv = grpc.NewServer(grpc.Creds(credentials.NewTLS(channel.ServerTLS(w))))
+	// The engine has no limit on pings; the default limit of grpc-go closes the connection of the operator.
+	e.srv = grpc.NewServer(grpc.Creds(credentials.NewTLS(channel.ServerTLS(w))),
+		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: 10 * time.Second}))
 	agilityv1.RegisterCohortFeedServer(e.srv, e)
 	go func() { _ = e.srv.Serve(l) }()
 	return e, nil
@@ -331,17 +334,24 @@ func (a *Agent) Err() error {
 	return a.err
 }
 
-// Trip trips the fence of the policy at its current generation and reports it.
-func (a *Agent) Trip(key types.NamespacedName) (uint64, error) {
+// TripFence trips the fence of the policy at its current generation. The report stays on the node.
+func (a *Agent) TripFence(key types.NamespacedName) (uint64, error) {
 	a.mu.Lock()
+	defer a.mu.Unlock()
 	f := a.fences[key]
 	if f == nil || f.Generation == 0 {
-		a.mu.Unlock()
 		return 0, errors.New("no fence to trip")
 	}
 	f.Tripped = f.Generation
-	gen := f.Generation
-	a.mu.Unlock()
+	return f.Generation, nil
+}
+
+// Trip trips the fence of the policy at its current generation and reports it.
+func (a *Agent) Trip(key types.NamespacedName) (uint64, error) {
+	gen, err := a.TripFence(key)
+	if err != nil {
+		return 0, err
+	}
 	return gen, a.send(&agilityv1.AgentMessage{Msg: &agilityv1.AgentMessage_FuseTripped{FuseTripped: &agilityv1.FuseTripped{
 		PolicyUid: a.policyUID(key), PolicyNamespace: key.Namespace, PolicyName: key.Name, Generation: gen, DistinctFailedPrefixes: 8, Failures: 40, Attempts: 100,
 	}}})

@@ -8,7 +8,7 @@ Do not write a second test for a behaviour in these tables. Extend the test that
 
 ## Interoperability
 
-`make interop` measures each cell with a real handshake and checks what the two peers and `valence-probe` report.
+`make interop` measures each cell with a real handshake and checks what the two peers and `epitaxy-probe` report.
 `test/interop-matrix/support.json` holds the expected result of each cell.
 
 | Behaviour | Test | Command |
@@ -65,7 +65,7 @@ Do not write a second test for a behaviour in these tables. Extend the test that
 | Rollbacks of a healthy canary | `TestFalseTrips` | `make faults FAULT=attacks:TestFalseTrips` |
 | Expiry of the moving average in an enforced stage | `TestEvaluate` in `internal/breaker` | `make test` |
 | A trip in each stage | `TestBreakerTripsInEveryStage` | `make test` |
-| Stale directive after a trip, and equal generation with a different digest | `trip_binds_to_its_evidence_and_needs_the_exact_acknowledgement`, `equal_generation_is_idempotent_only_with_equal_digest`, `TestDirectivesAndFences` | `make test` |
+| Stale directive after a trip, and equal generation with a different digest | `trip_binds_to_its_evidence_and_needs_an_acknowledgement_that_covers_it`, `equal_generation_is_idempotent_only_with_equal_digest`, `TestDirectivesAndFences` | `make test` |
 | Agent restart with a persisted trip | `restart_restores_a_persisted_trip`; with tmpfs volumes, `sds_fence_fuse_and_restart` | `make test`, `make test-agent-root` |
 | A classical client against a strict server: reset within 3 s, no application byte | `guard/strict_server`; with a policy, `kernel_guard` | `make test-bpf`, `make test-probe` |
 | Expired sunset rules against each protected namespace | `TestLockout` | `make test` |
@@ -79,17 +79,24 @@ Do not write a second test for a behaviour in these tables. Extend the test that
 | :--- | :--- | :--- |
 | Workloads without a policy appear in the summaries and in the verified `LiveCBOM` documents, for TLS, QUIC and SSH | `inventory` | `make e2e E2E_RUN=inventory` |
 | cosign accepts a published CBOM | `inventory` | `make e2e E2E_RUN=inventory` |
-| A Gateway listener goes through each stage with its real clients, and Envoy rejects a classical client at enforcement | `downstream` | `make e2e E2E_RUN=downstream` |
+| Two listeners on one port go through each stage with their real clients, and Envoy rejects a classical client at enforcement | `downstream` | `make e2e E2E_RUN=downstream` |
+| Listeners keep their certificate during the migration, and then take it from the agent | `kept-listeners` | `make e2e E2E_RUN=kept-listeners` |
+| Native pods keep their certificate during the migration | `kept-pods` | `make e2e E2E_RUN=kept-pods` |
 | The backend of a gateway moves to hybrid groups by route weight | `upstream` | `make e2e E2E_RUN=upstream` |
 | Native pods go from classical TLS to hybrid groups and ML-DSA certificates | `replica` | `make e2e E2E_RUN=replica` |
 | Pods with keys from the kubelet; the kernel guard stops a classical client | `pod-certificates` | `make e2e E2E_RUN=pod-certificates` |
 | Clients reject the canary: the local fuse trips, then the breaker, and the policy waits for the acknowledgement | `failing-canary` | `make e2e E2E_RUN=failing-canary` |
 | A sunset rule past its date denies a new use, and the break-glass group passes | `sunset` | `make e2e E2E_RUN=sunset` |
 | The namespaces that keep the cluster running work with a stopped operator and with expired rules | `lockout` | `make e2e E2E_RUN=lockout` |
+| A new proxy waits for its certificate while the operator is away | `operator-outage` | `make e2e E2E_RUN=operator-outage` |
 | The leaders and the node pods stop during a canary | `failover` | `make e2e E2E_RUN=failover` |
+| With `operator.namespaces`, a rollout ends in a listed namespace, and the operator changes nothing in another one | `namespaces` | `make e2e E2E_RUN=namespaces` |
 | `helm upgrade` during a canary | `upgrade` | `make e2e E2E_RUN=upgrade` |
-| `helm uninstall` leaves nothing that answers for a deleted Service, and a new install adopts the CRDs | `uninstall` | `make e2e E2E_RUN=uninstall` |
+| `helm uninstall` leaves nothing that answers for a deleted Service and no eBPF program on a node, and a new install adopts the CRDs | `uninstall` | `make e2e E2E_RUN=uninstall` |
 | Istio Ambient carries the traffic of a workload | `ambient` | `make e2e E2E_RUN=ambient` |
+| `inventoryOnly=true` on the oldest Kubernetes, without cert-manager and without a registry: the summary names the classical caller, a policy is refused, and the renewal of the certificate and a new leader keep the caller | `TestInventoryOnly` | `make test-inventory-kind` |
+| A node without a probe is in the summary, and restarts the time without a classical caller | `TestInventoryOnly` | `make test-inventory-kind` |
+| The change from `inventoryOnly=true` to the full installation | `TestInventoryOnly` | `make test-inventory-kind` |
 
 ## Performance
 

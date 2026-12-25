@@ -19,6 +19,8 @@ import (
 	"strings"
 	"time"
 
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -60,6 +62,15 @@ func ClientTLS(caFile, serverName string) (*tls.Config, error) {
 	c := baseTLS()
 	c.RootCAs, c.ServerName = pool, serverName
 	return c, nil
+}
+
+// RedialEngine bounds the time between two connection attempts. Only the leader of
+// epitaxy-cbom-engine listens, so an attempt through the Service can reach a replica that refuses
+// it. The default backoff of gRPC grows to 2 minutes, and the client misses the leader for that long.
+func RedialEngine() grpc.DialOption {
+	b := backoff.DefaultConfig
+	b.MaxDelay = time.Second
+	return grpc.WithConnectParams(grpc.ConnectParams{Backoff: b, MinConnectTimeout: 5 * time.Second})
 }
 
 // TokenFile sends the projected token in path as a bearer token on every RPC.

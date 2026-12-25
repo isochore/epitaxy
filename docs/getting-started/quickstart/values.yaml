@@ -3,8 +3,8 @@
 # a real cluster.
 clusterName: quickstart
 cbom:
-  ociRepository: registry.registry.svc:5000/valence
-  registryCAConfigMap: valence-cbom-registry-ca
+  ociRepository: registry.registry.svc:5000/epitaxy
+  registryCAConfigMap: epitaxy-cbom-registry-ca
   debounce: 10s
 engine:
-  extraArgs: [--summary-interval=5s, --summary-window=1m, --api-discovery-interval=10s]
+  extraArgs: [--summary-interval=5s, --summary-window=1m, --evidence-period=1m, --api-discovery-interval=10s]

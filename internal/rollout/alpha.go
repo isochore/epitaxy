@@ -12,16 +12,18 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/isoyuki/valence/api/registry"
-	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
-	"github.com/isoyuki/valence/internal/tai"
+	"github.com/isochore/epitaxy/api/registry"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/tai"
 )
 
 const (
@@ -50,8 +52,11 @@ func needsCredentialList(p *v1alpha1.CryptoMigrationPolicy) bool {
 
 // credentialDelivery fails when no released component between the issuer and
 // the TLS server of the policy can carry the credential of the strategy.
-func credentialDelivery(p *v1alpha1.CryptoMigrationPolicy) check {
+func credentialDelivery(p *v1alpha1.CryptoMigrationPolicy, t *target) check {
 	prof := p.Spec.TargetProfile
+	if p.Spec.CredentialBindings.DeliveryMode == ExistingCertificate && p.Spec.RolloutStrategy.ExecutionMode == Downstream {
+		return telemetryVolume(p, t)
+	}
 	composite := prof.CertificateStrategy == compositeStrategy
 	if !composite && !needsCredentialList(p) {
 		return notApplicable()
@@ -70,6 +75,28 @@ func credentialDelivery(p *v1alpha1.CryptoMigrationPolicy) check {
 		return unsupported("AgentKeyUnsupported", "the credential agent cannot generate a "+prof.TargetSignatureAlgorithm+" key; use a composite with ECDSA P-256, P-384, P-521 or Ed25519")
 	}
 	return pass("the credential agent delivers " + what + "; no released TLS library uses it, so the workload and its callers need an experimental one")
+}
+
+// telemetryVolume finds the Envoy pods that cannot send their access log. An sds volume waits for a
+// certificate that no issuer signs, so the agent would never acknowledge a stage.
+func telemetryVolume(p *v1alpha1.CryptoMigrationPolicy, t *target) check {
+	var missing []string
+	for i := range t.pods {
+		if !slices.ContainsFunc(t.pods[i].Spec.Volumes, func(v corev1.Volume) bool {
+			return v.CSI != nil && v.CSI.Driver == CSIDriver && v.CSI.VolumeAttributes["mode"] == "telemetry" &&
+				v.CSI.VolumeAttributes["policy"] == p.Namespace+"/"+p.Name
+		}) {
+			missing = append(missing, t.pods[i].Name)
+		}
+	}
+	switch {
+	case len(t.pods) == 0:
+		return unknown("NoPods", "the Gateway has no Envoy pod")
+	case len(missing) > 0:
+		return fail("TelemetryVolumeMissing", "these Envoy pods have no "+CSIDriver+" volume with mode telemetry and policy "+p.Namespace+"/"+p.Name+
+			": "+strings.Join(missing, ", ")+"; set the volume in the EnvoyProxy, and restart the pods")
+	}
+	return pass("each Envoy pod gets its telemetry client certificate, and the listeners keep their own certificates")
 }
 
 // agentComposite reports whether the agent generates composite keys with this traditional component.

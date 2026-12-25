@@ -175,12 +175,12 @@ async fn sds_fence_fuse_and_restart() {
         std::fs::metadata(&sock).unwrap().permissions().mode() & 0o777,
         0o666
     );
-    let res = |s: &str| format!("valence/{NS}/{POLICY}/{s}");
+    let res = |s: &str| format!("epitaxy/{NS}/{POLICY}/{s}");
     let mut canary = SdsWatch::open(&sock, &res("canary")).await;
     let mut baseline = SdsWatch::open(&sock, &res("baseline")).await;
     assert_eq!(leaf_alg(&chain(&canary.next().await)), EC_PUBLIC_KEY);
     assert_eq!(leaf_alg(&chain(&baseline.next().await)), EC_PUBLIC_KEY);
-    for name in [res("stek"), res("trust"), "valence/telemetry-client".into()] {
+    for name in [res("stek"), res("trust"), "epitaxy/telemetry-client".into()] {
         assert_eq!(SdsWatch::open(&sock, &name).await.next().await.name, name);
     }
 
@@ -353,6 +353,10 @@ async fn files_volume_layout_rotation_and_operator_outage() {
     let Msg::FuseTripped(_) = op.recv().await else {
         panic!("expected FuseTripped")
     };
+    // The report does not wait for the files.
+    v.ready(&[CredentialSlot::Classical].into(), Duration::from_secs(5))
+        .await
+        .unwrap();
     assert_eq!(leaf_alg(&read(t.join("tls.crt"))), EC_PUBLIC_KEY);
 
     // Renewal at two thirds of the lifetime: a 3 s certificate renews after 2 s.
@@ -448,6 +452,34 @@ async fn credential_reload_evidence() {
         .unwrap();
     assert!(r.rotated_at.is_some());
     assert_eq!(r.opened_at, None);
+
+    // The pod holds a lease on each file that it opened during the check. The agent must not wait
+    // for these leases when it reads the events.
+    let (done, released) = std::sync::mpsc::channel::<()>();
+    let pod = std::thread::spawn({
+        let dir = b.target.clone();
+        move || {
+            let open = |i| {
+                std::thread::sleep(Duration::from_millis(2));
+                let f = std::fs::File::create(dir.join(format!("leased-{i}"))).unwrap();
+                lease(&f).unwrap();
+                f
+            };
+            let _held: Vec<_> = (0..150).map(open).collect();
+            let _ = released.recv_timeout(Duration::from_secs(15));
+        }
+    });
+    let started = Instant::now();
+    credential_agent::reload::watch(&node.agent, &v, Duration::from_secs(2))
+        .await
+        .unwrap();
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "the check waited for a lease: {:?}",
+        started.elapsed()
+    );
+    drop(done);
+    pod.join().unwrap();
     node.agent.unpublish(&b.volume_id, &b.target).await.unwrap();
     node.kill().await;
 }
@@ -603,4 +635,345 @@ fn node_generation(agent: &Agent) -> u64 {
         .iter()
         .find(|f| f.policy_name == POLICY)
         .map_or(0, |f| f.generation)
+}
+
+/// A policy that keeps the certificate of its user sends no SDS plan. Its Envoy pods get only the
+/// telemetry client certificate, and the volumes of other modes keep their classical certificate.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "mounts tmpfs: run as root on Linux"]
+async fn directives_without_an_sds_plan() {
+    let dir = tempfile::tempdir().unwrap();
+    let op = FakeOperator::start(dir.path(), "127.0.0.1:0").await;
+    let node = Node::start(dir.path(), &op, Duration::from_secs(2)).await;
+    op.wait_hellos(1).await;
+    let kept = |generation| StageDirective {
+        sds_plan: None,
+        stek_ring: None,
+        ..directive(generation, CredentialSlot::Classical)
+    };
+    let pods = |n: std::ops::RangeInclusive<u8>| {
+        n.map(|n| binding(n, TrafficCohort::Unspecified))
+            .collect::<Vec<_>>()
+    };
+    let res = |s: &str| format!("epitaxy/{NS}/{POLICY}/{s}");
+    let only_telemetry = |op: &FakeOperator| {
+        let issued = op.issued();
+        !issued.is_empty()
+            && issued
+                .iter()
+                .all(|r| r.slot() == CredentialSlot::TelemetryClient)
+    };
+
+    op.bindings(NS, POLICY, pods(1..=2)).await;
+    let a = spec(dir.path(), 1, Mode::Telemetry, None);
+    node.agent.publish(a.clone()).await.unwrap();
+    let sock = a.target.join("sds.sock");
+    assert_eq!(result(&op.directive(kept(1)).await), StageResult::Applied);
+    SdsWatch::open(&sock, "epitaxy/telemetry-client")
+        .await
+        .next()
+        .await;
+    assert!(only_telemetry(&op));
+
+    // A rollback does not wait for the certificate of the access log.
+    op.set_issuing(false);
+    let b = spec(dir.path(), 2, Mode::Telemetry, None);
+    node.agent.publish(b.clone()).await.unwrap();
+    let ack = op.directive(kept(2)).await;
+    assert_eq!(result(&ack), StageResult::Applied, "{}", ack.detail);
+
+    // After a restart, the volume record still says that the pod needs no classical certificate.
+    node.kill().await;
+    op.disconnect();
+    op.set_issuing(true);
+    let node = Node::start(dir.path(), &op, Duration::from_secs(2)).await;
+    op.wait_hellos(2).await;
+    op.bindings(NS, POLICY, pods(1..=2)).await;
+    SdsWatch::open(&sock, "epitaxy/telemetry-client")
+        .await
+        .next()
+        .await;
+    assert!(only_telemetry(&op));
+
+    // The policy moves to a delivery mode with an issuer: the same volume then serves the certificate.
+    op.bindings(NS, POLICY, pods(1..=3)).await;
+    let c = spec(dir.path(), 3, Mode::Sds, None);
+    node.agent.publish(c.clone()).await.unwrap();
+    let ack = op.directive(directive(3, CredentialSlot::Classical)).await;
+    assert_eq!(result(&ack), StageResult::Applied, "{}", ack.detail);
+    SdsWatch::open(&sock, &res("canary")).await.next().await;
+
+    // A directive without a plan removes no certificate that a volume serves.
+    assert_eq!(result(&op.directive(kept(4)).await), StageResult::Applied);
+    for r in ["baseline", "canary"] {
+        SdsWatch::open(&c.target.join("sds.sock"), &res(r))
+            .await
+            .next()
+            .await;
+    }
+
+    // The volumes of the other modes still hold back the acknowledgement until they have one.
+    op.set_issuing(false);
+    let (d, e) = (
+        spec(dir.path(), 4, Mode::Sds, None),
+        spec(dir.path(), 5, Mode::Files, None),
+    );
+    op.bindings(NS, POLICY, pods(1..=4)).await;
+    node.agent.publish(d.clone()).await.unwrap();
+    assert_eq!(
+        result(&op.directive(kept(5)).await),
+        StageResult::ApplyFailed
+    );
+    node.agent.unpublish(&d.volume_id, &d.target).await.unwrap();
+    op.bindings(NS, POLICY, pods(1..=5)).await;
+    node.agent.publish(e.clone()).await.unwrap_err();
+    assert_eq!(
+        result(&op.directive(kept(5)).await),
+        StageResult::ApplyFailed
+    );
+
+    for s in [&a, &b, &c, &e] {
+        node.agent.unpublish(&s.volume_id, &s.target).await.unwrap();
+    }
+    node.kill().await;
+}
+
+/// The kernel sends SIGIO to the holder when another process needs the file, and SIGIO ends a
+/// process by default.
+fn ignore_sigio() {
+    use nix::libc;
+    // SAFETY: `SIG_IGN` runs no handler.
+    #[allow(unsafe_code)]
+    unsafe {
+        libc::signal(libc::SIGIO, libc::SIG_IGN)
+    };
+}
+
+/// A write lease: an open by another process waits until the holder closes its descriptor.
+fn lease(f: &std::fs::File) -> std::io::Result<()> {
+    use nix::libc;
+    use std::os::fd::AsRawFd;
+    ignore_sigio();
+    // SAFETY: `f` is open, and F_SETLEASE takes an integer.
+    #[allow(unsafe_code)]
+    let r = unsafe { libc::fcntl(f.as_raw_fd(), libc::F_SETLEASE, libc::F_WRLCK) };
+    nix::errno::Errno::result(r).map(drop).map_err(Into::into)
+}
+
+/// A read delegation: a change in the directory waits until the holder closes its descriptor.
+/// `None` on a kernel before 6.19.
+fn delegate(dir: &Path) -> Option<std::fs::File> {
+    use nix::libc;
+    use std::os::fd::AsRawFd;
+    #[repr(C)]
+    struct Delegation {
+        flags: u32,
+        kind: u16,
+        pad: u16,
+    }
+    const F_SETDELEG: i32 = 1024 + 16;
+    ignore_sigio();
+    let f = std::fs::File::open(dir).unwrap();
+    let d = Delegation {
+        flags: 0,
+        kind: libc::F_RDLCK as u16,
+        pad: 0,
+    };
+    // SAFETY: `f` is open, and `d` has the layout of `struct delegation`.
+    #[allow(unsafe_code)]
+    let r = unsafe { libc::fcntl(f.as_raw_fd(), F_SETDELEG, &raw const d) };
+    match nix::errno::Errno::result(r) {
+        Ok(_) => Some(f),
+        Err(nix::errno::Errno::EINVAL) => None,
+        Err(e) => panic!("F_SETDELEG: {e}"),
+    }
+}
+
+/// The author of a pod chooses the policy in the volume. Only a binding from the operator gives the
+/// pod the ticket keys of that policy.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "mounts tmpfs: run as root on Linux"]
+async fn ticket_keys_need_a_binding() {
+    let dir = tempfile::tempdir().unwrap();
+    let op = FakeOperator::start(dir.path(), "127.0.0.1:0").await;
+    let node = Node::start(dir.path(), &op, Duration::from_secs(20)).await;
+    op.wait_hellos(1).await;
+    let names = ["stek", "stek-canary"].map(|s| format!("epitaxy/{NS}/{POLICY}/{s}"));
+    let nothing = async |w: &mut SdsWatch| {
+        let r = tokio::time::timeout(Duration::from_millis(500), w.next()).await;
+        assert!(
+            r.is_err(),
+            "a pod without a binding got {}",
+            r.unwrap().name
+        );
+    };
+    let with_ring = |generation, key: u8| {
+        let mut d = directive(generation, CredentialSlot::Classical);
+        d.stek_ring = Some(EpochStekRing {
+            active: Some(StekKey {
+                epoch: u64::from(key),
+                key: vec![key; 80],
+            }),
+            ..Default::default()
+        });
+        d
+    };
+    let apply = async |d: StageDirective, want: StageResult| {
+        let ack = op.directive(d).await;
+        assert_eq!(result(&ack), want, "{}", ack.detail);
+    };
+
+    // Directive and volume before the binding. The policy has a binding for another pod only.
+    apply(with_ring(1, 1), StageResult::Applied).await;
+    let other = vec![binding(2, TrafficCohort::Unspecified)];
+    op.bindings(NS, POLICY, other.clone()).await;
+    let a = spec(dir.path(), 1, Mode::Sds, None);
+    node.agent.publish(a.clone()).await.unwrap();
+    let sock = a.target.join("sds.sock");
+    let mut watches = Vec::new();
+    for n in &names {
+        let mut w = SdsWatch::open(&sock, n).await;
+        nothing(&mut w).await;
+        watches.push(w);
+    }
+    apply(with_ring(2, 2), StageResult::Applied).await;
+    node.agent.tick();
+    for w in &mut watches {
+        nothing(w).await;
+    }
+
+    // The open streams get the keys as soon as the binding arrives.
+    let both = vec![
+        binding(1, TrafficCohort::Unspecified),
+        binding(2, TrafficCohort::Unspecified),
+    ];
+    op.bindings(NS, POLICY, both.clone()).await;
+    let mut served = Vec::new();
+    for w in &mut watches {
+        served.push(w.next().await);
+    }
+    assert_eq!(ticket_keys(&served[0]), [vec![2; 80]]);
+
+    // A pod that loses its binding gets no new keys. It keeps the last ones, also on a new stream.
+    op.bindings(NS, POLICY, other).await;
+    apply(with_ring(3, 3), StageResult::Applied).await;
+    node.agent.tick();
+    for ((w, n), old) in watches.iter_mut().zip(&names).zip(&served) {
+        nothing(w).await;
+        assert_eq!(&SdsWatch::open(&sock, n).await.next().await, old);
+    }
+    op.bindings(NS, POLICY, both.clone()).await;
+    assert_eq!(ticket_keys(&watches[0].next().await), [vec![3; 80]]);
+
+    // After a restart, the directive alone gives no keys either.
+    node.kill().await;
+    op.disconnect();
+    let node = Node::start(dir.path(), &op, Duration::from_secs(20)).await;
+    op.wait_hellos(2).await;
+    apply(with_ring(3, 3), StageResult::Idempotent).await;
+    let mut w = SdsWatch::open(&sock, &names[0]).await;
+    nothing(&mut w).await;
+    op.bindings(NS, POLICY, both).await;
+    assert_eq!(ticket_keys(&w.next().await), [vec![3; 80]]);
+
+    node.agent.unpublish(&a.volume_id, &a.target).await.unwrap();
+    node.kill().await;
+}
+
+/// A pod does what it can to block the agent in its volume. The other policies of the node, and a
+/// restart of the agent, must not wait.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "mounts tmpfs: run as root on Linux"]
+async fn a_hostile_volume_does_not_stop_the_agent() {
+    const SOON: Duration = Duration::from_secs(10);
+    let dir = tempfile::tempdir().unwrap();
+    let op = FakeOperator::start(dir.path(), "127.0.0.1:0").await;
+    let node = Node::start(dir.path(), &op, Duration::from_secs(5)).await;
+    op.wait_hellos(1).await;
+    let own = vec![
+        binding(1, TrafficCohort::Baseline),
+        binding(2, TrafficCohort::Baseline),
+    ];
+    let hostile = |n, mode| VolumeSpec {
+        policy: PolicyKey::new("attacker", "own").unwrap(),
+        ..spec(dir.path(), n, mode, None)
+    };
+    let (files, sds) = (hostile(1, Mode::Files), hostile(2, Mode::Sds));
+    op.bindings("attacker", "own", own.clone()).await;
+    node.agent.publish(files.clone()).await.unwrap();
+    node.agent.publish(sds.clone()).await.unwrap();
+    let others = async |generation, want: StageResult| {
+        let d = directive(generation, CredentialSlot::Classical);
+        let ack = tokio::time::timeout(SOON, op.directive(d))
+            .await
+            .expect("another policy waits for the hostile volume");
+        assert_eq!(result(&ack), want, "{}", ack.detail);
+    };
+    others(1, StageResult::Applied).await;
+
+    let crt = files.target.join("..data/tls.crt");
+    std::fs::remove_file(&crt).unwrap();
+    nix::unistd::mkfifo(&crt, nix::sys::stat::Mode::from_bits_truncate(0o444)).unwrap();
+    op.bindings("attacker", "own", own.clone()).await;
+    node.agent.tick();
+    others(2, StageResult::Applied).await;
+    let v = node.agent.volume(&files.volume_id).unwrap();
+    node.agent
+        .rotate(&v, CredentialSlot::Classical)
+        .await
+        .unwrap();
+    assert_eq!(leaf_alg(&read(crt.clone())), EC_PUBLIC_KEY);
+
+    let Some(held) = delegate(&files.target) else {
+        println!("this kernel has no F_SETDELEG");
+        for s in [&files, &sds] {
+            node.agent.unpublish(&s.volume_id, &s.target).await.unwrap();
+        }
+        return node.kill().await;
+    };
+    let before = read(crt.clone());
+    let e = node
+        .agent
+        .rotate(&v, CredentialSlot::Classical)
+        .await
+        .unwrap_err();
+    assert_eq!(read(crt.clone()), before, "{e}");
+    op.bindings("attacker", "own", own.clone()).await;
+    node.agent.tick();
+    others(3, StageResult::Applied).await;
+    drop(held);
+    v.ready(&[CredentialSlot::Classical].into(), SOON)
+        .await
+        .unwrap();
+    assert_ne!(read(crt), before);
+
+    // A restart binds the sockets again.
+    node.kill().await;
+    op.disconnect();
+    let held = delegate(&sds.target).unwrap();
+    let started = Instant::now();
+    let node = Node::start(dir.path(), &op, Duration::from_secs(5)).await;
+    op.wait_hellos(2).await;
+    others(3, StageResult::Idempotent).await;
+    assert!(started.elapsed() < SOON, "{:?}", started.elapsed());
+    drop(held);
+    op.bindings("attacker", "own", own).await;
+    let vol = std::fs::File::open(&sds.target).unwrap();
+    let connected = async {
+        use std::os::fd::AsRawFd;
+        let short = format!("/proc/self/fd/{}/sds.sock", vol.as_raw_fd());
+        while tokio::net::UnixStream::connect(&short).await.is_err() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    tokio::time::timeout(SOON, connected)
+        .await
+        .expect("the socket is back");
+    drop(vol);
+
+    for s in [&files, &sds] {
+        node.agent.unpublish(&s.volume_id, &s.target).await.unwrap();
+        assert!(!mounted(&s.target));
+    }
+    node.kill().await;
 }

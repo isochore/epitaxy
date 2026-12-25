@@ -26,12 +26,12 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/isoyuki/valence/internal/operator"
+	"github.com/isochore/epitaxy/internal/operator"
 )
 
 const (
-	system    = "valence-system"
-	chart     = "../../charts/valence"
+	system    = "epitaxy-system"
+	chart     = "../../charts/epitaxy"
 	envoyGW   = "v1.10.1"
 	imageVals = "../../bin/e2e-images.yaml"
 )
@@ -89,7 +89,7 @@ func (c *cluster) deleteNamespace(t *testing.T) {
 	if _, err := c.try("get", "namespace", c.ns); err != nil {
 		return
 	}
-	if _, err := c.try("get", "crd", "cryptomigrationpolicies.valence.io"); err == nil {
+	if _, err := c.try("get", "crd", "cryptomigrationpolicies.epitaxy.isochore.github.io"); err == nil {
 		c.kubectl(t, "delete", "cryptomigrationpolicies", "--all", "-n", c.ns, "--timeout=120s")
 	}
 	c.kubectl(t, "delete", "namespace", c.ns, "--timeout=180s")
@@ -181,6 +181,29 @@ func (c *cluster) rolledOut(t *testing.T, ns string, workloads ...string) {
 	}
 }
 
+// probePins compares the nodes that hold the pinned programs of the probe with all nodes or none.
+// Only the nodes of kind have a shell for the test.
+func (c *cluster) probePins(t *testing.T, want bool) {
+	t.Helper()
+	var nodes corev1.NodeList
+	if err := c.List(context.Background(), &nodes); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range nodes.Items {
+		if !strings.HasPrefix(n.Spec.ProviderID, "kind://") {
+			t.Log("not a kind cluster: the pins of the probe are not examined")
+			return
+		}
+		out, err := run(nil, "docker", "exec", n.Name, "find", "/sys/fs/bpf", "-path", "*/epitaxy/links/*")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := out != ""; got != want {
+			t.Errorf("node %s has pinned links of the probe: %t, want %t\n%s", n.Name, got, want, out)
+		}
+	}
+}
+
 func eventually(t *testing.T, timeout time.Duration, what string, cond func() error) {
 	t.Helper()
 	var err error
@@ -192,7 +215,7 @@ func eventually(t *testing.T, timeout time.Duration, what string, cond func() er
 	t.Fatalf("%s: not within %s: %v", what, timeout, err)
 }
 
-// install installs the prerequisites of a user and Valence through its chart. A second run changes
+// install installs the prerequisites of a user and Epitaxy through its chart. A second run changes
 // only what differs.
 func (c *cluster) install(t *testing.T) {
 	t.Helper()
@@ -207,23 +230,21 @@ func (c *cluster) install(t *testing.T) {
 	c.credentials(t)
 	t.Logf("prerequisites took %s", time.Since(start).Round(time.Second))
 	start = time.Now()
-	c.valence(t)
-	t.Logf("helm upgrade --install valence took %s", time.Since(start).Round(time.Second))
-	c.kubectl(t, "wait", "--for=create", "apiservice/v1alpha1.agility.valence.io", "--timeout=180s")
-	c.kubectl(t, "wait", "--for=condition=Available", "apiservice/v1alpha1.agility.valence.io", "--timeout=180s")
-	c.kubectl(t, "wait", "--for=create", "mutatingwebhookconfiguration/valence-pods", "--timeout=60s")
+	c.epitaxy(t)
+	t.Logf("helm upgrade --install epitaxy took %s", time.Since(start).Round(time.Second))
+	c.kubectl(t, "wait", "--for=condition=Available", "apiservice/v1alpha1.agility.epitaxy.isochore.github.io", "--timeout=180s")
 }
 
-// valence installs or upgrades the chart.
-func (c *cluster) valence(t *testing.T, args ...string) {
+// epitaxy installs or upgrades the chart.
+func (c *cluster) epitaxy(t *testing.T, args ...string) {
 	t.Helper()
-	c.valenceFrom(t, chart, args...)
+	c.epitaxyFrom(t, chart, args...)
 }
 
-func (c *cluster) valenceFrom(t *testing.T, chart string, args ...string) {
+func (c *cluster) epitaxyFrom(t *testing.T, chart string, args ...string) {
 	t.Helper()
 	helm(t, append([]string{
-		"upgrade", "--install", "valence", chart, "--namespace", system, "--create-namespace", "--wait", "--timeout", "10m",
+		"upgrade", "--install", "epitaxy", chart, "--namespace", system, "--create-namespace", "--wait", "--timeout", "10m",
 		"--values", imageVals, "--values", "testdata/values.yaml",
 	}, args...)...)
 }
@@ -231,7 +252,7 @@ func (c *cluster) valenceFrom(t *testing.T, chart string, args ...string) {
 // credentials creates the Secrets and the ConfigMap of the private registry.
 func (c *cluster) credentials(t *testing.T) {
 	t.Helper()
-	const host, user = "registry.valence-e2e.svc:5000", "valence"
+	const host, user = "registry.epitaxy-e2e.svc:5000", "epitaxy"
 	apply := func(ns string, args ...string) {
 		t.Helper()
 		out := c.kubectl(t, append([]string{"create", "--dry-run=client", "-o", "yaml", "-n", ns}, args...)...)
@@ -242,14 +263,14 @@ func (c *cluster) credentials(t *testing.T) {
 	if _, err := c.try("get", "namespace", system); err != nil {
 		c.kubectl(t, "create", "namespace", system)
 	}
-	if _, err := c.try("get", "secret", "-n", system, "valence-cbom-registry-pull"); err != nil {
+	if _, err := c.try("get", "secret", "-n", system, "epitaxy-cbom-registry-pull"); err != nil {
 		password := rand.Text()
 		hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 		if err != nil {
 			t.Fatal(err)
 		}
-		apply("valence-e2e", "secret", "generic", "registry-htpasswd", "--from-literal=htpasswd="+user+":"+string(hash))
-		for _, s := range []string{"valence-cbom-registry", "valence-cbom-registry-pull"} {
+		apply("epitaxy-e2e", "secret", "generic", "registry-htpasswd", "--from-literal=htpasswd="+user+":"+string(hash))
+		for _, s := range []string{"epitaxy-cbom-registry", "epitaxy-cbom-registry-pull"} {
 			apply(system, "secret", "docker-registry", s, "--docker-server="+host, "--docker-username="+user, "--docker-password="+password)
 		}
 	}
@@ -258,10 +279,10 @@ func (c *cluster) credentials(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		apply(system, "configmap", "valence-cbom-registry-ca", "--from-literal=ca.crt="+ca)
+		apply(system, "configmap", "epitaxy-cbom-registry-ca", "--from-literal=ca.crt="+ca)
 		return nil
 	})
-	c.rolledOut(t, "valence-e2e", "deployment/registry")
+	c.rolledOut(t, "epitaxy-e2e", "deployment/registry")
 }
 
 // collect writes the state of the installation and of the scenario into one directory.
@@ -287,7 +308,7 @@ func (c *cluster) collect(t *testing.T) {
 	save("nodes.txt", "get", "nodes", "-o", "wide")
 	save("pods.txt", "get", "pods", "-A", "-o", "wide")
 	save("events.txt", "get", "events", "-A", "--sort-by=.metadata.creationTimestamp")
-	save("valence.yaml", "get", "cryptomigrationpolicies,workloadcryptosummaries,cryptosunsetrules", "-A", "-o", "yaml")
+	save("epitaxy.yaml", "get", "cryptomigrationpolicies,workloadcryptosummaries,cryptosunsetrules", "-A", "-o", "yaml")
 	save("livecboms.yaml", "get", "livecboms", "-n", c.ns, "-o", "yaml")
 	save("workloads.yaml", "get", "all,certificaterequests,envoypatchpolicies,gateways,httproutes", "-n", c.ns, "-o", "yaml")
 	save("admission.yaml", "get", "mutatingwebhookconfigurations,validatingwebhookconfigurations,apiservices", "-o", "yaml")

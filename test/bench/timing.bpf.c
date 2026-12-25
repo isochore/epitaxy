@@ -77,7 +77,7 @@ int BPF_PROG(stop_skb, struct sk_buff *skb, int ret)
 
 /* The cost of the measurement itself. */
 SEC("cgroup_skb/ingress")
-int valence_nothing(struct __sk_buff *skb)
+int epitaxy_nothing(struct __sk_buff *skb)
 {
 	return 1;
 }

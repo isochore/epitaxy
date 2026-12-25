@@ -30,15 +30,15 @@ use crate::metrics;
 use crate::model::{AccessLog, PodInfo, Secs, group_codepoint, is_pq};
 use crate::slices::policy_namespace;
 
-pub const AUDIENCE: &str = "valence-cbom-engine";
+pub const AUDIENCE: &str = "epitaxy-cbom-engine";
 /// Bounds on one message. A probe batch of one 1 s window is far smaller.
 pub const MAX_MESSAGE_BYTES: usize = 8 << 20;
 pub const MAX_FLOWS_PER_BATCH: usize = 16_384;
 pub const MAX_CERTIFICATES_PER_BATCH: usize = 4_096;
 pub const MAX_LOG_RECORDS: usize = 10_000;
 const MAX_ATTRIBUTE_BYTES: usize = 1024;
-/// A probe sends one batch per second. Bursts after a reconnect stay below this rate.
-const MAX_BATCHES_PER_SECOND: u32 = 20;
+/// A probe sends one batch per second. After a reconnect it sends the 30 batches of its buffer.
+const MAX_BATCHES_PER_SECOND: u32 = 40;
 /// A token expires after 3600 s; the stream ends before, so the probe reconnects with a fresh one.
 const MAX_STREAM: Duration = Duration::from_secs(15 * 60);
 const MAX_CLOCK_SKEW: Secs = 10;
@@ -47,7 +47,7 @@ fn leader(e: &Engine) -> Result<(), Status> {
     if e.is_leader() {
         Ok(())
     } else {
-        Err(Status::unavailable("not the valence-cbom-engine leader"))
+        Err(Status::unavailable("not the epitaxy-cbom-engine leader"))
     }
 }
 
@@ -116,7 +116,13 @@ impl Ingest {
             // Deep discovery runs no self-test and must not hide the result of the default probe.
             match b.kernel_guard_self_test() {
                 KernelGuardSelfTest::Unspecified => {}
-                r => m.guard_result(node, r),
+                r => {
+                    m.guard_result(node, r);
+                    let lost = b.counters.as_ref().is_some_and(|c| c.lost_handshakes > 0);
+                    for k in m.covered(node, start, end, lost, t) {
+                        e.save(&mut m, &k);
+                    }
+                }
             }
             for c in &b.certificates {
                 if let Err(r) = m.ingest_certificate(node, c, t) {
@@ -133,7 +139,11 @@ impl Ingest {
                     metrics::rejected("probe", "policy_not_on_node", 1);
                 }
                 counted.push(on_node);
-                match m.ingest_flow(node, f, t) {
+                let result = m.ingest_flow(node, f, t);
+                if let Ok(k) = &key {
+                    e.save(&mut m, k);
+                }
+                match result {
                     Ok(()) => ack.accepted_flows += 1,
                     Err(r) => {
                         metrics::rejected("probe", r, 1);
@@ -301,6 +311,7 @@ impl Otlp {
         let pod = m
             .cluster
             .pod_by_ip(ip)
+            .filter(|p| !m.cluster.has_ended(p))
             .ok_or_else(|| Status::permission_denied(format!("{ip} is not a pod")))?;
         let want = m.cluster.spiffe(pod);
         if uris != [want.clone()] {
@@ -316,7 +327,7 @@ impl Otlp {
 fn record(r: &opentelemetry_proto::tonic::logs::v1::LogRecord) -> Option<AccessLog> {
     let mut a = AccessLog::default();
     for kv in &r.attributes {
-        let Some(name) = kv.key.strip_prefix("valence.") else {
+        let Some(name) = kv.key.strip_prefix("epitaxy.") else {
             continue;
         };
         let Some(any_value::Value::StringValue(v)) =
@@ -413,7 +424,7 @@ impl LogsService for Otlp {
                 }
             }
         }
-        e.save_marks(&pod.workload);
+        e.save(&mut lock(&e.model), &pod.workload);
         Ok(Response::new(ExportLogsServiceResponse {
             partial_success: (rejected > 0).then(|| ExportLogsPartialSuccess {
                 rejected_log_records: rejected,

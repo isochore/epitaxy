@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	agilityv1 "github.com/isoyuki/valence/proto/valence/agility/v1"
+	agilityv1 "github.com/isochore/epitaxy/proto/epitaxy/agility/v1"
 )
 
 // Window holds the CohortSlice counts of one rollout generation over the

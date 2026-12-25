@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	agilityv1alpha1 "github.com/isoyuki/valence/api/agility/v1alpha1"
-	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
+	agilityv1alpha1 "github.com/isochore/epitaxy/api/agility/v1alpha1"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
 )
 
 // clients starts traffic of the peer application. A replica count of 0 means one pod per node.
@@ -31,7 +31,7 @@ func (c *cluster) clients(t *testing.T, name, command string, replicas, rate int
 func inventory(t *testing.T, c *cluster) {
 	c.trust(t)
 	c.apply(t, "inventory.yaml", nil)
-	c.rolledOut(t, c.ns, "deployment/hybrid", "deployment/classical", "deployment/quic", "deployment/ssh", "deployment/legacy-clients")
+	c.rolledOut(t, c.ns, "deployment/hybrid", "deployment/classical", "deployment/quic", "deployment/ssh", "deployment/legacy-clients", "deployment/egress")
 	c.clients(t, "tls-clients", "get", 1, 2, "-addr=hybrid."+c.ns+".svc:8443")
 	c.clients(t, "quic-clients", "quic-get", 1, 2, "-addr=quic."+c.ns+".svc:8443")
 
@@ -88,6 +88,33 @@ func inventory(t *testing.T, c *cluster) {
 			return nil
 		})
 	}
+	eventually(t, 2*time.Minute, "outbound posture of deployment-egress", func() error {
+		var s v1alpha1.WorkloadCryptoSummary
+		if err := c.json(&s, "workloadcryptosummaries", "-n", c.ns, "deployment-egress"); err != nil {
+			return err
+		}
+		level, to := s.Status.MinOutboundKemQuantumLevel, s.Status.TopClassicalDestinations
+		if level == nil || *level != 0 || len(to) == 0 || to[0].NamedGroup != 29 {
+			return fmt.Errorf("outbound KEM level %v, destinations %+v; want level 0 and a destination with X25519", level, to)
+		}
+		t.Logf("outbound destinations: %+v", to)
+		return nil
+	})
+	// All runs of a CronJob are one workload.
+	eventually(t, 3*time.Minute, "summary cronjob-backup", func() error {
+		var s v1alpha1.WorkloadCryptoSummary
+		if err := c.json(&s, "workloadcryptosummaries", "-n", c.ns, "cronjob-backup"); err != nil {
+			return err
+		}
+		if len(s.OwnerReferences) != 1 || s.OwnerReferences[0].Kind != "CronJob" || s.OwnerReferences[0].Name != "backup" {
+			return fmt.Errorf("owners %+v", s.OwnerReferences)
+		}
+		return nil
+	})
+	if out := c.kubectl(t, "get", "workloadcryptosummaries", "-n", c.ns, "-o", "name"); strings.Contains(out, "/job-backup-") {
+		t.Errorf("a run of the CronJob has a summary of its own:\n%s", out)
+	}
+
 	// The lists that a user reads first.
 	for _, kind := range []string{"workloadcryptosummaries", "livecboms"} {
 		out := c.kubectl(t, "get", kind, "-n", c.ns)

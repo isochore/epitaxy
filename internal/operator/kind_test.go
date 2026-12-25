@@ -10,6 +10,7 @@ package operator_test
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -47,17 +48,17 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
-	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
-	"github.com/isoyuki/valence/internal/agentsync"
-	"github.com/isoyuki/valence/internal/operator"
-	"github.com/isoyuki/valence/internal/rollout"
-	"github.com/isoyuki/valence/internal/testenv"
-	"github.com/isoyuki/valence/internal/xds"
-	agilityv1 "github.com/isoyuki/valence/proto/valence/agility/v1"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/agentsync"
+	"github.com/isochore/epitaxy/internal/operator"
+	"github.com/isochore/epitaxy/internal/rollout"
+	"github.com/isochore/epitaxy/internal/testenv"
+	"github.com/isochore/epitaxy/internal/xds"
+	agilityv1 "github.com/isochore/epitaxy/proto/epitaxy/agility/v1"
 )
 
 // clusterName is the kind cluster of the running suite. Each suite runs in its own test process.
-var clusterName = "wt-operator-core-smoke"
+var clusterName = "epitaxy-operator-smoke"
 
 const (
 	seed      = uint64(0x5eed5eed5eed5eed)
@@ -112,7 +113,7 @@ func setupCluster(t *testing.T) kube {
 			t.Fatalf("kind create cluster: %v\n%s", err, out)
 		}
 	}
-	if os.Getenv("VALENCE_KEEP_KIND") == "" {
+	if os.Getenv("EPITAXY_KEEP_KIND") == "" {
 		t.Cleanup(func() {
 			_ = exec.Command("kind", "delete", "cluster", "--name", clusterName).Run()
 			_ = exec.Command("docker", "network", "rm", clusterName).Run()
@@ -134,7 +135,7 @@ func setupCluster(t *testing.T) kube {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Valence needs the gates enableEnvoyPatchPolicy and enableSDSSecretRef.
+	// Epitaxy needs the gates enableEnvoyPatchPolicy and enableSDSSecretRef.
 	b, err := os.ReadFile(eg)
 	if err != nil {
 		t.Fatal(err)
@@ -264,7 +265,7 @@ func supportPatch(t *testing.T) *unstructured.Unstructured {
 
 func apply(t *testing.T, c client.Client, u *unstructured.Unstructured) {
 	t.Helper()
-	if err := c.Apply(context.Background(), client.ApplyConfigurationFromUnstructured(u.DeepCopy()), client.FieldOwner("valence-operator"), client.ForceOwnership); err != nil {
+	if err := c.Apply(context.Background(), client.ApplyConfigurationFromUnstructured(u.DeepCopy()), client.FieldOwner("epitaxy-operator"), client.ForceOwnership); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -417,10 +418,10 @@ func envoyPatch(t *testing.T, k kube, c client.Client) {
 		return len(gw.Status.Listeners) == 2, fmt.Sprint(gw.Status)
 	})
 	k.run("patch", "clienttrafficpolicy", "edge", "-n", "smoke", "--type=merge", "-p", `{"spec":{"http3":null,"proxyProtocol":{}}}`)
-	gen := rollout.GeneratedListeners(&gw, &gw.Spec.Listeners[0], false)
+	gen := rollout.GeneratedListeners(&gw, 443, []gwapiv1.SectionName{"https"}, false)
 	cfg := xds.Config{
 		Namespace: "smoke", Policy: "gw", Gateway: "edge", Listeners: gen,
-		// A kubernetes.io/tls Secret gets the xDS name <namespace>/<name>; the agent Secret of production is valence/<namespace>/<policy>/baseline.
+		// A kubernetes.io/tls Secret gets the xDS name <namespace>/<name>; the agent Secret of production is epitaxy/<namespace>/<policy>/baseline.
 		BaselineSecret: "smoke/edge-tls", Seed: seed,
 		SDSURL: operator.SDSURL, TelemetryHost: operator.TelemetryHost, TelemetryPort: operator.TelemetryPort,
 	}
@@ -450,7 +451,7 @@ func envoyPatch(t *testing.T, k kube, c client.Client) {
 		return false, fmt.Sprintf("%d pods", len(pods.Items))
 	})
 	base := admin(t, k, envoyPod)
-	out := os.Getenv("VALENCE_SMOKE_OUT")
+	out := os.Getenv("EPITAXY_SMOKE_OUT")
 	if out == "" {
 		out = t.TempDir()
 	}
@@ -466,7 +467,7 @@ func envoyPatch(t *testing.T, k kube, c client.Client) {
 	}
 	poll(t, time.Minute, "weight 0 listener", func() (bool, string) {
 		l := listeners(t, base)
-		return strings.Contains(string(l[gen[0].Name]), "valence.downstream_tls_group"), fmt.Sprint(len(l))
+		return strings.Contains(string(l[gen[0].Name]), "epitaxy.downstream_tls_group"), fmt.Sprint(len(l))
 	})
 	save("listeners-weight-0.json")
 
@@ -481,7 +482,7 @@ func envoyPatch(t *testing.T, k kube, c client.Client) {
 		return func() (bool, string) {
 			l := listeners(t, base)
 			for _, n := range names {
-				if !strings.Contains(string(l[n]), "valence-canary-gw-0") || !strings.Contains(string(l[n]), "consistent_hashing") {
+				if !strings.Contains(string(l[n]), "epitaxy-canary-gw-0") || !strings.Contains(string(l[n]), "consistent_hashing") {
 					return false, n
 				}
 			}
@@ -579,7 +580,7 @@ func envoyPatch(t *testing.T, k kube, c client.Client) {
 
 	// With HTTP/3 the same matcher goes to the QUIC listener, and Envoy accepts both listeners.
 	k.run("patch", "clienttrafficpolicy", "edge", "-n", "smoke", "--type=merge", "-p", `{"spec":{"http3":{},"proxyProtocol":null}}`)
-	gen = rollout.GeneratedListeners(&gw, &gw.Spec.Listeners[0], true)
+	gen = rollout.GeneratedListeners(&gw, 443, []gwapiv1.SectionName{"https"}, true)
 	cfg.Listeners = gen
 	if epp, err = xds.EnvoyPatchPolicy(cfg); err != nil {
 		t.Fatal(err)
@@ -594,6 +595,61 @@ func envoyPatch(t *testing.T, k kube, c client.Client) {
 	poll(t, time.Minute, "canary chains in the TCP and QUIC listeners", canaryChains(gen[0].Name, gen[1].Name))
 	save("listeners-http3-weight-3000.json")
 	quicSplit(t, c, strings.Split(target, ":")[0])
+
+	// The listener takes its certificate from another Secret than the agent delivers. The patch names no
+	// secret of the agent then: Envoy would wait for it for ever and keep the old listener.
+	cfg.BaselineSecret, cfg.STEK, cfg.WeightBps = xds.SecretName("smoke", "gw", "baseline"), true, 5000
+	if epp, err = xds.EnvoyPatchPolicy(cfg); err != nil {
+		t.Fatal(err)
+	}
+	apply(t, c, epp)
+	half := regexp.MustCompile(`"threshold":\s*5000`)
+	poll(t, time.Minute, "Envoy takes the listener without the agent", func() (bool, string) {
+		l := listeners(t, base)
+		return half.Match(l[gen[0].Name]) && half.Match(l[gen[1].Name]), string(l[gen[0].Name])
+	})
+	for name, l := range listeners(t, base) {
+		if bytes.Contains(l, []byte(`"epitaxy/smoke/gw/`)) {
+			t.Errorf("listener %s waits for a secret of the agent: %s", name, l)
+		}
+	}
+	if err := c.Get(ctx, client.ObjectKeyFromObject(epp), epp); err != nil {
+		t.Fatal(err)
+	}
+	if status, _, _ := unstructured.NestedMap(epp.Object, "status"); !strings.Contains(fmt.Sprint(status), "no jsonPointers were found") {
+		t.Errorf("the patch does not report the certificate source: %v", status)
+	}
+
+	// The way back: the listener gets a Secret that no other listener uses, then the policy goes away. If the
+	// patch had changed the source of this Secret, Envoy would take a new subscription now, Envoy Gateway
+	// would not send the Secret again, and Envoy would open the listener without it after 15 s.
+	crt, key := selfSigned(t, "way-back", "pay.smoke.example")
+	k.run("delete", "secret", "-n", "smoke", "way-back", "--ignore-not-found")
+	k.run("create", "secret", "tls", "way-back", "-n", "smoke", "--cert="+writeTemp(t, crt), "--key="+writeTemp(t, key))
+	k.run("patch", "gateway", "edge", "-n", "smoke", "--type=json", "-p", `[{"op":"replace","path":"/spec/listeners/0/tls/certificateRefs/0/name","value":"way-back"}]`)
+	served := func() (string, error) {
+		conn, err := tls.Dial("tcp", target, &tls.Config{ServerName: "pay.smoke.example", InsecureSkipVerify: true, MinVersion: tls.VersionTLS13}) //nolint:gosec // the test reads which certificate Envoy serves
+		if err != nil {
+			return "", err
+		}
+		defer func() { _ = conn.Close() }()
+		return conn.ConnectionState().PeerCertificates[0].Subject.CommonName, nil
+	}
+	poll(t, time.Minute, "Envoy serves the Secret of the way back", func() (bool, string) {
+		cn, err := served()
+		return cn == "way-back", fmt.Sprint(cn, err)
+	})
+	if err := c.Delete(ctx, epp); err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(40 * time.Second); time.Now().Before(end); time.Sleep(500 * time.Millisecond) {
+		if cn, err := served(); cn != "way-back" {
+			t.Fatalf("after the deletion of the patch, Envoy serves %q: %v", cn, err)
+		}
+	}
+	if l := listeners(t, base)[gen[0].Name]; bytes.Contains(l, []byte("consistent_hashing")) {
+		t.Errorf("the listener keeps the patch: %s", l)
+	}
 }
 
 func broker(t *testing.T, cfg *rest.Config, c client.Client, scheme *runtime.Scheme) {
@@ -619,7 +675,7 @@ func broker(t *testing.T, cfg *rest.Config, c client.Client, scheme *runtime.Sch
 			WorkloadSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "web"}},
 			TargetProfile:    v1alpha1.TargetCryptoProfileSpec{CertificateStrategy: "ClassicalCertWithHybridKEM"},
 			CredentialBindings: v1alpha1.CredentialBindingsSpec{
-				DeliveryMode:               "ValenceCsiEphemeral",
+				DeliveryMode:               "EpitaxyCsiEphemeral",
 				ClassicalFallbackIssuerRef: &v1alpha1.ExternalIssuerReference{Name: "classical-ca", Kind: "Issuer", Group: "cert-manager.io"},
 			},
 			RolloutStrategy: v1alpha1.CanaryRolloutSpec{ExecutionMode: "ReplicaCanary"},

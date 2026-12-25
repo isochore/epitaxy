@@ -48,7 +48,7 @@ pub struct Fence<T> {
     path: PathBuf,
 }
 
-/// The JSON form in `/var/lib/valence/agent/fence/<namespace>_<policy>.json`.
+/// The JSON form in `/var/lib/epitaxy/agent/fence/<namespace>_<policy>.json`.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Persisted {

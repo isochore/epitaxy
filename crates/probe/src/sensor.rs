@@ -150,6 +150,7 @@ pub fn run(
             } else if obs.len() > MAX_HELD_OBSERVATIONS {
                 let over = obs.len() - MAX_HELD_OBSERVATIONS;
                 obs.drain(..over);
+                tel.lost += over as u64;
                 metrics.dropped("held_observations", over as u64);
             }
         }
@@ -347,17 +348,31 @@ fn close(
     metrics.dropped("telemetry_buffer", b.engine_dropped - a.engine_dropped);
     metrics.dropped("late_flows", b.engine_late - a.engine_late);
     metrics.dropped("outcome_buffer", b.agent_dropped - a.agent_dropped);
-    let (keys, peers) = tel.window_bounds();
+    let (keys, peers, chains) = tel.window_bounds();
     metrics.dropped("flow_keys", keys);
     metrics.dropped("flow_peers", peers);
+    metrics.dropped("flow_chains", chains);
     metrics.dropped("owner_unknown", tel.pod_unknown);
+    // Not here: a lost capture chunk, because its connection then counts as one without a hybrid
+    // offer, and a cursor that stops, because its connection has the outcome `Unknown`.
+    let lost_handshakes = c(Counter::EPITAXY_CNT_RB_DROP_EVENTS)
+        + c(Counter::EPITAXY_CNT_RB_DROP_QUIC)
+        + c(Counter::EPITAXY_CNT_MISSED_ON_LISTENER)
+        + c(Counter::EPITAXY_CNT_STORAGE_CREATE_FAILED)
+        + c(Counter::EPITAXY_CNT_IPV6_EXT_SKIPPED)
+        + c(Counter::EPITAXY_CNT_CB_FLAGS_FAILED)
+        + (b.pipe.tcp_evicted - a.pipe.tcp_evicted)
+        + (b.pipe.quic_evicted - a.pipe.quic_evicted)
+        + keys
+        + tel.lost;
     let counters = ProbeCounters {
-        ringbuf_dropped_events: c(Counter::VALENCE_CNT_RB_DROP_EVENTS)
-            + c(Counter::VALENCE_CNT_RB_DROP_CAPTURE)
-            + c(Counter::VALENCE_CNT_RB_DROP_QUIC),
-        capture_truncated: c(Counter::VALENCE_CNT_CAPTURE_TRUNCATED),
-        cursor_desync: c(Counter::VALENCE_CNT_DESYNC),
-        missed_on_listener: c(Counter::VALENCE_CNT_MISSED_ON_LISTENER),
+        lost_handshakes,
+        ringbuf_dropped_events: c(Counter::EPITAXY_CNT_RB_DROP_EVENTS)
+            + c(Counter::EPITAXY_CNT_RB_DROP_CAPTURE)
+            + c(Counter::EPITAXY_CNT_RB_DROP_QUIC),
+        capture_truncated: c(Counter::EPITAXY_CNT_CAPTURE_TRUNCATED),
+        cursor_desync: c(Counter::EPITAXY_CNT_DESYNC),
+        missed_on_listener: c(Counter::EPITAXY_CNT_MISSED_ON_LISTENER),
         quic_flows_evicted: b.pipe.quic_evicted - a.pipe.quic_evicted,
     };
     let batch = tel.close(wall, counters);

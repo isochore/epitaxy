@@ -1,0 +1,125 @@
+# The privilege model of Epitaxy: every privilege of every pod of the chart.
+# <workload> <container> <privilege>, or <workload> rbac <scope> <verbs> <resource>[/<name>].
+# A container without a "not-restricted" line meets the restricted pod security standard.
+
+# The probe reads handshake bytes of the sockets on its node. No Secret, no path to pod file systems.
+epitaxy-probe probe not-restricted
+epitaxy-probe probe CAP_BPF
+epitaxy-probe probe CAP_NET_ADMIN
+epitaxy-probe probe seccomp epitaxy-probe.json
+epitaxy-probe probe apparmor Unconfined
+epitaxy-probe probe selinux spc_t
+epitaxy-probe probe hostPath /sys/fs/cgroup ro
+epitaxy-probe probe hostPath /sys/fs/bpf rw
+epitaxy-probe probe hostPath /var/run/epitaxy ro
+epitaxy-probe probe secret epitaxy-credential-agent-tls[ca.crt] ro
+epitaxy-probe rbac cluster get,list,watch pods
+epitaxy-probe rbac cluster get,list,watch cryptomigrationpolicies.epitaxy.isochore.github.io
+
+# The agent is a CSI node plugin: Bidirectional mount propagation needs a privileged container.
+epitaxy-credential-agent agent not-restricted
+epitaxy-credential-agent agent privileged
+epitaxy-credential-agent agent hostPath /var/lib/kubelet rw Bidirectional
+epitaxy-credential-agent agent hostPath /var/lib/epitaxy/agent rw
+epitaxy-credential-agent agent hostPath /var/run/epitaxy rw
+epitaxy-credential-agent agent secret epitaxy-credential-agent-tls ro
+epitaxy-credential-agent registrar not-restricted
+epitaxy-credential-agent registrar seccomp RuntimeDefault
+epitaxy-credential-agent registrar hostPath /var/lib/kubelet/plugins/csi.epitaxy.isochore.github.io rw
+epitaxy-credential-agent registrar hostPath /var/lib/kubelet/plugins_registry rw
+epitaxy-credential-agent rbac cluster create tokenreviews.authentication.k8s.io
+epitaxy-credential-agent rbac cluster get,list,watch pods
+
+epitaxy-cbom-engine engine secret epitaxy-cbom-engine-tls ro
+epitaxy-cbom-engine rbac cluster get,list,watch pods
+epitaxy-cbom-engine rbac cluster get,list,watch namespaces
+epitaxy-cbom-engine rbac cluster get services
+epitaxy-cbom-engine rbac cluster get replicasets.apps
+epitaxy-cbom-engine rbac cluster get jobs.batch
+epitaxy-cbom-engine rbac cluster get,list,watch servicecidrs.networking.k8s.io
+epitaxy-cbom-engine rbac cluster get,list,watch certificaterequests.cert-manager.io
+epitaxy-cbom-engine rbac cluster get,list,watch certificates.cert-manager.io
+epitaxy-cbom-engine rbac cluster get,list,watch podcertificaterequests.certificates.k8s.io
+epitaxy-cbom-engine rbac cluster get,list,watch ciliumnodes.cilium.io
+epitaxy-cbom-engine rbac cluster get,list,watch validatingwebhookconfigurations.admissionregistration.k8s.io
+epitaxy-cbom-engine rbac cluster get,list,watch mutatingwebhookconfigurations.admissionregistration.k8s.io
+epitaxy-cbom-engine rbac cluster get,list,watch apiservices.apiregistration.k8s.io
+epitaxy-cbom-engine rbac cluster get,list,watch cryptomigrationpolicies.epitaxy.isochore.github.io
+epitaxy-cbom-engine rbac cluster get,list,watch cryptosunsetrules.epitaxy.isochore.github.io
+epitaxy-cbom-engine rbac cluster create,get,list,patch workloadcryptosummaries.epitaxy.isochore.github.io
+epitaxy-cbom-engine rbac cluster patch workloadcryptosummaries/status.epitaxy.isochore.github.io
+epitaxy-cbom-engine rbac cluster create tokenreviews.authentication.k8s.io
+epitaxy-cbom-engine rbac cluster role system:service-account-issuer-discovery
+epitaxy-cbom-engine rbac epitaxy-system create leases.coordination.k8s.io
+epitaxy-cbom-engine rbac epitaxy-system get,update leases.coordination.k8s.io/epitaxy-cbom-engine
+epitaxy-cbom-engine rbac epitaxy-system get secrets/epitaxy-cbom-signing
+epitaxy-cbom-engine rbac epitaxy-system get secrets/epitaxy-cbom-registry
+epitaxy-cbom-engine rbac epitaxy-system get configmaps/epitaxy-cbom-signing-pub
+
+# The API server has no Secret RBAC. The kubelet mounts what it needs.
+epitaxy-apiserver apiserver secret epitaxy-apiserver-tls ro
+epitaxy-apiserver apiserver secret epitaxy-cbom-registry-pull ro
+epitaxy-apiserver apiserver configMap epitaxy-cbom-signing-pub ro
+epitaxy-apiserver rbac cluster get,list workloadcryptosummaries.epitaxy.isochore.github.io
+epitaxy-apiserver rbac cluster role system:auth-delegator
+epitaxy-apiserver rbac kube-system role extension-apiserver-authentication-reader
+
+# The operator holds CA keys and the session ticket keys, all in epitaxy-system. These privileges do not
+# depend on operator.namespaces: a write permission on a namespaced object belongs in ClusterRole
+# epitaxy-operator-workloads, which privileges-operator-*.txt show. The ValidatingAdmissionPolicy
+# epitaxy-operator limits the writes of APIServices, Secrets, Services and ClusterTrustBundles.
+epitaxy-operator operator secret epitaxy-operator-tls ro
+epitaxy-operator rbac cluster create tokenreviews.authentication.k8s.io
+epitaxy-operator rbac cluster get,list,watch certificaterequests.cert-manager.io
+epitaxy-operator rbac cluster get,list,watch podcertificaterequests.certificates.k8s.io
+epitaxy-operator rbac cluster update podcertificaterequests/status.certificates.k8s.io
+epitaxy-operator rbac cluster attest,sign signers.certificates.k8s.io/epitaxy.isochore.github.io/workload
+epitaxy-operator rbac cluster create,delete,get,list,patch clustertrustbundles.certificates.k8s.io
+epitaxy-operator rbac cluster get,list,watch namespaces
+epitaxy-operator rbac cluster get,list,watch pods
+epitaxy-operator rbac cluster get,list,watch services
+epitaxy-operator rbac cluster list,watch endpointslices.discovery.k8s.io
+epitaxy-operator rbac cluster get,list,watch deployments.apps
+epitaxy-operator rbac cluster get,list,watch horizontalpodautoscalers.autoscaling
+epitaxy-operator rbac cluster get,list,watch gateways.gateway.networking.k8s.io
+epitaxy-operator rbac cluster get,list,watch httproutes.gateway.networking.k8s.io
+epitaxy-operator rbac cluster get,list,watch clienttrafficpolicies.gateway.envoyproxy.io
+epitaxy-operator rbac cluster get,list,watch envoypatchpolicies.gateway.envoyproxy.io
+epitaxy-operator rbac cluster get,list,watch cryptomigrationpolicies.epitaxy.isochore.github.io
+epitaxy-operator rbac cluster update cryptomigrationpolicies/status.epitaxy.isochore.github.io
+epitaxy-operator rbac cluster get,list,watch cryptosunsetrules.epitaxy.isochore.github.io
+epitaxy-operator rbac cluster update cryptosunsetrules/status.epitaxy.isochore.github.io
+epitaxy-operator rbac cluster get,list,watch workloadcryptosummaries.epitaxy.isochore.github.io
+epitaxy-operator rbac cluster get livecboms.agility.epitaxy.isochore.github.io
+epitaxy-operator rbac cluster get mutatingwebhookconfigurations.admissionregistration.k8s.io/epitaxy-pods
+epitaxy-operator rbac cluster get validatingwebhookconfigurations.admissionregistration.k8s.io/epitaxy-sunset
+epitaxy-operator rbac cluster create apiservices.apiregistration.k8s.io
+epitaxy-operator rbac cluster get apiservices.apiregistration.k8s.io/v1alpha1.agility.epitaxy.isochore.github.io
+epitaxy-operator rbac cluster update apiservices/status.apiregistration.k8s.io/v1alpha1.agility.epitaxy.isochore.github.io
+epitaxy-operator rbac cluster delete,get apiservices.apiregistration.k8s.io/v1alpha1.canary.agility.epitaxy.isochore.github.io
+epitaxy-operator rbac cluster get clusterroles.rbac.authorization.k8s.io/epitaxy-operator
+epitaxy-operator rbac epitaxy-system create,delete,get,list,patch,watch secrets
+epitaxy-operator rbac epitaxy-system create podtemplates
+epitaxy-operator rbac epitaxy-system create,delete certificaterequests.cert-manager.io
+epitaxy-operator rbac epitaxy-system create,get certificates.cert-manager.io
+epitaxy-operator rbac epitaxy-system create,get,update leases.coordination.k8s.io
+epitaxy-operator rbac epitaxy-system create,patch events
+epitaxy-operator rbac epitaxy-system create,patch events.events.k8s.io
+
+# Runs once per install and upgrade.
+epitaxy-create-signing-key rbac epitaxy-system create secrets
+epitaxy-create-signing-key rbac epitaxy-system create configmaps
+epitaxy-create-signing-key rbac epitaxy-system get secrets/epitaxy-cbom-signing
+
+# Runs once before an uninstall.
+epitaxy-check-uninstall rbac cluster get,list,watch pods
+epitaxy-check-uninstall rbac cluster get,list,watch cryptomigrationpolicies.epitaxy.isochore.github.io
+
+# Runs on each node after an uninstall and removes the pins of the probe. It has no API token.
+epitaxy-probe-cleanup cleanup not-restricted
+epitaxy-probe-cleanup cleanup seccomp RuntimeDefault
+epitaxy-probe-cleanup cleanup apparmor Unconfined
+epitaxy-probe-cleanup cleanup selinux spc_t
+epitaxy-probe-cleanup cleanup hostPath /sys/fs/bpf rw
+epitaxy-wait-cleanup rbac epitaxy-system delete,get daemonsets.apps/epitaxy-probe-cleanup
+epitaxy-wait-cleanup rbac epitaxy-system list pods

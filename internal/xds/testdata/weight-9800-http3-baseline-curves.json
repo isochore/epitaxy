@@ -2,7 +2,7 @@
   "apiVersion": "gateway.envoyproxy.io/v1alpha1",
   "kind": "EnvoyPatchPolicy",
   "metadata": {
-    "name": "valence-gw",
+    "name": "epitaxy-gw",
     "namespace": "payments"
   },
   "spec": {
@@ -20,61 +20,61 @@
               "attributes": {
                 "values": [
                   {
-                    "key": "valence.connection_id",
+                    "key": "epitaxy.connection_id",
                     "value": {
                       "string_value": "%CONNECTION_ID%"
                     }
                   },
                   {
-                    "key": "valence.downstream_tls_group",
+                    "key": "epitaxy.downstream_tls_group",
                     "value": {
                       "string_value": "%DOWNSTREAM_TLS_GROUP%"
                     }
                   },
                   {
-                    "key": "valence.downstream_tls_version",
+                    "key": "epitaxy.downstream_tls_version",
                     "value": {
                       "string_value": "%DOWNSTREAM_TLS_VERSION%"
                     }
                   },
                   {
-                    "key": "valence.downstream_tls_cipher",
+                    "key": "epitaxy.downstream_tls_cipher",
                     "value": {
                       "string_value": "%DOWNSTREAM_TLS_CIPHER%"
                     }
                   },
                   {
-                    "key": "valence.downstream_peer_uri_san",
+                    "key": "epitaxy.downstream_peer_uri_san",
                     "value": {
                       "string_value": "%DOWNSTREAM_PEER_URI_SAN%"
                     }
                   },
                   {
-                    "key": "valence.downstream_remote_address_without_port",
+                    "key": "epitaxy.downstream_remote_address_without_port",
                     "value": {
                       "string_value": "%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%"
                     }
                   },
                   {
-                    "key": "valence.filter_chain_name",
+                    "key": "epitaxy.filter_chain_name",
                     "value": {
                       "string_value": "%FILTER_CHAIN_NAME%"
                     }
                   },
                   {
-                    "key": "valence.upstream_tls_group",
+                    "key": "epitaxy.upstream_tls_group",
                     "value": {
                       "string_value": "%UPSTREAM_TLS_GROUP%"
                     }
                   },
                   {
-                    "key": "valence.upstream_tls_version",
+                    "key": "epitaxy.upstream_tls_version",
                     "value": {
                       "string_value": "%UPSTREAM_TLS_VERSION%"
                     }
                   },
                   {
-                    "key": "valence.upstream_peer_uri_san",
+                    "key": "epitaxy.upstream_peer_uri_san",
                     "value": {
                       "string_value": "%UPSTREAM_PEER_URI_SAN%"
                     }
@@ -84,14 +84,24 @@
               "common_config": {
                 "grpc_service": {
                   "envoy_grpc": {
-                    "cluster_name": "valence-telemetry-gw"
+                    "cluster_name": "epitaxy-telemetry-gw"
                   }
                 },
-                "log_name": "valence",
+                "log_name": "epitaxy",
                 "transport_api_version": "V3"
               }
             }
           }
+        },
+        "type": "type.googleapis.com/envoy.config.listener.v3.Listener"
+      },
+      {
+        "name": "payments/edge/https",
+        "operation": {
+          "jsonPath": "$.filter_chains[?(@.name=='payments/edge/https' \u0026\u0026 @.transport_socket.typed_config.common_tls_context.tls_certificate_sds_secret_configs[0].name=='epitaxy/payments/gw/baseline')]",
+          "op": "add",
+          "path": "/transport_socket/typed_config/common_tls_context/tls_certificate_sds_secret_configs/0/sds_config/initial_fetch_timeout",
+          "value": "0s"
         },
         "type": "type.googleapis.com/envoy.config.listener.v3.Listener"
       },
@@ -116,8 +126,9 @@
         "name": "payments/edge/https",
         "operation": {
           "from": "/filter_chains/0/transport_socket/typed_config/common_tls_context/tls_certificate_sds_secret_configs/0",
+          "jsonPath": "$.filter_chains[?(@.name=='payments/edge/https' \u0026\u0026 @.transport_socket.typed_config.common_tls_context.tls_certificate_sds_secret_configs[0].name=='epitaxy/payments/gw/baseline')]",
           "op": "copy",
-          "path": "/filter_chains/0/transport_socket/typed_config/session_ticket_keys_sds_secret_config"
+          "path": "/transport_socket/typed_config/session_ticket_keys_sds_secret_config"
         },
         "type": "type.googleapis.com/envoy.config.listener.v3.Listener"
       },
@@ -126,7 +137,7 @@
         "operation": {
           "op": "replace",
           "path": "/filter_chains/0/transport_socket/typed_config/session_ticket_keys_sds_secret_config/name",
-          "value": "valence/payments/gw/stek"
+          "value": "epitaxy/payments/gw/stek"
         },
         "type": "type.googleapis.com/envoy.config.listener.v3.Listener"
       },
@@ -136,15 +147,6 @@
           "op": "test",
           "path": "/filter_chains/0/name",
           "value": "payments/edge/https"
-        },
-        "type": "type.googleapis.com/envoy.config.listener.v3.Listener"
-      },
-      {
-        "name": "payments/edge/https",
-        "operation": {
-          "op": "test",
-          "path": "/filter_chains/0/transport_socket/typed_config/common_tls_context/tls_certificate_sds_secret_configs/0/name",
-          "value": "valence/payments/gw/baseline"
         },
         "type": "type.googleapis.com/envoy.config.listener.v3.Listener"
       },
@@ -162,7 +164,7 @@
         "operation": {
           "op": "replace",
           "path": "/filter_chains/0/name",
-          "value": "valence-canary-gw-0"
+          "value": "epitaxy-canary-gw-0"
         },
         "type": "type.googleapis.com/envoy.config.listener.v3.Listener"
       },
@@ -188,9 +190,10 @@
       {
         "name": "payments/edge/https",
         "operation": {
+          "jsonPath": "$.filter_chains[?(@.name=='epitaxy-canary-gw-0' \u0026\u0026 @.transport_socket.typed_config.common_tls_context.tls_certificate_sds_secret_configs[0].name=='epitaxy/payments/gw/baseline')]",
           "op": "replace",
-          "path": "/filter_chains/0/transport_socket/typed_config/common_tls_context/tls_certificate_sds_secret_configs/0/name",
-          "value": "valence/payments/gw/canary"
+          "path": "/transport_socket/typed_config/common_tls_context/tls_certificate_sds_secret_configs/0/name",
+          "value": "epitaxy/payments/gw/canary"
         },
         "type": "type.googleapis.com/envoy.config.listener.v3.Listener"
       },
@@ -199,7 +202,7 @@
         "operation": {
           "op": "replace",
           "path": "/filter_chains/0/transport_socket/typed_config/session_ticket_keys_sds_secret_config/name",
-          "value": "valence/payments/gw/stek-canary"
+          "value": "epitaxy/payments/gw/stek-canary"
         },
         "type": "type.googleapis.com/envoy.config.listener.v3.Listener"
       },
@@ -227,10 +230,10 @@
                 {
                   "on_match": {
                     "action": {
-                      "name": "valence-canary-gw-0",
+                      "name": "epitaxy-canary-gw-0",
                       "typed_config": {
                         "@type": "type.googleapis.com/google.protobuf.StringValue",
-                        "value": "valence-canary-gw-0"
+                        "value": "epitaxy-canary-gw-0"
                       }
                     }
                   },
@@ -316,61 +319,61 @@
               "attributes": {
                 "values": [
                   {
-                    "key": "valence.connection_id",
+                    "key": "epitaxy.connection_id",
                     "value": {
                       "string_value": "%CONNECTION_ID%"
                     }
                   },
                   {
-                    "key": "valence.downstream_tls_group",
+                    "key": "epitaxy.downstream_tls_group",
                     "value": {
                       "string_value": "%DOWNSTREAM_TLS_GROUP%"
                     }
                   },
                   {
-                    "key": "valence.downstream_tls_version",
+                    "key": "epitaxy.downstream_tls_version",
                     "value": {
                       "string_value": "%DOWNSTREAM_TLS_VERSION%"
                     }
                   },
                   {
-                    "key": "valence.downstream_tls_cipher",
+                    "key": "epitaxy.downstream_tls_cipher",
                     "value": {
                       "string_value": "%DOWNSTREAM_TLS_CIPHER%"
                     }
                   },
                   {
-                    "key": "valence.downstream_peer_uri_san",
+                    "key": "epitaxy.downstream_peer_uri_san",
                     "value": {
                       "string_value": "%DOWNSTREAM_PEER_URI_SAN%"
                     }
                   },
                   {
-                    "key": "valence.downstream_remote_address_without_port",
+                    "key": "epitaxy.downstream_remote_address_without_port",
                     "value": {
                       "string_value": "%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%"
                     }
                   },
                   {
-                    "key": "valence.filter_chain_name",
+                    "key": "epitaxy.filter_chain_name",
                     "value": {
                       "string_value": "%FILTER_CHAIN_NAME%"
                     }
                   },
                   {
-                    "key": "valence.upstream_tls_group",
+                    "key": "epitaxy.upstream_tls_group",
                     "value": {
                       "string_value": "%UPSTREAM_TLS_GROUP%"
                     }
                   },
                   {
-                    "key": "valence.upstream_tls_version",
+                    "key": "epitaxy.upstream_tls_version",
                     "value": {
                       "string_value": "%UPSTREAM_TLS_VERSION%"
                     }
                   },
                   {
-                    "key": "valence.upstream_peer_uri_san",
+                    "key": "epitaxy.upstream_peer_uri_san",
                     "value": {
                       "string_value": "%UPSTREAM_PEER_URI_SAN%"
                     }
@@ -380,10 +383,10 @@
               "common_config": {
                 "grpc_service": {
                   "envoy_grpc": {
-                    "cluster_name": "valence-telemetry-gw"
+                    "cluster_name": "epitaxy-telemetry-gw"
                   }
                 },
-                "log_name": "valence",
+                "log_name": "epitaxy",
                 "transport_api_version": "V3"
               }
             }
@@ -394,9 +397,10 @@
       {
         "name": "payments/edge/https-quic",
         "operation": {
-          "op": "test",
-          "path": "/filter_chains/0/name",
-          "value": "payments/edge/https"
+          "jsonPath": "$.filter_chains[?(@.name=='payments/edge/https' \u0026\u0026 @.transport_socket.typed_config.downstream_tls_context.common_tls_context.tls_certificate_sds_secret_configs[0].name=='epitaxy/payments/gw/baseline')]",
+          "op": "add",
+          "path": "/transport_socket/typed_config/downstream_tls_context/common_tls_context/tls_certificate_sds_secret_configs/0/sds_config/initial_fetch_timeout",
+          "value": "0s"
         },
         "type": "type.googleapis.com/envoy.config.listener.v3.Listener"
       },
@@ -404,8 +408,8 @@
         "name": "payments/edge/https-quic",
         "operation": {
           "op": "test",
-          "path": "/filter_chains/0/transport_socket/typed_config/downstream_tls_context/common_tls_context/tls_certificate_sds_secret_configs/0/name",
-          "value": "valence/payments/gw/baseline"
+          "path": "/filter_chains/0/name",
+          "value": "payments/edge/https"
         },
         "type": "type.googleapis.com/envoy.config.listener.v3.Listener"
       },
@@ -423,7 +427,7 @@
         "operation": {
           "op": "replace",
           "path": "/filter_chains/0/name",
-          "value": "valence-canary-gw-0"
+          "value": "epitaxy-canary-gw-0"
         },
         "type": "type.googleapis.com/envoy.config.listener.v3.Listener"
       },
@@ -449,9 +453,10 @@
       {
         "name": "payments/edge/https-quic",
         "operation": {
+          "jsonPath": "$.filter_chains[?(@.name=='epitaxy-canary-gw-0' \u0026\u0026 @.transport_socket.typed_config.downstream_tls_context.common_tls_context.tls_certificate_sds_secret_configs[0].name=='epitaxy/payments/gw/baseline')]",
           "op": "replace",
-          "path": "/filter_chains/0/transport_socket/typed_config/downstream_tls_context/common_tls_context/tls_certificate_sds_secret_configs/0/name",
-          "value": "valence/payments/gw/canary"
+          "path": "/transport_socket/typed_config/downstream_tls_context/common_tls_context/tls_certificate_sds_secret_configs/0/name",
+          "value": "epitaxy/payments/gw/canary"
         },
         "type": "type.googleapis.com/envoy.config.listener.v3.Listener"
       },
@@ -479,10 +484,10 @@
                 {
                   "on_match": {
                     "action": {
-                      "name": "valence-canary-gw-0",
+                      "name": "epitaxy-canary-gw-0",
                       "typed_config": {
                         "@type": "type.googleapis.com/google.protobuf.StringValue",
-                        "value": "valence-canary-gw-0"
+                        "value": "epitaxy-canary-gw-0"
                       }
                     }
                   },
@@ -556,14 +561,14 @@
         "type": "type.googleapis.com/envoy.config.listener.v3.Listener"
       },
       {
-        "name": "valence-telemetry-gw",
+        "name": "epitaxy-telemetry-gw",
         "operation": {
           "op": "add",
           "path": "",
           "value": {
             "connect_timeout": "10s",
             "load_assignment": {
-              "cluster_name": "valence-telemetry-gw",
+              "cluster_name": "epitaxy-telemetry-gw",
               "endpoints": [
                 {
                   "lb_endpoints": [
@@ -571,7 +576,7 @@
                       "endpoint": {
                         "address": {
                           "socket_address": {
-                            "address": "valence-cbom-engine.valence-system.svc",
+                            "address": "epitaxy-cbom-engine.epitaxy-system.svc",
                             "port_value": 4317
                           }
                         }
@@ -581,7 +586,7 @@
                 }
               ]
             },
-            "name": "valence-telemetry-gw",
+            "name": "epitaxy-telemetry-gw",
             "transport_socket": {
               "name": "envoy.transport_sockets.tls",
               "typed_config": {
@@ -592,21 +597,21 @@
                       "match_typed_subject_alt_names": [
                         {
                           "matcher": {
-                            "exact": "valence-cbom-engine.valence-system.svc"
+                            "exact": "epitaxy-cbom-engine.epitaxy-system.svc"
                           },
                           "san_type": "DNS"
                         }
                       ]
                     },
                     "validation_context_sds_secret_config": {
-                      "name": "valence/telemetry-trust",
+                      "name": "epitaxy/telemetry-trust",
                       "sds_config": {
                         "api_config_source": {
                           "api_type": "GRPC",
                           "grpc_services": [
                             {
                               "envoy_grpc": {
-                                "cluster_name": "sds_var_run_valence_sds_sds.sock_f7a4e57f4ad63101281643ec6a9d42a9"
+                                "cluster_name": "sds_var_run_epitaxy_sds_sds.sock_10e5548e3da422bf850295d25b7fb605"
                               }
                             }
                           ],
@@ -618,14 +623,14 @@
                   },
                   "tls_certificate_sds_secret_configs": [
                     {
-                      "name": "valence/telemetry-client",
+                      "name": "epitaxy/telemetry-client",
                       "sds_config": {
                         "api_config_source": {
                           "api_type": "GRPC",
                           "grpc_services": [
                             {
                               "envoy_grpc": {
-                                "cluster_name": "sds_var_run_valence_sds_sds.sock_f7a4e57f4ad63101281643ec6a9d42a9"
+                                "cluster_name": "sds_var_run_epitaxy_sds_sds.sock_10e5548e3da422bf850295d25b7fb605"
                               }
                             }
                           ],
@@ -643,7 +648,7 @@
                     "tls_minimum_protocol_version": "TLSv1_3"
                   }
                 },
-                "sni": "valence-cbom-engine.valence-system.svc"
+                "sni": "epitaxy-cbom-engine.epitaxy-system.svc"
               }
             },
             "type": "STRICT_DNS",
@@ -651,7 +656,12 @@
               "envoy.extensions.upstreams.http.v3.HttpProtocolOptions": {
                 "@type": "type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions",
                 "explicit_http_config": {
-                  "http2_protocol_options": {}
+                  "http2_protocol_options": {
+                    "connection_keepalive": {
+                      "interval": "20s",
+                      "timeout": "10s"
+                    }
+                  }
                 }
               }
             }

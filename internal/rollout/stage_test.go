@@ -4,6 +4,7 @@ package rollout
 
 import (
 	"cmp"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -12,9 +13,9 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
-	"github.com/isoyuki/valence/internal/breaker"
-	agilityv1 "github.com/isoyuki/valence/proto/valence/agility/v1"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/breaker"
+	agilityv1 "github.com/isochore/epitaxy/proto/epitaxy/agility/v1"
 )
 
 func TestCanaryReplicas(t *testing.T) {
@@ -126,7 +127,7 @@ func TestAdvance(t *testing.T) {
 		return p
 	}
 	hold := Evidence{Generation: 5, Verdict: breaker.Hold, CanaryHandshakes: 1000, ProxyCanaryHandshakes: 1000, ProxyHybrid: 300, HybridOffered: 300, HybridNegotiated: 300, At: t0.Add(time.Minute)}
-	soaked := Observation{Now: t0.Add(time.Minute), Programmed: true, STEKDrainDone: true, Evidence: hold, Callers: classicalCallers{known: true}}
+	soaked := Observation{Now: t0.Add(time.Minute), Programmed: true, STEKDrainDone: true, Evidence: hold, Callers: classicalCallers{known: true, period: time.Hour, since: t0.Add(-time.Hour), seen: t0}}
 
 	t.Run("Observe needs the baseline sample", func(t *testing.T) {
 		p := base(Observe, 0)
@@ -224,7 +225,13 @@ func TestAdvance(t *testing.T) {
 		}
 	})
 	t.Run("enforcement waits for callers that it would cut off", func(t *testing.T) {
-		legacy := classicalCallers{known: true, handshakes: 7, names: []string{"203.0.113.0/24"}}
+		full := soaked.Callers
+		with := func(set func(*classicalCallers)) classicalCallers {
+			c := full
+			set(&c)
+			return c
+		}
+		legacy := with(func(c *classicalCallers) { c.names, c.latest = []string{"203.0.113.0/24"}, t0 })
 		for _, tt := range []struct {
 			name, mode, accept string
 			callers            classicalCallers
@@ -235,7 +242,13 @@ func TestAdvance(t *testing.T) {
 			{"no telemetry", "SocketReset", "", classicalCallers{}, false},
 			{"acceptance of another stage", "SocketReset", "3", legacy, false},
 			{"accepted", "SocketReset", "4", legacy, true},
-			{"no legacy callers", "ProxyReject", "", classicalCallers{known: true}, true},
+			{"no legacy callers", "ProxyReject", "", full, true},
+			{"a caller that the summary does not name", "ProxyReject", "", with(func(c *classicalCallers) { c.more, c.latest = true, t0 }), false},
+			{"evidence of a part of the period", "ProxyReject", "", with(func(c *classicalCallers) { c.since = t0.Add(-58 * time.Minute) }), false},
+			{"a period that is not examined to its end", "ProxyReject", "", with(func(c *classicalCallers) { c.seen = t0.Add(-time.Second) }), false},
+			{"an engine that stopped", "ProxyReject", "", with(func(c *classicalCallers) { c.since, c.seen = t0.Add(-3*time.Hour), t0.Add(-time.Hour) }), false},
+			{"a node without telemetry", "SocketReset", "", with(func(c *classicalCallers) { c.unobserved = []string{"node-1"} }), false},
+			{"accepted without telemetry", "SocketReset", "4", with(func(c *classicalCallers) { c.unobserved = []string{"node-1"} }), true},
 			{"AuditAndAlert", "AuditAndAlert", "", legacy, true},
 		} {
 			for from, to := range map[string]string{HybridCanary: HybridEnforced, PurePQCCanary: PurePQCEnforced} {
@@ -262,7 +275,7 @@ func TestAdvance(t *testing.T) {
 	t.Run("a step waits while the cohorts or the canary configuration are not real", func(t *testing.T) {
 		for reason, set := range map[string]func(*Observation){
 			ReasonProxyProtocol:     func(o *Observation) { o.ProxyProtocol = "shop/edge" },
-			ReasonCanaryNotInjected: func(o *Observation) { o.UninjectedCanary = []string{"web-valence-canary-0"} },
+			ReasonCanaryNotInjected: func(o *Observation) { o.UninjectedCanary = []string{"web-epitaxy-canary-0"} },
 		} {
 			p := base(HybridCanary, 1)
 			o := soaked
@@ -324,6 +337,52 @@ func TestAdvance(t *testing.T) {
 			t.Fatal("tripped in PreFlight")
 		}
 	})
+	for _, tt := range []struct {
+		name, stage, reason string
+		sunset, rollsBack   bool
+	}{
+		{name: "HybridEnforced before Complete", stage: HybridEnforced, reason: ReasonSoaking, rollsBack: true},
+		{name: "HybridEnforced after Complete", stage: HybridEnforced, reason: ReasonComplete},
+		{name: "HybridEnforced after the sunset", stage: HybridEnforced, reason: ReasonSoaking, sunset: true},
+		{name: "TrustSync", stage: TrustSync, reason: ReasonSoaking, rollsBack: true},
+		{name: "TrustSync after the sunset", stage: TrustSync, reason: ReasonSoaking, sunset: true},
+		{name: "HybridCanary after the sunset", stage: HybridCanary, reason: ReasonSoaking, sunset: true, rollsBack: true},
+		{name: "PurePQCEnforced after Complete and the sunset", stage: PurePQCEnforced, reason: ReasonComplete, sunset: true, rollsBack: true},
+	} {
+		t.Run("a trip in "+tt.name, func(t *testing.T) {
+			p := base(tt.stage, 0)
+			meta.SetStatusCondition(&p.Status.Conditions, metav1.Condition{Type: CondProgressing, Status: "False", Reason: tt.reason})
+			if tt.sunset {
+				p.Spec.DowngradeProtection.ClassicalSunsetDeadline = &metav1.Time{Time: t0}
+			}
+			before := PlanFor(p, t0, nil)
+			if before.Fuse != tt.rollsBack {
+				t.Errorf("fuse armed: %t", before.Fuse)
+			}
+			o := soaked
+			o.TrustSynced, o.PQCChecksPassed = true, true
+			o.Evidence.Verdict, o.Evidence.Reason = breaker.Trip, "AbsoluteCeiling"
+			o.Trip = &Trip{Generation: 5, Reason: "AbsoluteCeiling"}
+			Advance(p, &p.Status, o)
+			held := meta.FindStatusCondition(p.Status.Conditions, CondRollbackHeld)
+			if tt.rollsBack {
+				if p.Status.Breaker.State != Tripped || held != nil {
+					t.Fatalf("breaker %+v condition %+v", p.Status.Breaker, held)
+				}
+				return
+			}
+			if after := PlanFor(p, t0, nil); p.Status.CurrentStage != tt.stage || !reflect.DeepEqual(after, before) {
+				t.Fatalf("stage %s plan %+v, want no change of %+v", p.Status.CurrentStage, after, before)
+			}
+			if held == nil || held.Status != "True" || held.Reason != "AbsoluteCeiling" {
+				t.Fatalf("condition %+v", held)
+			}
+			o.Evidence.Verdict, o.Trip = breaker.Hold, nil
+			if Advance(p, &p.Status, o); meta.FindStatusCondition(p.Status.Conditions, CondRollbackHeld) != nil {
+				t.Fatal("the condition stays after the failures ended")
+			}
+		})
+	}
 	t.Run("hold resumes only with the exact generation", func(t *testing.T) {
 		p := base(PurePQCCanary, 3)
 		Advance(p, &p.Status, Observation{Now: t0, Trip: &Trip{Generation: 5, Reason: "LocalFuse"}})

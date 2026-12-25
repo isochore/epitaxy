@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-# Moves Deployment shop to hybrid key exchange, one half of the pods first. The certificate stays
-# classical. The short times suit a demonstration only.
-apiVersion: valence.io/v1alpha1
+# Moves Deployment shop to hybrid key exchange, one half of the pods first. The pods keep
+# their certificate. The short times suit a demonstration only.
+apiVersion: epitaxy.isochore.github.io/v1alpha1
 kind: CryptoMigrationPolicy
 metadata: {name: shop, namespace: shop}
 spec:
@@ -10,8 +10,7 @@ spec:
     certificateStrategy: ClassicalCertWithHybridKEM
     preferredTlsGroups: [X25519MLKEM768]
   credentialBindings:
-    deliveryMode: ValenceCsiEphemeral
-    classicalFallbackIssuerRef: {name: classical-ca, kind: ClusterIssuer, group: cert-manager.io}
+    deliveryMode: ExistingCertificate
   rolloutStrategy:
     executionMode: ReplicaCanary
     canaryStepsPercent: [50]

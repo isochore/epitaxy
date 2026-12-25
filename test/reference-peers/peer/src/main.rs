@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! `reference-peer`: TLS 1.3 client and server peers for the alpha certificate features.
-//! They are test infrastructure for Valence and are not hardened for
+//! They are test infrastructure for Epitaxy and are not hardened for
 //! production use.
 //!
 //! - `composite`: Composite ML-DSA (RFC 10073) certificates and CertificateVerify, on rustls with
@@ -33,7 +33,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use serde_json::{Value, json};
 
 #[derive(Parser)]
-#[command(about = "TLS 1.3 reference peers for Valence tests")]
+#[command(about = "TLS 1.3 reference peers for Epitaxy tests")]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,

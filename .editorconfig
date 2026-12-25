@@ -8,8 +8,9 @@ trim_trailing_whitespace = true
 indent_style = space
 indent_size = 2
 
-[{*.go,*.c,*.h,Makefile,go.mod}]
+[{*.go,*.c,*.h,*.sh,Makefile,go.mod}]
 indent_style = tab
+indent_size = 4
 
 [*.rs]
 indent_size = 4

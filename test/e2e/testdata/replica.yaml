@@ -1,5 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
-# Native pods that move to hybrid groups and then to ML-DSA certificates.
+# Native pods that move to hybrid groups and then to ML-DSA certificates. With Keep, they keep the
+# certificate of a Secret and stop at the hybrid groups.
+{{- if .Keep}}
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: shop, namespace: {{.NS}}}
+spec:
+  secretName: shop-tls
+  dnsNames: [shop.{{.NS}}.svc]
+  privateKey: {algorithm: ECDSA, size: 256}
+  issuerRef: {name: e2e-ecdsa-ca, kind: ClusterIssuer}
+---
+{{- end}}
 apiVersion: v1
 kind: Service
 metadata: {name: shop, namespace: {{.NS}}}
@@ -23,28 +35,38 @@ spec:
         resources: {requests: {cpu: 5m, memory: 16Mi}}
         readinessProbe: {tcpSocket: {port: 8443}, periodSeconds: 2}
         volumeMounts:
-        - {name: credentials, mountPath: /var/run/valence/credentials, readOnly: true}
+        - {name: credentials, mountPath: /var/run/epitaxy/credentials, readOnly: true}
       volumes:
       - name: credentials
+        {{- if .Keep}}
+        secret: {secretName: shop-tls}
+        {{- else}}
         csi:
-          driver: csi.valence.io
-          readOnly: true
+          driver: csi.epitaxy.isochore.github.io
           volumeAttributes: {mode: files, policy: {{.NS}}/shop}
+        {{- end}}
 ---
-apiVersion: valence.io/v1alpha1
+apiVersion: epitaxy.isochore.github.io/v1alpha1
 kind: CryptoMigrationPolicy
 metadata: {name: shop, namespace: {{.NS}}}
 spec:
   workloadSelector: {matchLabels: {app: shop}}
   targetProfile:
+    {{- if .Keep}}
+    certificateStrategy: ClassicalCertWithHybridKEM
+    {{- else}}
     certificateStrategy: DualStackECDSAAndMLDSA
     targetSignatureAlgorithm: ML-DSA-65
+    {{- end}}
     preferredTlsGroups: [X25519MLKEM768]
   credentialBindings:
-    deliveryMode: ValenceCsiEphemeral
+    {{- if .Keep}}
+    deliveryMode: ExistingCertificate
+    {{- else}}
+    deliveryMode: EpitaxyCsiEphemeral
     pqcIssuerRef: {name: e2e-mldsa-ca, kind: ClusterIssuer, group: cert-manager.io}
     classicalFallbackIssuerRef: {name: e2e-ecdsa-ca, kind: ClusterIssuer, group: cert-manager.io}
-    trustBundleSelector: {matchLabels: {valence.io/trust: {{.NS}}}}
+    {{- end}}
   rolloutStrategy:
     executionMode: ReplicaCanary
     canaryStepsPercent: {{.Steps}}

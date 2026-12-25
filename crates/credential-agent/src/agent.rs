@@ -24,11 +24,12 @@ use crate::keys::{KeyAlg, SlotKey};
 use crate::sync::Uplink;
 use crate::{files, metrics, mount, sds, stek};
 
-pub const TELEMETRY_RESOURCE: &str = "valence/telemetry-client";
-pub const TELEMETRY_TRUST_RESOURCE: &str = "valence/telemetry-trust";
+pub const TELEMETRY_RESOURCE: &str = "epitaxy/telemetry-client";
+pub const TELEMETRY_TRUST_RESOURCE: &str = "epitaxy/telemetry-trust";
 const MAX_CHAIN_BYTES: usize = 64 * 1024;
 const MAX_TRUST_BYTES: usize = 256 * 1024;
 const MAX_PODS: usize = 10_000;
+const SOCKET: &str = "sds.sock";
 
 pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -82,7 +83,7 @@ impl PolicyKey {
     }
 
     pub fn resource(&self, suffix: &str) -> String {
-        format!("valence/{}/{}/{suffix}", self.namespace, self.name)
+        format!("epitaxy/{}/{}/{suffix}", self.namespace, self.name)
     }
 }
 
@@ -90,6 +91,8 @@ impl PolicyKey {
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
     Sds,
+    /// SDS with only the telemetry client certificate: the proxy keeps the certificate of its user.
+    Telemetry,
     Files,
 }
 
@@ -121,6 +124,7 @@ pub struct Volume {
     issued: watch::Sender<u64>,
     last_error: Mutex<String>,
     sds: Option<watch::Sender<sds::Resources>>,
+    files: Option<files::Writer>,
     tasks: Mutex<Vec<JoinHandle<()>>>,
     /// The last binding of the pod. It stays when the operator removes the binding, so the
     /// volume keeps its cohort and its credentials until unpublish.
@@ -142,7 +146,15 @@ impl Volume {
         self.issued.subscribe()
     }
 
-    /// Waits until the volume holds credentials for all `slots`.
+    /// Waits until the last payload is in the volume. SDS secrets need no wait.
+    async fn settled(&self) -> Result<(), String> {
+        match &self.files {
+            Some(f) => f.settled().await,
+            None => Ok(()),
+        }
+    }
+
+    /// Waits until the volume holds and serves credentials for all `slots`.
     pub async fn ready(
         &self,
         slots: &BTreeSet<CredentialSlot>,
@@ -152,12 +164,18 @@ impl Volume {
         let wait = async {
             while !self.has(slots) {
                 if rx.changed().await.is_err() {
-                    break;
+                    return Ok(());
                 }
             }
+            self.settled().await
         };
         match tokio::time::timeout(timeout, wait).await {
-            Ok(()) if self.has(slots) => Ok(()),
+            Ok(Err(e)) => Err(format!("pod {}: {e}", self.spec.pod_uid)),
+            Err(_) if self.has(slots) => Err(format!(
+                "pod {}: files not written in time",
+                self.spec.pod_uid
+            )),
+            Ok(Ok(())) if self.has(slots) => Ok(()),
             _ => Err(format!(
                 "pod {}: credentials not ready: {}",
                 self.spec.pod_uid,
@@ -181,6 +199,16 @@ impl Serving {
         if let Some(mut old) = self.directive.replace(d) {
             zeroize_stek(&mut old);
         }
+    }
+
+    /// The volumes whose pod has a binding. A volume without one gets no new credentials, so a
+    /// directive does not wait for it; it keeps what it serves.
+    fn bound(&self) -> Vec<Arc<Volume>> {
+        self.volumes
+            .values()
+            .filter(|v| self.bindings.contains_key(&v.spec.pod_uid))
+            .cloned()
+            .collect()
     }
 }
 
@@ -355,9 +383,7 @@ impl Agent {
                     *lock(&v.binding) = Some(b.clone());
                 }
             }
-            if let Err(e) = render_all(st, s) {
-                tracing::warn!(policy = ?p.key, error = %e, "render");
-            }
+            render_all(st, s);
             s.volumes.values().cloned().collect::<Vec<_>>()
         });
         for v in volumes {
@@ -367,7 +393,12 @@ impl Agent {
 
     async fn handle(self: &Arc<Self>, p: &Arc<Policy>, d: StageDirective) -> StageAck {
         let (generation, policy_uid) = (d.generation, d.policy_uid.clone());
-        let (result, detail) = self.advance(p, d).await;
+        let (mut result, mut detail) = self.advance(p, d).await;
+        if matches!(result, StageResult::Applied | StageResult::Idempotent)
+            && let Err(e) = self.settled(p).await
+        {
+            (result, detail) = (StageResult::ApplyFailed, e);
+        }
         let st = p.fence.state();
         tracing::info!(policy = ?p.key, generation, result = ?result, detail, "directive");
         StageAck {
@@ -380,6 +411,21 @@ impl Agent {
             tripped_generation: st.tripped_at.unwrap_or(0),
             detail,
         }
+    }
+
+    /// Waits until the files of the bound pods are in place. It holds no lock, because a pod can
+    /// delay the writes in its volume.
+    async fn settled(&self, p: &Policy) -> Result<(), String> {
+        let volumes = p.fence.with(|_, s| s.bound());
+        let wait = async {
+            for v in &volumes {
+                v.settled().await?;
+            }
+            Ok(())
+        };
+        tokio::time::timeout(self.cfg.issue_timeout, wait)
+            .await
+            .unwrap_or_else(|_| Err("files not written in time".into()))
     }
 
     async fn advance(
@@ -416,20 +462,13 @@ impl Agent {
         let st = p.fence.state();
         if d.generation > st.generation || (d.generation == st.generation && digest == st.digest) {
             *lock(&p.pqc) = pqc;
-            let slots = plan_slots(&d);
-            // A volume whose pod has no binding cannot get new credentials, so the directive does
-            // not wait for it; it keeps what it serves.
-            let (volumes, bound): (Vec<_>, Vec<_>) = p.fence.with(|_, s| {
+            let (volumes, bound) = p.fence.with(|_, s| {
                 let all: Vec<_> = s.volumes.values().cloned().collect();
-                let bound = all
-                    .iter()
-                    .filter(|v| s.bindings.contains_key(&v.spec.pod_uid))
-                    .cloned()
-                    .collect();
-                (all, bound)
+                (all, s.bound())
             });
             for v in &volumes {
-                v.wanted.send_modify(|w| w.extend(slots.iter().copied()));
+                v.wanted
+                    .send_modify(|w| w.extend(plan_slots(v.spec.mode, &d)));
             }
             if d.generation > st.generation
                 && st
@@ -437,6 +476,7 @@ impl Agent {
                     .is_none_or(|t| ack_trip.is_some_and(|a| a >= t))
             {
                 for v in &bound {
+                    let slots = plan_slots(v.spec.mode, &d);
                     if let Err(e) = v.ready(&slots, self.cfg.issue_timeout).await {
                         return (StageResult::ApplyFailed, e);
                     }
@@ -446,7 +486,8 @@ impl Agent {
         let preflight = d.stage() == MigrationStage::Preflight;
         let result = p.fence.advance(d.generation, digest, ack_trip, |next, s| {
             s.set_directive(std::mem::take(&mut d));
-            render_all(next, s)
+            render_all(next, s);
+            Ok(())
         });
         match result {
             Ok(Advanced::Applied) => {
@@ -552,9 +593,7 @@ impl Agent {
         };
         let started = Instant::now();
         match p.fence.trip(generation, |st, s| {
-            if let Err(e) = render_all(st, s) {
-                tracing::error!(policy = ?key, error = %e, "fallback render");
-            }
+            render_all(st, s);
         }) {
             Ok(true) => {
                 tracing::warn!(policy = ?key, generation, fallback_us = started.elapsed().as_micros() as u64,
@@ -583,11 +622,7 @@ impl Agent {
     pub fn tick(&self) {
         let policies: Vec<_> = lock(&self.policies).values().cloned().collect();
         for p in policies {
-            p.fence.with(|st, s| {
-                if let Err(e) = render_all(st, s) {
-                    tracing::warn!(policy = ?p.key, error = %e, "render");
-                }
-            });
+            p.fence.with(|st, s| render_all(st, s));
         }
     }
 
@@ -622,7 +657,17 @@ impl Agent {
                 self.mount(&spec).map_err(|e| {
                     tonic::Status::internal(format!("mount {}: {e}", spec.target.display()))
                 })?;
-                self.attach(spec).map_err(tonic::Status::internal)?
+                let listener = match spec.mode {
+                    Mode::Sds | Mode::Telemetry => {
+                        let l = mount::bind_unix(&spec.target.join(SOCKET)).await;
+                        Some(l.map_err(|e| {
+                            tonic::Status::internal(format!("bind SDS socket: {e}"))
+                        })?)
+                    }
+                    Mode::Files => None,
+                };
+                self.attach(spec, listener)
+                    .map_err(tonic::Status::internal)?
             }
         };
         if v.spec.mode == Mode::Files {
@@ -647,16 +692,30 @@ impl Agent {
         }
     }
 
-    /// Starts serving a mounted volume.
-    fn attach(self: &Arc<Self>, spec: VolumeSpec) -> Result<Arc<Volume>, String> {
+    /// Starts serving a mounted volume. Without a `listener`, the SDS task binds the socket: the pod
+    /// runs already and can delay it.
+    fn attach(
+        self: &Arc<Self>,
+        spec: VolumeSpec,
+        listener: Option<tokio::net::UnixListener>,
+    ) -> Result<Arc<Volume>, String> {
         let p = self.policy(&spec.policy).map_err(|e| e.to_string())?;
-        let (sds, listener) = match spec.mode {
-            Mode::Sds => {
-                let l = mount::bind_unix(&spec.target.join("sds.sock"))
-                    .map_err(|e| format!("bind SDS socket: {e}"))?;
-                (Some(watch::channel(sds::Resources::default()).0), Some(l))
+        let mut tasks = Vec::new();
+        let (sds, files) = match spec.mode {
+            Mode::Sds | Mode::Telemetry => {
+                let (tx, rx) = watch::channel(sds::Resources::default());
+                tasks.push(tokio::spawn(serve_sds(
+                    spec.target.join(SOCKET),
+                    listener,
+                    rx,
+                )));
+                (Some(tx), None)
             }
-            Mode::Files => (None, None),
+            Mode::Files => {
+                let (writer, run) = files::Writer::new(spec.target.clone(), spec.fs_group);
+                tasks.push(tokio::spawn(run));
+                (None, Some(writer))
+            }
         };
         let base = base_slots(spec.mode);
         let v = Arc::new(Volume {
@@ -667,31 +726,19 @@ impl Agent {
             issued: watch::channel(0).0,
             last_error: Mutex::new("no issuance yet".into()),
             sds,
-            tasks: Mutex::default(),
+            files,
+            tasks: Mutex::new(tasks),
             binding: Mutex::default(),
         });
-        if let (Some(tx), Some(listener)) = (&v.sds, listener) {
-            let svc = sds::Sds::service(tx.subscribe());
-            let incoming = tokio_stream::wrappers::UnixListenerStream::new(listener);
-            let id = v.spec.volume_id.clone();
-            lock(&v.tasks).push(tokio::spawn(async move {
-                if let Err(e) = tonic::transport::Server::builder()
-                    .add_service(svc)
-                    .serve_with_incoming(incoming)
-                    .await
-                {
-                    tracing::error!(volume = %id, error = %e, "SDS server");
-                }
-            }));
-        }
         p.fence.with(|st, s| {
             if let Some(d) = &s.directive {
-                v.wanted.send_modify(|w| w.extend(plan_slots(d)));
+                v.wanted
+                    .send_modify(|w| w.extend(plan_slots(v.spec.mode, d)));
             }
             *lock(&v.binding) = s.bindings.get(&v.spec.pod_uid).cloned();
             s.volumes.insert(v.spec.volume_id.clone(), v.clone());
-            render(st, s, &v)
-        })?;
+            render(st, s, &v, &lock(&v.creds));
+        });
         lock(&self.volumes).insert(v.spec.volume_id.clone(), v.clone());
         let (agent, pw, vw) = (Arc::downgrade(self), Arc::downgrade(&p), Arc::downgrade(&v));
         lock(&v.tasks).push(tokio::spawn(issuer(agent, pw, vw)));
@@ -765,7 +812,7 @@ impl Agent {
             match spec {
                 Some(spec) if mounted.contains(&spec.target) => {
                     restored.insert(spec.target.clone());
-                    if let Err(e) = self.attach(spec) {
+                    if let Err(e) = self.attach(spec, None) {
                         tracing::error!(record = %path.display(), error = %e, "restore volume");
                     }
                 }
@@ -899,10 +946,12 @@ impl Agent {
                     break;
                 }
             }
+            v.settled().await
         };
         tokio::time::timeout(self.cfg.issue_timeout, wait)
             .await
-            .map_err(|_| format!("rotation: {}", lock(&v.last_error)))
+            .unwrap_or_else(|_| Err(lock(&v.last_error).clone()))
+            .map_err(|e| format!("rotation: {e}"))
     }
 }
 
@@ -916,12 +965,38 @@ fn hydrate(p: &Policy, mut d: StageDirective) {
             .is_none_or(|cur| cur.generation < d.generation)
         {
             s.set_directive(std::mem::take(&mut d));
-            if let Err(e) = render_all(st, s) {
-                tracing::warn!(policy = ?p.key, error = %e, "render");
-            }
+            render_all(st, s);
         }
     });
     zeroize_stek(&mut d);
+}
+
+/// The SDS server of one volume.
+async fn serve_sds(
+    socket: PathBuf,
+    listener: Option<tokio::net::UnixListener>,
+    resources: watch::Receiver<sds::Resources>,
+) {
+    let listener = match listener {
+        Some(l) => l,
+        None => loop {
+            match mount::bind_unix(&socket).await {
+                Ok(l) => break l,
+                Err(e) => {
+                    tracing::error!(socket = %socket.display(), error = %e, retry_in = ?files::RETRY, "bind SDS socket");
+                    tokio::time::sleep(files::RETRY).await;
+                }
+            }
+        },
+    };
+    let incoming = tokio_stream::wrappers::UnixListenerStream::new(listener);
+    if let Err(e) = tonic::transport::Server::builder()
+        .add_service(sds::Sds::service(resources))
+        .serve_with_incoming(incoming)
+        .await
+    {
+        tracing::error!(socket = %socket.display(), error = %e, "SDS server");
+    }
 }
 
 /// The issuance and renewal loop of one volume.
@@ -968,10 +1043,13 @@ async fn issuer(
                                 .duration_since(SystemTime::now())
                                 .unwrap_or_default(),
                     );
-                    lock(&v.creds).insert(slot, Arc::new(c));
-                    if let Err(e) = p.fence.with(|st, s| render(st, s, &v)) {
-                        tracing::error!(volume = %v.spec.volume_id, error = %e, "render");
-                    }
+                    p.fence.with(|st, s| {
+                        // A waiter that sees the credential then also sees its payload.
+                        let mut creds = lock(&v.creds);
+                        creds.insert(slot, Arc::new(c));
+                        render(st, s, &v, &creds);
+                    });
+                    let _ = tokio::time::timeout(agent.cfg.issue_timeout, v.settled()).await;
                     v.issued.send_modify(|n| *n += 1);
                     tracing::info!(volume = %v.spec.volume_id, slot = ?slot, "credential issued");
                 }
@@ -1003,13 +1081,16 @@ async fn issuer(
 fn base_slots(mode: Mode) -> BTreeSet<CredentialSlot> {
     match mode {
         Mode::Sds => BTreeSet::from([CredentialSlot::Classical, CredentialSlot::TelemetryClient]),
+        Mode::Telemetry => BTreeSet::from([CredentialSlot::TelemetryClient]),
         Mode::Files => BTreeSet::from([CredentialSlot::Classical]),
     }
 }
 
-/// Slots that a directive serves, which a volume must hold before the directive applies.
-fn plan_slots(d: &StageDirective) -> BTreeSet<CredentialSlot> {
-    let mut s = BTreeSet::from([CredentialSlot::Classical]);
+/// Slots that a volume must hold before a directive applies. The telemetry client certificate is not
+/// one of them, because a rollback must not wait for it.
+fn plan_slots(mode: Mode, d: &StageDirective) -> BTreeSet<CredentialSlot> {
+    let mut s = base_slots(mode);
+    s.remove(&CredentialSlot::TelemetryClient);
     for r in d.sds_plan.iter().flat_map(|p| &p.resources) {
         s.extend(
             [r.slot(), r.fallback_slot()]
@@ -1073,20 +1154,23 @@ fn validate(key: &PolicyKey, d: &StageDirective) -> Result<Option<KeyAlg>, Strin
     Ok(pqc)
 }
 
-fn render_all(st: &FenceState, s: &Serving) -> Result<(), String> {
-    let mut first = Ok(());
+fn render_all(st: &FenceState, s: &Serving) {
     for v in s.volumes.values() {
-        if let Err(e) = render(st, s, v) {
-            tracing::error!(volume = %v.spec.volume_id, error = %e, "render");
-            first = first.and(Err(e));
-        }
+        render(st, s, v, &lock(&v.creds));
     }
-    first
 }
 
 /// What a volume serves for the fence state and the directive. After a trip, every resource
 /// serves its fallback slot, so the canary name carries classical material.
-fn render(st: &FenceState, s: &Serving, v: &Volume) -> Result<(), String> {
+///
+/// It runs under the fence and on a runtime worker, so it only hands the content over. The SDS
+/// streams and the files writer of the volume take the last one.
+fn render(
+    st: &FenceState,
+    s: &Serving,
+    v: &Volume,
+    creds: &BTreeMap<CredentialSlot, Arc<Credential>>,
+) {
     let tripped = st.tripped_at.is_some();
     let key = &v.spec.policy;
     let d = s.directive.as_ref();
@@ -1098,7 +1182,6 @@ fn render(st: &FenceState, s: &Serving, v: &Volume) -> Result<(), String> {
             .filter(|s| *s != CredentialSlot::Unspecified)
             .unwrap_or(CredentialSlot::Classical)
     };
-    let creds = lock(&v.creds).clone();
     let trust: String = [CredentialSlot::Classical, CredentialSlot::Pqc]
         .iter()
         .filter_map(|s| creds.get(s).map(|c| c.trust.trim_end().to_owned()))
@@ -1106,8 +1189,8 @@ fn render(st: &FenceState, s: &Serving, v: &Volume) -> Result<(), String> {
         .into_iter()
         .map(|t| t + "\n")
         .collect();
-    match (v.spec.mode, &v.sds) {
-        (Mode::Sds, Some(tx)) => {
+    match (&v.sds, &v.files) {
+        (Some(tx), _) => {
             let mut out = BTreeMap::new();
             for cohort in ["baseline", "canary"] {
                 if let Some(c) = creds.get(&slot_for(cohort)) {
@@ -1122,16 +1205,22 @@ fn render(st: &FenceState, s: &Serving, v: &Volume) -> Result<(), String> {
                 let name = key.resource("trust");
                 out.insert(name.clone(), sds::validation_context(&name, &trust));
             }
-            if let Some(ring) = d.and_then(|d| d.stek_ring.as_ref()) {
+            let stek = ["stek", "stek-canary"].map(|s| key.resource(s));
+            if !s.bindings.contains_key(&v.spec.pod_uid) {
+                // The author of a pod chooses the policy of the volume, so the name gives no
+                // right to the shared keys. A pod that had a binding keeps its last keys: without
+                // them, an Envoy that restarts in the pod would wait without an end.
+                let old = tx.borrow();
+                out.extend(stek.into_iter().filter_map(|n| {
+                    let keys = old.secrets.get(&n)?.clone();
+                    Some((n, keys))
+                }));
+            } else if let Some(ring) = d.and_then(|d| d.stek_ring.as_ref()) {
                 let keys = stek::keys(ring, &v.spec.pod_uid, SystemTime::now());
                 if !keys.is_empty() {
                     let canary: Vec<_> = keys.iter().map(|k| stek::canary_key(k)).collect();
                     let canary: Vec<&[u8]> = canary.iter().map(|k| k.as_slice()).collect();
-                    for (suffix, keys) in [
-                        ("stek", keys.as_slice()),
-                        ("stek-canary", canary.as_slice()),
-                    ] {
-                        let name = key.resource(suffix);
+                    for (name, keys) in stek.into_iter().zip([keys.as_slice(), canary.as_slice()]) {
                         out.insert(name.clone(), sds::session_ticket_keys(&name, keys));
                     }
                 }
@@ -1141,16 +1230,16 @@ fn render(st: &FenceState, s: &Serving, v: &Volume) -> Result<(), String> {
                     TELEMETRY_RESOURCE.into(),
                     sds::tls_certificate(TELEMETRY_RESOURCE, &c.chain, &c.key.private_key_pem()),
                 );
-                // The trust bundle of this slot is the Valence internal CA, for the engine.
+                // The trust bundle of this slot is the Epitaxy internal CA, for the engine.
                 out.insert(
                     TELEMETRY_TRUST_RESOURCE.into(),
                     sds::validation_context(TELEMETRY_TRUST_RESOURCE, &c.trust),
                 );
             }
             sds::publish(tx, out);
-            Ok(())
         }
-        _ => {
+        (None, None) => {}
+        (None, Some(writer)) => {
             let (canary, list) = lock(&v.binding)
                 .as_ref()
                 .map_or_else(Default::default, |b| {
@@ -1163,7 +1252,7 @@ fn render(st: &FenceState, s: &Serving, v: &Volume) -> Result<(), String> {
             let top = creds
                 .get(&top)
                 .or_else(|| creds.get(&CredentialSlot::Classical));
-            let Some(top) = top else { return Ok(()) };
+            let Some(top) = top else { return };
             let (key_mode, crt_mode) = if v.spec.fs_group.is_some() {
                 (0o440, 0o444)
             } else {
@@ -1203,15 +1292,7 @@ fn render(st: &FenceState, s: &Serving, v: &Volume) -> Result<(), String> {
                     payload.extend(set(dir, c));
                 }
             }
-            files::write(
-                &v.spec.target,
-                &payload,
-                files::Ownership {
-                    gid: v.spec.fs_group,
-                },
-            )
-            .map(|_| ())
-            .map_err(|e| format!("write files to {}: {e}", v.spec.target.display()))
+            writer.publish(payload);
         }
     }
 }

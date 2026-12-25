@@ -2,7 +2,7 @@
 
 //! The two gRPC clients of the probe: `TelemetryIngest.Report` to the engine leader and
 //! `NodeLocal.Outcomes` to the credential agent of the node. Both are client streams on the
-//! authenticated Valence channel. While the peer is away, a bounded buffer keeps the newest
+//! authenticated Epitaxy channel. While the peer is away, a bounded buffer keeps the newest
 //! messages and drops the oldest: the engine only counts a batch as late after its window
 //! closed, and the fuse looks at the last seconds. A reconnect waits with an exponential
 //! backoff. The protocol acknowledges a stream as a whole, so messages that were already on a
@@ -30,8 +30,6 @@ pub const MAX_BUFFERED_BATCHES: usize = 30;
 pub const MAX_BUFFERED_OUTCOMES: usize = 4_096;
 pub const BACKOFF_MIN: Duration = Duration::from_millis(500);
 pub const BACKOFF_MAX: Duration = Duration::from_secs(30);
-/// A connect that takes longer fails, so a peer address that drops packets cannot stop the reconnect.
-pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// A stream ends after this time and a new one starts on the same connection. The answer at the
 /// end is the only acknowledgement, so this bounds what a vanished peer node can swallow, and
 /// each stream carries a token that the kubelet rotated recently.
@@ -160,14 +158,10 @@ async fn pump<T: Send + 'static>(
     };
     let mut backoff = BACKOFF_MIN;
     loop {
-        let connect = tokio::time::timeout(
-            CONNECT_TIMEOUT,
-            channel::connect(&ep.address, &ep.server_name, ep.tls.clone()),
-        );
+        let connect = channel::connect(&ep.address, &ep.server_name, ep.tls.clone());
         let error = match input.during(connect).await {
-            Err(_) => Status::deadline_exceeded(format!("connect {}: no answer", ep.address)),
-            Ok(Err(e)) => Status::unavailable(format!("connect {}: {e}", ep.address)),
-            Ok(Ok(ch)) => loop {
+            Err(e) => Status::unavailable(format!("connect {}: {e}", ep.address)),
+            Ok(ch) => loop {
                 let sent = stats.sent.load(Ordering::Relaxed);
                 let end = stream(&mut input, &stats, |rx| {
                     call(ch.clone(), ep.token.clone(), rx)

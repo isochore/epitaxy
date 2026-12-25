@@ -38,11 +38,11 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
-	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
-	"github.com/isoyuki/valence/internal/operator"
-	"github.com/isoyuki/valence/internal/rollout"
-	"github.com/isoyuki/valence/internal/testenv"
-	agilityv1 "github.com/isoyuki/valence/proto/valence/agility/v1"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/operator"
+	"github.com/isochore/epitaxy/internal/rollout"
+	"github.com/isochore/epitaxy/internal/testenv"
+	agilityv1 "github.com/isochore/epitaxy/proto/epitaxy/agility/v1"
 )
 
 const soak = 10 * time.Second
@@ -74,7 +74,7 @@ func gatewayIP(t *testing.T) string {
 func startSmokeOperator(t *testing.T, k kube, cfg *rest.Config, c client.Client, scheme *runtime.Scheme, internal *testenv.CA) (*smokeOperator, string) {
 	t.Helper()
 	dir := t.TempDir()
-	if err := internal.WriteServingDir(dir, "valence-operator.valence-system.svc"); err != nil {
+	if err := internal.WriteServingDir(dir, "epitaxy-operator.epitaxy-system.svc"); err != nil {
 		t.Fatal(err)
 	}
 	engine, err := testenv.StartEngine(dir)
@@ -101,11 +101,11 @@ func startSmokeOperator(t *testing.T, k kube, cfg *rest.Config, c client.Client,
 	}
 	clock := clocktesting.NewFakeClock(time.Now())
 	op, err := operator.New(mgr, operator.Options{
-		Protected: []string{"kube-system", "valence-system", "envoy-gateway-system", "cert-manager"},
-		MinMSS:    1360, MaxRetransRatio: 0.02, STEKRotation: 24 * time.Hour,
+		Protected:             []string{"kube-system", "epitaxy-system", "envoy-gateway-system", "cert-manager"},
+		EnvoyGatewayNamespace: "envoy-gateway-system", MinMSS: 1360, MaxRetransRatio: 0.02, STEKRotation: 24 * time.Hour,
 		TrustDomain: "cluster.local", ClusterDomain: "cluster.local",
 		GRPCAddr: fmt.Sprintf("0.0.0.0:%d", port), TLSDir: dir, EngineAddr: engine.Addr, EngineTokenFile: tokenFile,
-		Clock: clock, InternalCAIssuer: "valence-internal-ca",
+		Clock: clock, InternalCAIssuer: "epitaxy-internal-ca",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -155,7 +155,7 @@ func at(stage string, step int32) func(*v1alpha1.CryptoMigrationPolicy) bool {
 }
 
 func rolloutSmoke(t *testing.T, k kube, cfg *rest.Config, c client.Client, scheme *runtime.Scheme) {
-	internal, err := testenv.NewCA("valence internal CA", false)
+	internal, err := testenv.NewCA("epitaxy internal CA", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +213,7 @@ func canaryShare(t *testing.T, url string, n int) float64 {
 		if err := json.Unmarshal(b, &echo); err != nil {
 			t.Fatalf("echo response %q: %v", b, err)
 		}
-		if strings.HasPrefix(echo.Pod, "shop-valence-canary-") {
+		if strings.HasPrefix(echo.Pod, "shop-epitaxy-canary-") {
 			canary++
 		}
 	}
@@ -242,7 +242,7 @@ func watchEndpoints(t *testing.T, c client.Client, ns, svc string) *endpointWatc
 					for _, e := range s.Endpoints {
 						if e.Conditions.Ready != nil && *e.Conditions.Ready {
 							ready++
-							if e.TargetRef != nil && strings.HasPrefix(e.TargetRef.Name, "shop-valence-canary-") {
+							if e.TargetRef != nil && strings.HasPrefix(e.TargetRef.Name, "shop-epitaxy-canary-") {
 								w.mu.Lock()
 								w.canaryHit = e.TargetRef.Name
 								w.mu.Unlock()
@@ -281,7 +281,7 @@ func upstreamShare(t *testing.T, k kube, op *smokeOperator) {
 			WorkloadSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "shop"}},
 			TargetProfile:    v1alpha1.TargetCryptoProfileSpec{CertificateStrategy: "ClassicalCertWithHybridKEM"},
 			CredentialBindings: v1alpha1.CredentialBindingsSpec{
-				DeliveryMode:               "ValenceCsiEphemeral",
+				DeliveryMode:               "EpitaxyCsiEphemeral",
 				ClassicalFallbackIssuerRef: &v1alpha1.ExternalIssuerReference{Name: "classical-ca"},
 			},
 			RolloutStrategy: v1alpha1.CanaryRolloutSpec{
@@ -360,7 +360,7 @@ func probeImage(t *testing.T) string {
 	if err := os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte("FROM scratch\nCOPY probe /probe\nENTRYPOINT [\"/probe\"]\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	image := "valence-smoke-probe:" + clusterName
+	image := "epitaxy-smoke-probe:" + clusterName
 	if out, err := exec.Command("docker", "build", "-t", image, dir).CombinedOutput(); err != nil {
 		t.Fatalf("docker build: %v\n%s", err, out)
 	}
@@ -377,7 +377,7 @@ func realAgent(t *testing.T, k kube, op *smokeOperator, addr string, internal *t
 	key, _ := internal.KeyPEM()
 	agentCrt, agentKey := func() ([]byte, []byte) {
 		d := t.TempDir()
-		if err := internal.WriteServingDir(d, "valence-credential-agent.valence-system.svc"); err != nil {
+		if err := internal.WriteServingDir(d, "epitaxy-credential-agent.epitaxy-system.svc"); err != nil {
 			t.Fatal(err)
 		}
 		c, _ := os.ReadFile(filepath.Join(d, "tls.crt"))
@@ -390,16 +390,16 @@ func realAgent(t *testing.T, k kube, op *smokeOperator, addr string, internal *t
 	}
 	k.retry("apply", "-f", writeTemp(t, []byte(strings.NewReplacer("image: IMAGE", "image: "+image, "OPERATOR", addr).Replace(string(b)))))
 	for _, args := range [][]string{
-		{"-n", "valence-system", "delete", "configmap/valence-internal-ca", "secret/valence-credential-agent-tls", "secret/valence-internal-ca", "--ignore-not-found"},
-		{"-n", "valence-system", "create", "configmap", "valence-internal-ca", "--from-file=ca.crt=" + writeTemp(t, internal.PEM)},
-		{"-n", "valence-system", "create", "secret", "tls", "valence-credential-agent-tls", "--cert=" + writeTemp(t, agentCrt), "--key=" + writeTemp(t, agentKey)},
-		{"-n", "valence-system", "create", "secret", "tls", "valence-internal-ca", "--cert=" + writeTemp(t, internal.PEM), "--key=" + writeTemp(t, key)},
+		{"-n", "epitaxy-system", "delete", "configmap/epitaxy-internal-ca", "secret/epitaxy-credential-agent-tls", "secret/epitaxy-internal-ca", "--ignore-not-found"},
+		{"-n", "epitaxy-system", "create", "configmap", "epitaxy-internal-ca", "--from-file=ca.crt=" + writeTemp(t, internal.PEM)},
+		{"-n", "epitaxy-system", "create", "secret", "tls", "epitaxy-credential-agent-tls", "--cert=" + writeTemp(t, agentCrt), "--key=" + writeTemp(t, agentKey)},
+		{"-n", "epitaxy-system", "create", "secret", "tls", "epitaxy-internal-ca", "--cert=" + writeTemp(t, internal.PEM), "--key=" + writeTemp(t, key)},
 		{"apply", "-f", filepath.Join("..", "..", "config", "samples", "csidriver.yaml")},
 	} {
 		k.run(args...)
 	}
 	k.retry("apply", "-f", filepath.Join("testdata", "kind", "agent.yaml"))
-	k.run("-n", "valence-system", "rollout", "status", "daemonset/valence-credential-agent", "--timeout=180s")
+	k.run("-n", "epitaxy-system", "rollout", "status", "daemonset/epitaxy-credential-agent", "--timeout=180s")
 
 	pkey := types.NamespacedName{Namespace: "smoke-agent", Name: "gw"}
 	p := &v1alpha1.CryptoMigrationPolicy{
@@ -494,16 +494,16 @@ func realAgent(t *testing.T, k kube, op *smokeOperator, addr string, internal *t
 	probe := probeImage(t)
 	loadImage(t, probe)
 	gen := strconv.FormatInt(now.Status.RolloutGeneration, 10)
-	pod := fmt.Sprintf(`{"apiVersion":"v1","kind":"Pod","metadata":{"name":"probe-trip","namespace":"valence-system"},
-"spec":{"serviceAccountName":"valence-probe","nodeName":%q,"restartPolicy":"Never","containers":[{"name":"probe","image":%q,
+	pod := fmt.Sprintf(`{"apiVersion":"v1","kind":"Pod","metadata":{"name":"probe-trip","namespace":"epitaxy-system"},
+"spec":{"serviceAccountName":"epitaxy-probe","nodeName":%q,"restartPolicy":"Never","containers":[{"name":"probe","image":%q,
 "imagePullPolicy":"Never","args":["--policy-namespace=smoke-agent","--policy=gw","--generation=%s"],
-"volumeMounts":[{"name":"run","mountPath":"/var/run/valence"},{"name":"ca","mountPath":"/etc/valence/ca"},{"name":"token","mountPath":"/var/run/secrets/valence/agent"}]}],
-"volumes":[{"name":"run","hostPath":{"path":"/var/run/valence"}},{"name":"ca","configMap":{"name":"valence-internal-ca"}},
-{"name":"token","projected":{"sources":[{"serviceAccountToken":{"audience":"valence-credential-agent","expirationSeconds":3600,"path":"token"}}]}}]}}`,
+"volumeMounts":[{"name":"run","mountPath":"/var/run/epitaxy"},{"name":"ca","mountPath":"/etc/epitaxy/ca"},{"name":"token","mountPath":"/var/run/secrets/epitaxy/agent"}]}],
+"volumes":[{"name":"run","hostPath":{"path":"/var/run/epitaxy"}},{"name":"ca","configMap":{"name":"epitaxy-internal-ca"}},
+{"name":"token","projected":{"sources":[{"serviceAccountToken":{"audience":"epitaxy-credential-agent","expirationSeconds":3600,"path":"token"}}]}}]}}`,
 		clusterName+"-control-plane", probe, gen)
-	k.run("delete", "pod", "-n", "valence-system", "probe-trip", "--ignore-not-found")
+	k.run("delete", "pod", "-n", "epitaxy-system", "probe-trip", "--ignore-not-found")
 	k.run("apply", "-f", writeTemp(t, []byte(pod)))
-	k.run("wait", "-n", "valence-system", "pod/probe-trip", "--for=jsonpath={.status.phase}=Succeeded", "--timeout=120s")
+	k.run("wait", "-n", "epitaxy-system", "pod/probe-trip", "--for=jsonpath={.status.phase}=Succeeded", "--timeout=120s")
 	held := op.drive(t, pkey, 2*time.Minute, func(p *v1alpha1.CryptoMigrationPolicy) bool {
 		return p.Status.Breaker.State == rollout.HoldForReview
 	}, func(*v1alpha1.CryptoMigrationPolicy) bool { return true })

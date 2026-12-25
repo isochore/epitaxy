@@ -25,18 +25,17 @@ import (
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
-	"github.com/isoyuki/valence/api/registry"
-	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
-	"github.com/isoyuki/valence/internal/agentsync"
-	"github.com/isoyuki/valence/internal/composite"
-	"github.com/isoyuki/valence/internal/featuregate"
-	"github.com/isoyuki/valence/internal/runtimegroups"
+	"github.com/isochore/epitaxy/api/registry"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/agentsync"
+	"github.com/isochore/epitaxy/internal/composite"
+	"github.com/isochore/epitaxy/internal/featuregate"
+	"github.com/isochore/epitaxy/internal/runtimegroups"
 )
 
 // PreFlight checks. Each is condition PreFlight<Name>.
@@ -113,7 +112,7 @@ func (r *Reconciler) preflight(ctx context.Context, p *v1alpha1.CryptoMigrationP
 				c = notApplicable()
 			}
 		case "CredentialDelivery":
-			c = credentialDelivery(p)
+			c = credentialDelivery(p, t)
 		case "CertificateIssuance":
 			c = issuance(certs)
 		case "TrustAnchors":
@@ -286,18 +285,18 @@ func sdsSecretReference(p *v1alpha1.CryptoMigrationPolicy, t *target) check {
 	if p.Spec.RolloutStrategy.ExecutionMode != Downstream {
 		return notApplicable()
 	}
-	if p.Spec.CredentialBindings.DeliveryMode != EnvoySds {
-		return fail("DeliveryModeUnsupported", Downstream+" needs deliveryMode EnvoySds")
+	if m := p.Spec.CredentialBindings.DeliveryMode; m != EnvoySds && m != ExistingCertificate {
+		return fail("DeliveryModeUnsupported", Downstream+" needs deliveryMode EnvoySds or ExistingCertificate")
 	}
-	if t.listener.TLS == nil || len(t.listener.TLS.CertificateRefs) == 0 {
-		return fail("NoCertificateRef", "the listener has no certificateRefs")
-	}
-	for _, ls := range t.gateway.Status.Listeners {
-		if ls.Name == t.listener.Name && meta.IsStatusConditionTrue(ls.Conditions, string(gwapiv1.ListenerConditionResolvedRefs)) {
-			return pass("the listener references its certificate and reports ResolvedRefs=True")
+	for _, l := range t.targets {
+		if len(l.TLS.CertificateRefs) == 0 {
+			return fail("NoCertificateRef", "listener "+string(l.Name)+" has no certificateRefs")
+		}
+		if !listenerCondition(t.gateway, l.Name, gwapiv1.ListenerConditionResolvedRefs) {
+			return fail("RefsNotResolved", "listener "+string(l.Name)+" does not report ResolvedRefs=True")
 		}
 	}
-	return fail("RefsNotResolved", "the listener does not report ResolvedRefs=True")
+	return pass("each listener references its certificate and reports ResolvedRefs=True")
 }
 
 // runtimeGroups fails when the pod template or a running pod of the target
@@ -378,13 +377,16 @@ func (r *Reconciler) featureGates(ctx context.Context, p *v1alpha1.CryptoMigrati
 		}
 		if !ok {
 			return unsupported("PodCertificateKeyUnsupported", "the API server rejects podCertificate key type "+keyType+
-				": enable the Kubernetes feature gate PodCertificateMLDSA (1.38 or later) on the kube-apiserver and the kubelets, then restart valence-operator"), nil
+				": enable the Kubernetes feature gate PodCertificateMLDSA (1.38 or later) on the kube-apiserver and the kubelets, then restart epitaxy-operator"), nil
 		}
 	}
 	return pass("the strategy has its gates"), nil
 }
 
 func issuance(certs []testCert) check {
+	if len(certs) == 0 {
+		return notApplicable()
+	}
 	var msgs []string
 	for _, c := range certs {
 		if c.state.status != metav1.ConditionTrue {
@@ -439,7 +441,7 @@ func checkLeafKeyUsage(leaf *x509.Certificate, alg string) check {
 // quicAmplification checks that the canary chain fits the RFC 9000 section 8 limit for one 1,200-byte Initial.
 // Elision does not change the result: a caller without trust anchor IDs gets the complete chain.
 func quicAmplification(p *v1alpha1.CryptoMigrationPolicy, wcs *v1alpha1.WorkloadCryptoSummary, certs []testCert) check {
-	if wcs == nil || !wcs.Status.HasQuicListener {
+	if wcs == nil || !wcs.Status.HasQuicListener || p.Spec.CredentialBindings.DeliveryMode == ExistingCertificate {
 		return notApplicable()
 	}
 	// Clients with an address validation token skip Retry, so 90 percent counts as a listener that sends Retry.
@@ -482,6 +484,9 @@ func signatureSize(leaf *x509.Certificate) int {
 // testCertificates creates one test CertificateRequest per slot and reads its result.
 func (r *Reconciler) testCertificates(ctx context.Context, p *v1alpha1.CryptoMigrationPolicy, t *target) ([]testCert, error) {
 	cb := p.Spec.CredentialBindings
+	if cb.DeliveryMode == ExistingCertificate {
+		return nil, nil
+	}
 	slots := []struct {
 		name string
 		ref  *v1alpha1.ExternalIssuerReference
@@ -534,7 +539,7 @@ func (r *Reconciler) testCertificate(ctx context.Context, p *v1alpha1.CryptoMigr
 	}
 	h := sha256.New()
 	_, _ = fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%v", p.UID, slot, ref.Name, ref.Kind, ref.Group, alg, id.URI, id.DNS)
-	name := "valence-preflight-" + hex.EncodeToString(h.Sum(nil))[:20]
+	name := "epitaxy-preflight-" + hex.EncodeToString(h.Sum(nil))[:20]
 	cr := &unstructured.Unstructured{}
 	cr.SetGroupVersionKind(agentsync.CertificateRequestGVK)
 	err = r.Client.Get(ctx, client.ObjectKey{Namespace: p.Namespace, Name: name}, cr)
@@ -567,7 +572,7 @@ func (r *Reconciler) testCertificate(ctx context.Context, p *v1alpha1.CryptoMigr
 		cr.SetGroupVersionKind(agentsync.CertificateRequestGVK)
 		cr.SetNamespace(p.Namespace)
 		cr.SetName(name)
-		cr.SetAnnotations(map[string]string{"valence.io/policy": p.Namespace + "/" + p.Name, "valence.io/slot": slot})
+		cr.SetAnnotations(map[string]string{"epitaxy.isochore.github.io/policy": p.Namespace + "/" + p.Name, "epitaxy.isochore.github.io/slot": slot})
 		cr.SetOwnerReferences([]metav1.OwnerReference{ownerRef(p)})
 		err = r.Client.Create(ctx, cr)
 		switch {

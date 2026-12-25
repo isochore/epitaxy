@@ -10,5 +10,5 @@ COPY . .
 RUN cargo auditable build --release --locked -p credential-agent
 
 FROM gcr.io/distroless/cc-debian13@sha256:d3060f1f46d2e4b2e11b5dfc1244df4402ec9f3e3cc2ecca5eae6bd1ee76890a
-COPY --from=build /src/target/release/valence-credential-agent /usr/bin/valence-credential-agent
-ENTRYPOINT ["/usr/bin/valence-credential-agent"]
+COPY --from=build /src/target/release/epitaxy-credential-agent /usr/bin/epitaxy-credential-agent
+ENTRYPOINT ["/usr/bin/epitaxy-credential-agent"]

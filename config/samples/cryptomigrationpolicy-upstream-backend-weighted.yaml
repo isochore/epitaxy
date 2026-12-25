@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Backend Service behind a gateway. The key exchange moves to hybrid groups and the certificates stay classical.
-apiVersion: valence.io/v1alpha1
+apiVersion: epitaxy.isochore.github.io/v1alpha1
 kind: CryptoMigrationPolicy
 metadata:
   name: checkout-backend
@@ -11,7 +11,7 @@ spec:
   targetProfile:
     certificateStrategy: ClassicalCertWithHybridKEM
   credentialBindings:
-    deliveryMode: ValenceCsiEphemeral
+    deliveryMode: EpitaxyCsiEphemeral
     classicalFallbackIssuerRef:
       name: ecdsa-p256-ca
       kind: ClusterIssuer

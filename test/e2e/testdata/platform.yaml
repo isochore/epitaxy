@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-# What the cluster of a user has before Valence: issuers, an OCI registry with TLS and passwords,
+# What the cluster of a user has before Epitaxy: issuers, an OCI registry with TLS and passwords,
 # and a GatewayClass.
 apiVersion: v1
 kind: Namespace
-metadata: {name: valence-e2e}
+metadata: {name: epitaxy-e2e}
 ---
 apiVersion: cert-manager.io/v1
 kind: ClusterIssuer
@@ -45,16 +45,16 @@ spec: {ca: {secretName: e2e-mldsa-ca}}
 ---
 apiVersion: cert-manager.io/v1
 kind: Certificate
-metadata: {name: registry, namespace: valence-e2e}
+metadata: {name: registry, namespace: epitaxy-e2e}
 spec:
   secretName: registry-tls
-  dnsNames: [registry.valence-e2e.svc]
+  dnsNames: [registry.epitaxy-e2e.svc]
   privateKey: {algorithm: ECDSA, size: 256}
   issuerRef: {name: e2e-ecdsa-ca, kind: ClusterIssuer}
 ---
 apiVersion: apps/v1
 kind: Deployment
-metadata: {name: registry, namespace: valence-e2e}
+metadata: {name: registry, namespace: epitaxy-e2e}
 spec:
   selector: {matchLabels: {app: registry}}
   template:
@@ -67,7 +67,7 @@ spec:
         - {name: REGISTRY_HTTP_TLS_CERTIFICATE, value: /tls/tls.crt}
         - {name: REGISTRY_HTTP_TLS_KEY, value: /tls/tls.key}
         - {name: REGISTRY_AUTH, value: htpasswd}
-        - {name: REGISTRY_AUTH_HTPASSWD_REALM, value: valence-e2e}
+        - {name: REGISTRY_AUTH_HTPASSWD_REALM, value: epitaxy-e2e}
         - {name: REGISTRY_AUTH_HTPASSWD_PATH, value: /auth/htpasswd}
         readinessProbe: {tcpSocket: {port: 5000}}
         volumeMounts:
@@ -79,7 +79,7 @@ spec:
 ---
 apiVersion: v1
 kind: Service
-metadata: {name: registry, namespace: valence-e2e}
+metadata: {name: registry, namespace: epitaxy-e2e}
 spec:
   selector: {app: registry}
   ports: [{port: 5000}]

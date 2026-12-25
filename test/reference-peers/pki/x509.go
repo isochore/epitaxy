@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package pki builds the X.509 certificates of the Valence reference CA. It writes
+// Package pki builds the X.509 certificates of the Epitaxy reference CA. It writes
 // the TBSCertificate itself, because crypto/x509 cannot sign with or certify a
 // Composite ML-DSA key and cannot express an MTC proof. It is test infrastructure.
 package pki
@@ -23,7 +23,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/isoyuki/valence/internal/composite"
+	"github.com/isochore/epitaxy/internal/composite"
 )
 
 var (

@@ -18,7 +18,7 @@ work=$(mktemp -d)
 trap '$sudo rm -rf "$work"' EXIT
 
 $sudo "$unit" "$@"
-$sudo env VALENCE_FLIGHTS="$work/flights" "$net" "$@"
+$sudo env EPITAXY_FLIGHTS="$work/flights" "$net" "$@"
 
 cc=${CC_FUZZ:-clang}
 "$cc" -std=gnu11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \

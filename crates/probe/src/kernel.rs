@@ -216,10 +216,10 @@ pub(crate) fn guard_self_test(conn_store: &dyn MapCore) -> Result<Duration> {
     let (mut server, _) = listener.accept().ctx(|| "self-test accept".into())?;
 
     let conn = abi::Conn {
-        transport: abi::Transport::VALENCE_TR_TCP_TLS.0 as u8,
-        role: abi::Role::VALENCE_ROLE_SERVER.0 as u8,
-        state: abi::ConnState::VALENCE_ST_BLOCKED.0 as u8,
-        outcome: abi::Outcome::VALENCE_OUT_BLOCKED.0 as u8,
+        transport: abi::Transport::EPITAXY_TR_TCP_TLS.0 as u8,
+        role: abi::Role::EPITAXY_ROLE_SERVER.0 as u8,
+        state: abi::ConnState::EPITAXY_ST_BLOCKED.0 as u8,
+        outcome: abi::Outcome::EPITAXY_OUT_BLOCKED.0 as u8,
         ..Default::default()
     };
     conn_store

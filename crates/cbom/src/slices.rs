@@ -133,7 +133,7 @@ impl Slices {
         Ok(())
     }
 
-    /// Adds one handshake on a `valence-canary-<policy>-<n>` filter chain. `hybrid` is true when it
+    /// Adds one handshake on an `epitaxy-canary-<policy>-<n>` filter chain. `hybrid` is true when it
     /// negotiated a hybrid or pure ML-KEM group.
     pub fn add_proxy(
         &mut self,

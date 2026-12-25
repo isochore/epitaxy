@@ -7,14 +7,14 @@ The constants are in `bpf/tls.h`, `bpf/sensor.bpf.c` and `bpf/abi.h`. This page 
 
 | Program | Hook | Job |
 | :--- | :--- | :--- |
-| `valence_sockops` | `sock_ops` | The state changes and retransmissions of a socket |
-| `valence_ingress`, `valence_egress` | `cgroup_skb` | The packets of a socket, and the guard |
+| `epitaxy_sockops` | `sock_ops` | The state changes and retransmissions of a socket |
+| `epitaxy_ingress`, `epitaxy_egress` | `cgroup_skb` | The packets of a socket, and the guard |
 | Programs in `bpf/uprobe.bpf.c` | `uprobe_multi` | Certificates in TLS libraries, only in deep discovery |
 
 The three sensor programs attach to the root cgroup with BPF links in multi-attach mode, so programs of a CNI continue to run.
-The loader pins the links and the maps below `/sys/fs/bpf/valence`. Three rules follow.
+The loader pins the links and the maps below `/sys/fs/bpf/epitaxy`. Three rules follow.
 
-- The hooks continue after the probe exits. An upgrade replaces the program behind a pinned link, so no packet passes without a hook.
+- The hooks continue after the probe exits. An upgrade replaces the program behind a pinned link, so no packet passes without a hook. After an uninstall, `epitaxy-probe --detach` runs on each node and removes the pins. The kernel then detaches the programs.
 - The map directory has the ABI version in its name. A layout change needs a new version. The loader removes the maps of other versions.
 - The loader clears old entries of `cgroup_skip`. Otherwise the entries of earlier probe pods fill the pinned map.
 
@@ -22,7 +22,7 @@ The loader pins the links and the maps below `/sys/fs/bpf/valence`. Three rules 
 
 ## Connection storage
 
-Each socket with a handshake has one `struct valence_conn` in `SK_STORAGE`. The kernel frees it with the socket, so an entry cannot leak and no table can fill.
+Each socket with a handshake has one `struct epitaxy_conn` in `SK_STORAGE`. The kernel frees it with the socket, so an entry cannot leak and no table can fill.
 
 Creation is the expensive step, and most packets belong to bulk transfers. The path is therefore ordered by cost:
 
@@ -34,12 +34,13 @@ Creation is the expensive step, and most packets belong to bulk transfers. The p
 Consequences and rules:
 
 - STARTTLS works, because the match does not need the first byte of the connection. A handshake after more than 16,384 bytes is not seen.
-- A ClientHello in the third segment of the TCP handshake arrives on the listener socket, which has no storage. The program counts it as missed.
+- A ClientHello can arrive on the listener socket, before the kernel makes the socket of the connection. This occurs with `TCP_DEFER_ACCEPT`, with TCP Fast Open, and when the last segment of the TCP handshake is lost. The program then keeps the state in an LRU map with the addresses and ports as the key. The first packet of the new socket moves it to the storage. Many connections at the same time can push an entry out of the map. A ServerHello of a socket without state shows this. The program counts it as missed, and the evidence about the callers of the node starts again.
+- A strict server socket is different: it has storage from the start. [Guard](#guard) tells you why.
 - Some paths drop large packets and send no ICMP error. Of a ClientHello in two segments, the server then sees only the second one. When the first data on a server socket has a sequence number after a gap, the program reports one lost segment. This report is evidence for the check `PathMss` and not a connection. The retransmission of the first segment starts the usual tracking.
 - The payload length comes from `skb->len`. The IP header has the length 0 in a BIG TCP packet.
 - Both SSH directions can create the storage at the same time on two CPUs. The creator writes the fields, then a full barrier, and `state` last. A reader checks `state` first.
 - The program deletes the storage after it emits the summary. A blocked connection keeps it, because the guard needs it for each later packet.
-- When a socket leaves the established state, the callback decides an outcome that no packet decided. At `BPF_TCP_CLOSE` it always deletes the storage.
+- When a socket leaves the established state, the callback decides an outcome that no packet decided. A guarded socket waits until `BPF_TCP_CLOSE`, because its server can still send a ServerHello after a FIN. At `BPF_TCP_CLOSE` it always deletes the storage.
 
 ## Record cursor
 
@@ -52,7 +53,7 @@ The cursor follows TLS records across segments. `cgroup_skb` on ingress runs bef
 | Overlap | Continue at the first new byte |
 | After a gap | Stop this direction and set the desynchronized flag |
 
-The client direction starts at the first ClientHello byte. The server direction starts at the first payload packet whose first byte is a handshake or an alert.
+The client direction starts at the first ClientHello byte. The first payload packet of the server must start with a handshake or an alert. If not, the direction stops with the desynchronized flag. For a guarded server, the search continues in later segments.
 
 The cursor consumes malformed fields and then stops. Its stop position therefore depends only on the byte stream and not on the segments. The replay test checks this property at each byte position.
 
@@ -65,7 +66,7 @@ A selected PSK without a server key share is `psk_ke`. It has no new key exchang
 The programs copy the clear part of each direction to a ring buffer in chunks: the ClientHello, the TLS 1.2 certificates, or the SSH key exchange.
 Each direction has a fixed maximum, and each packet has a maximum number of chunks. A longer flight sets a truncation flag, and the probe reports what it has.
 
-Ring buffers have no common order. A summary can arrive before its last chunk, so the probe waits 250 ms after a summary. The join key is the socket cookie.
+Ring buffers have no common order. A summary can arrive before its last chunk, so the probe waits for one more poll, 100 ms, after a summary. The join key is the socket cookie.
 A producer wakes the probe only above 2 MiB of pending data. The probe polls each 100 ms, so most nodes need no wakeup.
 A wakeup is an interrupt on the CPU of the packet. In a virtual machine, it took about 40 µs.
 
@@ -82,7 +83,7 @@ A Finished record has at least 45 bytes, and an empty client Certificate has 25 
 - Two hooks can decide at the same time. An atomic OR of the decided flag selects one owner, and only the owner writes the outcome.
 - When the ring buffer is full, the owner keeps a pending flag. The next hook of the socket tries again.
 
-At a close without a decision, `vl_close` uses this order:
+At a close without a decision, `ep_close` uses this order. Before a ServerHello, a guarded connection first uses a client alert, and then a stop of a cursor.
 
 1. The protocol is not TLS: unknown.
 2. No ServerHello, or not TLS 1.3: closed.
@@ -101,6 +102,7 @@ These cases are known and accepted:
 | The first answer of the server has exactly 2 bytes and the connection closes | Server alert |
 | A session ticket after the client flight | `OK`, because the server accepted the Finished |
 | A session ticket in the first server flight | It does not count |
+| The client closes before the server answers its Finished, for example a port check of a distant server | Unknown, so the inventory does not list the key exchange |
 | TLS 1.2 | `OK` needs a ChangeCipherSpec and a Finished in both directions |
 
 ## QUIC
@@ -123,19 +125,51 @@ The outcome is `OK` when both directions sent a short header. A CONNECTION_CLOSE
 
 The guard enforces a minimum group for a pod, in mode `SocketReset`. A `cgroup_skb` program can only pass or drop a packet, and it cannot end a socket. The guard therefore combines two hooks.
 
-1. At the creation of the storage, the program copies the minimum of the cgroup from the strict map. A change applies to later connections.
+1. At the start of the connection, the program copies the minimum of the cgroup from the strict map. A change applies to later connections.
 2. The ServerHello decides. The packet with the ServerHello passes, because it has only public values.
 3. From then on, ingress drops each packet of the socket. The client Finished never arrives, so the application never sees the connection.
 4. The server retransmits. The retransmission callback sets `TCP_USER_TIMEOUT` to 1 ms, and the kernel closes the socket with `ETIMEDOUT`.
 5. The next packet of the client finds no socket and gets a reset.
 
-The probe tests this path at start with a loopback connection. Without a passed test, the check `KernelGuard` fails, and no policy with `SocketReset` starts.
+### Input of the decision
+
+The decision uses only bytes that the local server sends. The client direction is not usable, also not with reassembly: ingress runs before TCP, so it also sees segments that TCP then drops, for example with a wrong checksum.
+Such a segment can look like an alert, a gap or a different protocol. Before the ServerHello, all events of the client direction therefore only stop the client cursor and the report of the offered groups.
+
+The guard needs the position of the first server byte, so the storage must exist before the first payload.
+
+1. `sock_ops` runs when a server socket is established and knows the next sequence number. It has no helper that reads the cgroup of the socket, so it cannot find the minimum there.
+2. Ingress sees each SYN and the last packet of each TCP handshake on the listener. It can read the cgroup, and it writes the minimum to `strict_socks`, a `SK_STORAGE` map with `BPF_F_CLONE`, on the listener.
+3. The kernel copies this entry to the new socket. `sock_ops` finds it and creates the storage.
+
+Other listeners pay one lookup in the strict map for each packet, and other connections pay nothing for each packet.
+A socket from before the minimum has no entry. It gets its storage from a ClientHello, with the present send position of the socket.
+
+`guard` in `struct epitaxy_conn` has the state:
+
+| State | Server bytes | A stop of the parser |
+| :--- | :--- | :--- |
+| `SEARCH` | No ServerHello yet. The fields can arrive one byte at a time. | Not TLS: the connection passes, and the search starts again at the next segment |
+| `TLS` | The headers of a ServerHello and its legacy version were correct | Blocks the connection |
+| `OFF` | The guard accepted the ServerHello, or the first bytes were an SSH banner | The usual rules apply |
+
+- A HelloRetryRequest keeps the state `TLS`. A fatal alert from the server ends the guard.
+- A Multipath TCP server can send one stream in parts over several TCP connections, and each has its own `sock`. Ingress therefore drops each SYN with the option `MP_JOIN` on a strict listener. With the default `ip mptcp` limits, a server does not open such a connection itself.
+- The user timeout of a blocked Multipath TCP connection ends only the TCP connection below it. The socket of the application waits for its own timeout and receives no data.
+- The search has no byte limit. A client can request as much text as it wants before STARTTLS.
+- The search tests the start of a segment and not each byte. A test of each byte costs too much for plaintext servers. This is the reason for the limit of STARTTLS.
+- A strict connection without a ClientHello and without a ServerHello gives no event at its end. Otherwise each health check would be a failed handshake.
+- When the client direction was not readable and the guard accepted the ServerHello, the outcome is unknown.
+
+### Self-test and strict map
+
+The probe tests this path at start with a loopback connection. Without a passed test, the check `KernelGuard` fails. A policy with `SocketReset` then stays in `PreFlight`, unless it has `requirePreFlightChecks: false`.
 
 Three rules protect other traffic:
 
 - The probe writes the strict map only after both watches (pods and policies) are complete. An incomplete list could remove or add a minimum.
 - Protected namespaces never get a minimum.
-- A policy applies only to pods with the canary label and the annotation `valence.io/injected`. A pod without the injected configuration would lose all connections.
+- A policy applies only to pods with the canary label and the annotation `epitaxy.isochore.github.io/injected`. A pod without the injected configuration would lose all connections.
 
 The map is pinned. The guard continues while the probe is down, with the last known minimum.
 
@@ -149,12 +183,12 @@ The code has a form that looks unusual for these reasons:
 | No `bpf_loop`, no kfunc, no open-coded iterator | Linux 5.15 does not have them |
 | The object uses BPF v2 instructions | The compiler otherwise puts two 32-bit spills in one stack slot, which the verifier rejects without `CAP_PERFMON` |
 | `atomic_fetch_or` is an encoded instruction | For BPF v2, clang has no 32-bit atomic operations |
-| Each field of `vl_pkt` has 8 bytes and one store | Before Linux 6.9, a second store to a slot is rejected without `CAP_PERFMON` |
-| `VL_CLAMP` and `VL_ADVANCE` are assembly | Linux 5.15 loses the bounds of a value after a 32-bit copy |
+| Each field of `ep_pkt` has 8 bytes and one store | Before Linux 6.9, a second store to a slot is rejected without `CAP_PERFMON` |
+| `EP_CLAMP` and `EP_ADVANCE` are assembly | Linux 5.15 loses the bounds of a value after a 32-bit copy |
 | The record parser is a global function in an unrolled loop | The verifier checks a global function once and not at each of the 64 calls |
 | The storage is looked up a second time | On the path of other protocols, the first pointer is a constant 0. The verifier follows this path past the protocol test. |
 
-A caller must not read stack memory after it passed the memory to a global function. `vl_btf_anchor` has no function at run time. It keeps the types in the BTF data for the generated Rust code.
+A caller must not read stack memory after it passed the memory to a global function. `ep_btf_anchor` has no function at run time. It keeps the types in the BTF data for the generated Rust code.
 
 `verifier_cost` in `test/bpf/net.rs` limits the number of verified instructions. When a change exceeds it, first look for a loop that the verifier cannot prune, and raise the limit only after a review.
 A load on 5.15 and 6.1 is part of each change: `hack/test-kernels.sh` runs the unit suite there.
@@ -211,8 +245,8 @@ The cohort hash must be the same as in Envoy: XXH64 of the address text with the
 
 `BPF_PROG_TEST_RUN` creates a new socket for each run. Storage does not survive between two runs, and `sock_ops` has no test run. Three seams make the code testable:
 
-- The parsers take a `struct valence_conn *` and do not look up the storage. `test/bpf/test.bpf.c` includes the production source and passes state from an array map.
-- `tls.h` gets its helpers (`vl_load`, `vl_now`, `vl_cnt`, `vl_group_class`) from the file that includes it. `fuzz_tls.c` compiles the same parser for user space.
+- The parsers take a `struct epitaxy_conn *` and do not look up the storage. `test/bpf/test.bpf.c` includes the production source and passes state from an array map.
+- `tls.h` gets its helpers (`ep_load`, `ep_now`, `ep_cnt`, `ep_group_class`) from the file that includes it. `fuzz_tls.c` compiles the same parser for user space.
 - A test run holds one page of data. The limits for chunks and for GSO packets need real sockets, so `net.rs` tests them.
 
 `production_load` in `unit.rs` loads the real object with the real capabilities. A test with all capabilities does not find the errors in the table above.

@@ -9,14 +9,14 @@
 
 #[allow(clippy::all, unused_imports)]
 mod skel {
-    include!(concat!(env!("OUT_DIR"), "/valence_test.skel.rs"));
+    include!(concat!(env!("OUT_DIR"), "/epitaxy_test.skel.rs"));
 }
 
 use libbpf_rs::skel::{OpenSkel, SkelBuilder};
 use libbpf_rs::{MapCore, MapFlags, ProgramInput, RingBufferBuilder};
 use probe::Event;
 use probe::abi::{self, Conn, ConnSummary, Counter, Flag, Outcome};
-use skel::{ValenceTestSkel, ValenceTestSkelBuilder};
+use skel::{EpitaxyTestSkel, EpitaxyTestSkelBuilder};
 use std::cell::RefCell;
 use std::mem::MaybeUninit;
 use std::rc::Rc;
@@ -212,18 +212,22 @@ const SKB_MAX: usize = 3000;
 const ISN_S: u32 = 0x10000000;
 
 struct Rig {
-    skel: ValenceTestSkel<'static>,
+    skel: EpitaxyTestSkel<'static>,
     events: Rc<RefCell<Vec<Event>>>,
     rb: libbpf_rs::RingBuffer<'static>,
     /// The local socket is the client: C2S is egress.
     client: bool,
+    /// The socket exists before the cgroup becomes strict.
+    existing: bool,
+    /// The next segments are not the first of their stream.
+    head_lost: bool,
     cookie: u64,
 }
 
 impl Rig {
     fn new() -> Self {
         let storage = Box::leak(Box::new(MaybeUninit::uninit()));
-        let mut open = ValenceTestSkelBuilder::default()
+        let mut open = EpitaxyTestSkelBuilder::default()
             .open(storage)
             .expect("open test object");
         // A small ring lets the tests fill it and check the retry path.
@@ -254,6 +258,8 @@ impl Rig {
             events,
             rb,
             client: true,
+            existing: false,
+            head_lost: false,
             cookie: 1,
         }
     }
@@ -316,9 +322,13 @@ impl Rig {
     }
 
     fn run(&self, pkt: &[u8], egress: bool, gso: Option<(u32, u32)>) -> u32 {
-        let mut tin = [0u8; 16];
+        let mut tin = [0u8; 24];
+        tin[16] = self.head_lost.into();
         tin[..8].copy_from_slice(&self.cookie.to_ne_bytes());
         tin[8..12].copy_from_slice(&u32::from(egress).to_ne_bytes());
+        if !self.client && !self.existing {
+            tin[12..16].copy_from_slice(&ISN_S.to_ne_bytes());
+        }
         self.skel
             .maps
             .test_in
@@ -338,7 +348,7 @@ impl Rig {
         };
         self.skel
             .progs
-            .valence_test_skb
+            .epitaxy_test_skb
             .test_run(input)
             .expect("test run")
             .return_value
@@ -375,7 +385,7 @@ impl Rig {
         };
         self.skel
             .progs
-            .valence_test_close
+            .epitaxy_test_close
             .test_run(input)
             .expect("close run");
     }
@@ -489,8 +499,8 @@ fn split_every_position(r: &mut Rig) -> T {
     let whole = r.conn();
     eq!(whole.dir[1].nrec, 7);
     eq!(whole.selected_group, 0x11ec);
-    check!(has(&whole, Flag::VALENCE_F_SH_SEEN) && has(&whole, Flag::VALENCE_F_TLS13));
-    check!(whole.flags & (f(Flag::VALENCE_F_DESYNC) | f(Flag::VALENCE_F_MALFORMED)) == 0);
+    check!(has(&whole, Flag::EPITAXY_F_SH_SEEN) && has(&whole, Flag::EPITAXY_F_TLS13));
+    check!(whole.flags & (f(Flag::EPITAXY_F_DESYNC) | f(Flag::EPITAXY_F_MALFORMED)) == 0);
     for k in 1..flight.len() {
         r.reset(true);
         r.c2s(0, &c);
@@ -511,7 +521,7 @@ fn split_every_position(r: &mut Rig) -> T {
         r.c2s(k.max(6) as u32, &c[k.max(6)..]);
         r.s2c(0, &flight);
         eq!(r.conn().dir[0].nrec, 1);
-        check!(has(&r.conn(), Flag::VALENCE_F_SH_SEEN));
+        check!(has(&r.conn(), Flag::EPITAXY_F_SH_SEEN));
     }
     Ok(())
 }
@@ -556,22 +566,22 @@ fn retransmit_and_overlap(r: &mut Rig) -> T {
 
 fn hole_desyncs(r: &mut Rig) -> T {
     let flight = server_flight13(0x11ec);
-    let before = r.counter(Counter::VALENCE_CNT_DESYNC);
+    let before = r.counter(Counter::EPITAXY_CNT_DESYNC);
     r.reset(true);
     r.c2s(0, &ch(300));
     r.s2c(0, &flight[..100]);
     r.s2c(200, &flight[200..]);
     let c = r.conn();
     check!(c.dir[1].flags & 0x02 != 0);
-    check!(has(&c, Flag::VALENCE_F_DESYNC));
-    eq!(c.outcome, out(Outcome::VALENCE_OUT_UNKNOWN));
-    eq!(r.counter(Counter::VALENCE_CNT_DESYNC), before + 1);
-    eq!(one_summary(r)?.outcome, out(Outcome::VALENCE_OUT_UNKNOWN));
+    check!(has(&c, Flag::EPITAXY_F_DESYNC));
+    eq!(c.outcome, out(Outcome::EPITAXY_OUT_UNKNOWN));
+    eq!(r.counter(Counter::EPITAXY_CNT_DESYNC), before + 1);
+    eq!(one_summary(r)?.outcome, out(Outcome::EPITAXY_OUT_UNKNOWN));
     Ok(())
 }
 
 fn step_limit(r: &mut Rig) -> T {
-    let before = r.counter(Counter::VALENCE_CNT_STEP_LIMIT);
+    let before = r.counter(Counter::EPITAXY_CNT_STEP_LIMIT);
     let sh = Sh::tls13(0x001d).rec();
     let n = sh.len() as u32;
     // An empty record costs one step: 64 of them fit in one skb, 65 do not.
@@ -581,18 +591,18 @@ fn step_limit(r: &mut Rig) -> T {
         let b: Vec<u8> = (0..count).flat_map(|_| enc(0)).collect();
         r.s2c(n, &b);
         let c = r.conn();
-        eq!(has(&c, Flag::VALENCE_F_STEP_LIMIT), limited);
-        eq!(c.outcome == out(Outcome::VALENCE_OUT_UNKNOWN), limited);
+        eq!(has(&c, Flag::EPITAXY_F_STEP_LIMIT), limited);
+        eq!(c.outcome == out(Outcome::EPITAXY_OUT_UNKNOWN), limited);
         if !limited {
             eq!(c.dir[1].nrec, 65);
         }
     }
-    eq!(r.counter(Counter::VALENCE_CNT_STEP_LIMIT), before + 1);
+    eq!(r.counter(Counter::EPITAXY_CNT_STEP_LIMIT), before + 1);
     Ok(())
 }
 
 fn stream_limits(r: &mut Rig) -> T {
-    let before = r.counter(Counter::VALENCE_CNT_STREAM_LIMIT);
+    let before = r.counter(Counter::EPITAXY_CNT_STREAM_LIMIT);
     // 513 records in one direction.
     r.reset(false);
     let mut off = 0u32;
@@ -604,7 +614,7 @@ fn stream_limits(r: &mut Rig) -> T {
         r.c2s(off, &b);
         off += b.len() as u32;
     }
-    check!(has(&r.conn(), Flag::VALENCE_F_STREAM_LIMIT));
+    check!(has(&r.conn(), Flag::EPITAXY_F_STREAM_LIMIT));
     eq!(r.conn().dir[0].nrec, 513);
     // A record that starts at stream offset 65,536.
     r.reset(false);
@@ -619,15 +629,15 @@ fn stream_limits(r: &mut Rig) -> T {
         off += b.len() as u32;
     }
     eq!(off, 65536);
-    check!(!has(&r.conn(), Flag::VALENCE_F_STREAM_LIMIT));
+    check!(!has(&r.conn(), Flag::EPITAXY_F_STREAM_LIMIT));
     r.c2s(off, &ccs());
-    check!(has(&r.conn(), Flag::VALENCE_F_STREAM_LIMIT));
-    eq!(r.counter(Counter::VALENCE_CNT_STREAM_LIMIT), before + 2);
+    check!(has(&r.conn(), Flag::EPITAXY_F_STREAM_LIMIT));
+    eq!(r.counter(Counter::EPITAXY_CNT_STREAM_LIMIT), before + 2);
     Ok(())
 }
 
 fn malformed_headers(r: &mut Rig) -> T {
-    let before = r.counter(Counter::VALENCE_CNT_MALFORMED);
+    let before = r.counter(Counter::EPITAXY_CNT_MALFORMED);
     let bad: [&[u8]; 4] = [
         &[19, 3, 3, 0, 1, 0],       // content type 19
         &[23, 3, 5, 0, 1, 0],       // version 0x0305
@@ -638,8 +648,8 @@ fn malformed_headers(r: &mut Rig) -> T {
         r.reset(true);
         r.hello(&Sh::tls12().rec());
         r.s2c(Sh::tls12().rec().len() as u32, b);
-        check!(has(&r.conn(), Flag::VALENCE_F_MALFORMED));
-        eq!(r.conn().outcome, out(Outcome::VALENCE_OUT_UNKNOWN));
+        check!(has(&r.conn(), Flag::EPITAXY_F_MALFORMED));
+        eq!(r.conn().outcome, out(Outcome::EPITAXY_OUT_UNKNOWN));
     }
     // TLS 1.3 records stop at 16,640 bytes; 18,432 is valid for TLS 1.2.
     r.reset(true);
@@ -648,12 +658,12 @@ fn malformed_headers(r: &mut Rig) -> T {
         Sh::tls13(0x001d).rec().len() as u32,
         &[23, 3, 3, 0x41, 0x01],
     );
-    check!(has(&r.conn(), Flag::VALENCE_F_MALFORMED));
+    check!(has(&r.conn(), Flag::EPITAXY_F_MALFORMED));
     r.reset(true);
     r.hello(&Sh::tls12().rec());
     r.s2c(Sh::tls12().rec().len() as u32, &[23, 3, 3, 0x48, 0x00]);
-    check!(!has(&r.conn(), Flag::VALENCE_F_MALFORMED));
-    eq!(r.counter(Counter::VALENCE_CNT_MALFORMED), before + 5);
+    check!(!has(&r.conn(), Flag::EPITAXY_F_MALFORMED));
+    eq!(r.counter(Counter::EPITAXY_CNT_MALFORMED), before + 5);
     Ok(())
 }
 
@@ -661,22 +671,22 @@ fn server_sync(r: &mut Rig) -> T {
     // A server that does not speak TLS.
     r.reset(true);
     r.hello(b"HTTP/1.1 400 Bad Request\r\n\r\n");
-    check!(has(&r.conn(), Flag::VALENCE_F_DESYNC));
-    eq!(one_summary(r)?.outcome, out(Outcome::VALENCE_OUT_UNKNOWN));
+    check!(has(&r.conn(), Flag::EPITAXY_F_DESYNC));
+    eq!(one_summary(r)?.outcome, out(Outcome::EPITAXY_OUT_UNKNOWN));
     // A server that rejects the client hello with a plaintext alert.
     r.reset(true);
     r.hello(&alert(2, 40));
     let s = one_summary(r)?;
-    eq!(s.outcome, out(Outcome::VALENCE_OUT_ABORT_SERVER_ALERT));
+    eq!(s.outcome, out(Outcome::EPITAXY_OUT_ABORT_SERVER_ALERT));
     eq!((s.alert_from, s.alert_desc), (2, 40));
-    check!(s.has(Flag::VALENCE_F_ALERT_PLAINTEXT));
+    check!(s.has(Flag::EPITAXY_F_ALERT_PLAINTEXT));
     // A first server segment of one byte still synchronizes.
     r.reset(true);
     let flight = server_flight13(0x11ec);
     r.c2s(0, &ch(300));
     r.s2c(0, &flight[..1]);
     r.s2c(1, &flight[1..]);
-    check!(has(&r.conn(), Flag::VALENCE_F_SH_SEEN));
+    check!(has(&r.conn(), Flag::EPITAXY_F_SH_SEEN));
     Ok(())
 }
 
@@ -692,14 +702,14 @@ fn alert_straddle(r: &mut Rig) -> T {
         let s = one_summary(r)?;
         eq!(
             (s.outcome, s.alert_from, s.alert_desc),
-            (out(Outcome::VALENCE_OUT_ABORT_SERVER_ALERT), 2, 42)
+            (out(Outcome::EPITAXY_OUT_ABORT_SERVER_ALERT), 2, 42)
         );
     }
     // A warning alert decides nothing.
     r.reset(true);
     r.hello(&cat(&[&sh, &alert(1, 0)]));
     eq!(r.conn().outcome, 0);
-    check!(has(&r.conn(), Flag::VALENCE_F_ALERT_PLAINTEXT));
+    check!(has(&r.conn(), Flag::EPITAXY_F_ALERT_PLAINTEXT));
     Ok(())
 }
 
@@ -748,7 +758,7 @@ fn sh_fields(r: &mut Rig) -> T {
     r.reset(true);
     r.hello(&sh.rec());
     let c = r.conn();
-    check!(has(&c, Flag::VALENCE_F_SH_SEEN) && !has(&c, Flag::VALENCE_F_TLS13));
+    check!(has(&c, Flag::EPITAXY_F_SH_SEEN) && !has(&c, Flag::EPITAXY_F_TLS13));
     eq!(
         (c.tls_version, c.cipher_suite, c.group_class),
         (0x0303, 0xc02f, 0)
@@ -762,12 +772,12 @@ fn sh_group_classes(r: &mut Rig) -> T {
         r.hello(&Sh::tls13(g.codepoint).rec());
         let c = r.conn();
         eq!(c.group_class, g.class as u8);
-        check!(!has(&c, Flag::VALENCE_F_GROUP_UNKNOWN));
+        check!(!has(&c, Flag::EPITAXY_F_GROUP_UNKNOWN));
     }
     r.reset(true);
     r.hello(&Sh::tls13(0x2a2a).rec());
     let c = r.conn();
-    check!(has(&c, Flag::VALENCE_F_GROUP_UNKNOWN));
+    check!(has(&c, Flag::EPITAXY_F_GROUP_UNKNOWN));
     eq!(c.group_class, 0);
     Ok(())
 }
@@ -810,7 +820,7 @@ fn sh_malformed(r: &mut Rig) -> T {
     for (name, b) in cases {
         r.reset(true);
         r.hello(&b);
-        if !has(&r.conn(), Flag::VALENCE_F_MALFORMED) {
+        if !has(&r.conn(), Flag::EPITAXY_F_MALFORMED) {
             return Err(format!("{name}: not malformed: {:?}", r.conn()));
         }
     }
@@ -830,7 +840,7 @@ fn hello_retry(r: &mut Rig) -> T {
         r.s2c(0, &s2c);
         let c = r.conn();
         eq!(c.hrr_count, 1);
-        check!(!has(&c, Flag::VALENCE_F_SH_SEEN));
+        check!(!has(&c, Flag::EPITAXY_F_SH_SEEN));
         eq!(c.sh.phase, 0);
         let mut c2 = if with_ccs { ccs() } else { vec![] };
         c2.extend(ch(1400));
@@ -838,8 +848,8 @@ fn hello_retry(r: &mut Rig) -> T {
         let sh = server_flight13(0x11ec);
         r.s2c(s2c.len() as u32, &sh);
         let c = r.conn();
-        check!(has(&c, Flag::VALENCE_F_SH_SEEN));
-        check!(!has(&c, Flag::VALENCE_F_FIN_C2S));
+        check!(has(&c, Flag::EPITAXY_F_SH_SEEN));
+        check!(!has(&c, Flag::EPITAXY_F_FIN_C2S));
         eq!(
             (c.hrr_count, c.selected_group, c.group_class),
             (1, 0x11ec, 2)
@@ -875,7 +885,7 @@ fn downgrade_sentinel(r: &mut Rig) -> T {
             }
             .rec(),
         );
-        check!(has(&r.conn(), Flag::VALENCE_F_DOWNGRADE_SENTINEL));
+        check!(has(&r.conn(), Flag::EPITAXY_F_DOWNGRADE_SENTINEL));
     }
     let mut random = [9u8; 32];
     random[24..].copy_from_slice(&[0x44, 0x4F, 0x57, 0x4E, 0x47, 0x52, 0x44, 2]);
@@ -887,7 +897,7 @@ fn downgrade_sentinel(r: &mut Rig) -> T {
         }
         .rec(),
     );
-    check!(!has(&r.conn(), Flag::VALENCE_F_DOWNGRADE_SENTINEL));
+    check!(!has(&r.conn(), Flag::EPITAXY_F_DOWNGRADE_SENTINEL));
     Ok(())
 }
 
@@ -904,9 +914,9 @@ fn psk_modes(r: &mut Rig) -> T {
         .rec(),
     );
     let c = r.conn();
-    check!(has(&c, Flag::VALENCE_F_PSK_SELECTED));
+    check!(has(&c, Flag::EPITAXY_F_PSK_SELECTED));
     eq!((c.selected_group, c.group_class), (0, 0));
-    check!(!has(&c, Flag::VALENCE_F_GROUP_UNKNOWN));
+    check!(!has(&c, Flag::EPITAXY_F_GROUP_UNKNOWN));
     // psk_dhe_ke: both.
     let mut exts = ext(41, &[0, 0]);
     exts.extend(sv(0x0304));
@@ -920,7 +930,7 @@ fn psk_modes(r: &mut Rig) -> T {
         .rec(),
     );
     let c = r.conn();
-    check!(has(&c, Flag::VALENCE_F_PSK_SELECTED));
+    check!(has(&c, Flag::EPITAXY_F_PSK_SELECTED));
     eq!(c.group_class, 2);
     Ok(())
 }
@@ -943,33 +953,33 @@ fn sh_across_records(r: &mut Rig) -> T {
     r.reset(true);
     r.hello(&rec(22, &body));
     let c = r.conn();
-    check!(has(&c, Flag::VALENCE_F_SH_SEEN));
+    check!(has(&c, Flag::EPITAXY_F_SH_SEEN));
     eq!((c.tls_version, c.dir[1].nrec, c.sh.phase), (0x0303, 1, 12));
     Ok(())
 }
 
 fn kernel_guard(r: &mut Rig) -> T {
-    let before = r.counter(Counter::VALENCE_CNT_GUARD_BLOCKED);
+    let before = r.counter(Counter::EPITAXY_CNT_GUARD_BLOCKED);
     // Server role, strict class 2, classical group.
     r.set_strict(0x0304, 2);
     r.reset(false);
     r.hello(&server_flight13(0x001d));
     let c = r.conn();
-    eq!((c.state, c.outcome), (3, out(Outcome::VALENCE_OUT_BLOCKED)));
-    check!(has(&c, Flag::VALENCE_F_STRICT));
+    eq!((c.state, c.outcome), (3, out(Outcome::EPITAXY_OUT_BLOCKED)));
+    check!(has(&c, Flag::EPITAXY_F_STRICT));
     let s = one_summary(r)?;
     eq!(
         (s.outcome, s.selected_group, s.tls_version),
-        (out(Outcome::VALENCE_OUT_BLOCKED), 0x001d, 0x0304)
+        (out(Outcome::EPITAXY_OUT_BLOCKED), 0x001d, 0x0304)
     );
     let oc = ch(300).len() as u32;
     eq!(r.c2s(oc, &enc(53)), 0); // ingress drops
     eq!(r.s2c(3000, &enc(53)), 1); // egress passes
-    eq!(r.counter(Counter::VALENCE_CNT_GUARD_BLOCKED), before + 1);
+    eq!(r.counter(Counter::EPITAXY_CNT_GUARD_BLOCKED), before + 1);
     // TLS version below the floor.
     r.reset(false);
     r.hello(&Sh::tls12().rec());
-    eq!(r.conn().outcome, out(Outcome::VALENCE_OUT_BLOCKED));
+    eq!(r.conn().outcome, out(Outcome::EPITAXY_OUT_BLOCKED));
     // psk_ke has no key exchange group.
     let mut exts = sv(0x0304);
     exts.extend(ext(41, &[0, 0]));
@@ -981,7 +991,7 @@ fn kernel_guard(r: &mut Rig) -> T {
         }
         .rec(),
     );
-    eq!(r.conn().outcome, out(Outcome::VALENCE_OUT_BLOCKED));
+    eq!(r.conn().outcome, out(Outcome::EPITAXY_OUT_BLOCKED));
     // Hybrid passes. A client socket is never blocked.
     r.reset(false);
     r.hello(&server_flight13(0x11ec));
@@ -994,7 +1004,282 @@ fn kernel_guard(r: &mut Rig) -> T {
     r.reset(false);
     r.hello(&server_flight13(0x001d));
     eq!(r.conn().state, 1);
-    eq!(r.counter(Counter::VALENCE_CNT_GUARD_BLOCKED), before + 3);
+    eq!(r.counter(Counter::EPITAXY_CNT_GUARD_BLOCKED), before + 3);
+    Ok(())
+}
+
+/// Client segments as stream offset and bytes.
+type Segments = Vec<(u32, Vec<u8>)>;
+
+/// What arrives from the client must not decide the guard: TCP can split it, reorder it, or
+/// drop a segment that the program already saw.
+fn guard_client_segments(r: &mut Rig) -> T {
+    let hello = ch(300);
+    let end = hello.len() as u32;
+    let mut cases: Vec<(String, Segments)> = (1..=5)
+        .map(|n| {
+            let parts = vec![(0, hello[..n].to_vec()), (n as u32, hello[n..].to_vec())];
+            (format!("split after {n}"), parts)
+        })
+        .collect();
+    let mut add = |name: &str, parts: Segments| cases.push((name.to_owned(), parts));
+    add("nothing", vec![]);
+    add(
+        "one byte per segment",
+        hello
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (i as u32, vec![*b]))
+            .collect(),
+    );
+    add(
+        "out of order",
+        vec![(100, hello[100..].to_vec()), (0, hello[..100].to_vec())],
+    );
+    add(
+        "hole",
+        vec![(0, hello[..100].to_vec()), (200, hello[200..].to_vec())],
+    );
+    add("step limit", vec![(0, cat(&[&hello, &ccs().repeat(100)]))]);
+    add(
+        "stream limit",
+        vec![
+            (0, cat(&[&hello, &rec(22, &[]).repeat(400)])),
+            (end + 2000, rec(22, &[]).repeat(400)),
+        ],
+    );
+    add(
+        "malformed record",
+        vec![(0, hello.clone()), (end, b"GET / HTTP/1.1".to_vec())],
+    );
+    add("alert", vec![(0, hello.clone()), (end, alert(2, 40))]);
+    add(
+        "alert of a wrong length",
+        vec![(0, hello.clone()), (end, rec(21, &[2, 40, 0]))],
+    );
+    add("alert only", vec![(0, alert(2, 40)), (0, hello.clone())]);
+    add(
+        "segment that TCP drops",
+        vec![(1 << 20, ch(40)), (0, hello.clone())],
+    );
+    add(
+        "SSH banner that TCP drops",
+        vec![(0, b"SSH-2.0-x\r\n".to_vec()), (0, hello.clone())],
+    );
+    r.set_strict(0x0304, 2);
+    for (name, parts) in &cases {
+        for (group, state) in [(0x001d, 3), (0x11ec, 1)] {
+            for existing in [false, true] {
+                // The guard of an existing socket starts at its ClientHello.
+                let starts = parts
+                    .iter()
+                    .any(|(_, b)| b.len() > 5 && b.starts_with(&[22, 3]))
+                    && !name.contains("SSH");
+                if existing && !starts {
+                    continue;
+                }
+                let before = r.counter(Counter::EPITAXY_CNT_GUARD_BLOCKED);
+                r.existing = existing;
+                r.reset(false);
+                for (off, b) in parts {
+                    r.c2s(*off, b);
+                }
+                r.s2c(0, &server_flight13(group));
+                r.existing = false;
+                let verdict = r.c2s(1 << 21, &enc(53));
+                let s = r.summaries();
+                let blocked = r.counter(Counter::EPITAXY_CNT_GUARD_BLOCKED) - before;
+                let got = (verdict, blocked, r.conn().state == 3);
+                let want = if state == 3 {
+                    (0, 1, true)
+                } else {
+                    (1, 0, false)
+                };
+                if got != want {
+                    return Err(format!(
+                        "{name}, group {group:#x}, existing {existing}: {got:?}, want {want:?}"
+                    ));
+                }
+                if state == 3 {
+                    eq!(s.len(), 1);
+                    eq!(
+                        (s[0].outcome, s[0].selected_group, s[0].cgroup_id),
+                        (out(Outcome::EPITAXY_OUT_BLOCKED), group, 1)
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The client controls the size of the segments that the server sends.
+fn guard_server_segments(r: &mut Rig) -> T {
+    let blocked = out(Outcome::EPITAXY_OUT_BLOCKED);
+    let bytes = |r: &Rig, from: usize, b: &[u8]| {
+        for (i, x) in b.iter().enumerate() {
+            r.s2c((from + i) as u32, &[*x]);
+        }
+    };
+    r.set_strict(0x0304, 2);
+    for (group, state) in [(0x001d, 3), (0x11ec, 1)] {
+        let sh = Sh::tls13(group).rec();
+        for hello in [ch(300), Vec::new()] {
+            r.reset(false);
+            r.c2s(0, &hello);
+            bytes(r, 0, &sh);
+            eq!(
+                r.conn().state,
+                if hello.is_empty() && state == 1 {
+                    2
+                } else {
+                    state
+                }
+            );
+            // After a retry request, and with a warning alert first.
+            for first in [cat(&[&hrr(group), &ccs()]), alert(1, 112)] {
+                r.reset(false);
+                r.c2s(0, &hello);
+                bytes(r, 0, &cat(&[&first, &sh]));
+                eq!(
+                    r.conn().state,
+                    if hello.is_empty() && state == 1 {
+                        2
+                    } else {
+                        state
+                    }
+                );
+            }
+        }
+        // Text before STARTTLS, also when the retransmission joins it with the ServerHello.
+        for text in [
+            &[&b"S"[..]][..],
+            &[b"220 ready\r\n"],
+            &[b"* OK\r\n", b"SSH-2.0-x OK\r\n"],
+        ] {
+            for joined in [false, true] {
+                r.reset(false);
+                let mut at = 0;
+                for part in text {
+                    r.s2c(at, part);
+                    at += part.len() as u32;
+                }
+                r.c2s(0, &ch(300)[..3]);
+                r.c2s(3, &ch(300)[3..]);
+                if joined {
+                    r.s2c(0, &cat(&[&text.concat(), &sh]));
+                } else {
+                    r.s2c(at, &sh);
+                }
+                let c = r.conn();
+                if (c.state == 3) != (state == 3) || !has(&c, Flag::EPITAXY_F_SH_SEEN) {
+                    return Err(format!("{text:?}, joined {joined}: {c:?}"));
+                }
+            }
+        }
+    }
+    // A ServerHello that the parser cannot follow to its end does not pass.
+    let sh = Sh::tls13(0x11ec).rec();
+    let mut bad = sh.clone();
+    bad[5 + 4 + 34] = 33; // the length of the session id
+    let mut long = sv(0x0304);
+    long.extend(ext(0xff01, &[]).repeat(80));
+    let long = Sh {
+        exts: Some(long),
+        ..Sh::tls13(0)
+    }
+    .rec();
+    for flight in [
+        vec![(0, bad)],
+        vec![(0, long)],
+        vec![(0, sh[..60].to_vec()), (80, sh[80..].to_vec())],
+    ] {
+        r.reset(false);
+        for (off, b) in &flight {
+            r.s2c(*off, b);
+        }
+        eq!(one_summary(r)?.outcome, blocked);
+        eq!(r.c2s(0, &enc(53)), 0);
+    }
+    Ok(())
+}
+
+/// A strict server that does not speak TLS works and causes no event.
+fn guard_plaintext(r: &mut Rig) -> T {
+    r.set_strict(0x0304, 2);
+    let http = b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok".to_vec();
+    let not_hello = rec(22, &[9; 60]);
+    let not_version = rec(22, &hs(2, &[9; 60]));
+    let binary = cat(&[
+        &rec(21, &[7; 40]),
+        &rec(23, &[2; 40]),
+        &[22, 3, 9, 0, 40, 2, 0, 0, 36],
+    ]);
+    for reply in [&http, &not_hello, &not_version, &binary, &b"22".to_vec()] {
+        for step in [1, 7, reply.len()] {
+            r.reset(false);
+            eq!(r.c2s(0, b"GET / HTTP/1.1\r\n\r\n"), 1);
+            for (i, b) in reply.chunks(step).enumerate() {
+                eq!(r.s2c((i * step) as u32, b), 1);
+            }
+            eq!(r.c2s(18, b"GET / HTTP/1.1\r\n\r\n"), 1);
+            r.close();
+            eq!(r.summaries().len(), 0);
+        }
+    }
+    // A TLS client of a plaintext server, and a client that rejects the handshake.
+    for (server, client, want) in [
+        (&http[..], &[][..], Outcome::EPITAXY_OUT_UNKNOWN),
+        (&[], &[], Outcome::EPITAXY_OUT_ABORT_CLOSE),
+        (&[], &alert(2, 40), Outcome::EPITAXY_OUT_ABORT_CLIENT_ALERT),
+        (
+            &hrr(0x11ec),
+            &alert(2, 40),
+            Outcome::EPITAXY_OUT_ABORT_CLIENT_ALERT,
+        ),
+        (&alert(2, 40), &[], Outcome::EPITAXY_OUT_ABORT_SERVER_ALERT),
+    ] {
+        r.reset(false);
+        r.c2s(0, &ch(300));
+        r.s2c(0, server);
+        r.c2s(ch(300).len() as u32, client);
+        r.close();
+        eq!(one_summary(r)?.outcome, out(want));
+    }
+    // SSH keeps its directions: 0 is what the local socket sends.
+    let (mut a, mut b) = (
+        b"SSH-2.0-server\r\n".to_vec(),
+        b"SSH-2.0-client\r\n".to_vec(),
+    );
+    a.extend([0x11; 9000]);
+    b.extend([0x22; 9000]);
+    for client_first in [false, true] {
+        r.reset(false);
+        for server in [client_first, !client_first] {
+            if server {
+                r.s2c(0, &a);
+            } else {
+                r.c2s(0, &b);
+            }
+        }
+        let ev = r.drain();
+        let chunks: Vec<_> = ev
+            .iter()
+            .filter_map(|e| {
+                if let Event::Chunk(c) = e {
+                    Some(**c)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        eq!(collect(&chunks, 0), a[..8192].to_vec());
+        eq!(collect(&chunks, 1), b[..8192].to_vec());
+        check!(
+            ev.iter()
+                .any(|e| matches!(e, Event::Summary(s) if s.transport == 3 && s.role == 0))
+        );
+    }
     Ok(())
 }
 
@@ -1042,8 +1327,8 @@ fn outcomes13(r: &mut Rig) -> T {
     for client in [true, false] {
         // A ticket after the client flight decides OK at once.
         let x = tls13_case(r, client, &[c(fin()), s(enc(250))], false)?;
-        eq!((x.outcome, x.alert_from), (out(O::VALENCE_OUT_OK), 0));
-        check!(x.has(Flag::VALENCE_F_DECIDED) && x.has(Flag::VALENCE_F_C_FLIGHT));
+        eq!((x.outcome, x.alert_from), (out(O::EPITAXY_OUT_OK), 0));
+        check!(x.has(Flag::EPITAXY_F_DECIDED) && x.has(Flag::EPITAXY_F_C_FLIGHT));
         // A graceful close_notify from both sides after the ticket stays OK.
         let x = tls13_case(
             r,
@@ -1051,37 +1336,37 @@ fn outcomes13(r: &mut Rig) -> T {
             &[c(fin()), s(enc(250)), c(enc(19)), s(enc(19))],
             true,
         )?;
-        eq!(x.outcome, out(O::VALENCE_OUT_OK));
+        eq!(x.outcome, out(O::EPITAXY_OUT_OK));
         // The client rejects the server flight with an encrypted alert.
         let x = tls13_case(r, client, &[c(cat(&[&ccs(), &enc(19)]))], true)?;
         eq!(
             (x.outcome, x.alert_from, x.alert_desc),
-            (out(O::VALENCE_OUT_ABORT_CLIENT_ALERT), 1, 255)
+            (out(O::EPITAXY_OUT_ABORT_CLIENT_ALERT), 1, 255)
         );
-        check!(!x.has(Flag::VALENCE_F_C_FLIGHT));
+        check!(!x.has(Flag::EPITAXY_F_C_FLIGHT));
         // The client cannot parse the ServerHello: plaintext fatal alert, decided at once.
         let x = tls13_case(r, client, &[c(alert(2, 47))], false)?;
         eq!(
             (x.outcome, x.alert_from, x.alert_desc),
-            (out(O::VALENCE_OUT_ABORT_CLIENT_ALERT), 1, 47)
+            (out(O::EPITAXY_OUT_ABORT_CLIENT_ALERT), 1, 47)
         );
         // The server rejects the client certificate after the client Finished.
         let mtls = cat(&[&ccs(), &enc(1500), &enc(300), &enc(53)]);
         let x = tls13_case(r, client, &[c(mtls.clone()), c(enc(100)), s(enc(19))], true)?;
         eq!(
             (x.outcome, x.alert_from, x.alert_desc),
-            (out(O::VALENCE_OUT_ABORT_SERVER_ALERT), 2, 255)
+            (out(O::EPITAXY_OUT_ABORT_SERVER_ALERT), 2, 255)
         );
         // A short request is alert-sized: 18 bytes of HTTP make a 35-byte record.
         let x = tls13_case(r, client, &[c(mtls.clone()), c(enc(35)), s(enc(19))], true)?;
-        eq!(x.outcome, out(O::VALENCE_OUT_ABORT_SERVER_ALERT));
+        eq!(x.outcome, out(O::EPITAXY_OUT_ABORT_SERVER_ALERT));
         // No client certificate: an empty Certificate (25 bytes) and Finished, then certificate_required.
         let empty = cat(&[&ccs(), &enc(25), &enc(53)]);
         let x = tls13_case(r, client, &[c(empty), s(enc(19))], true)?;
-        eq!(x.outcome, out(O::VALENCE_OUT_ABORT_SERVER_ALERT));
+        eq!(x.outcome, out(O::EPITAXY_OUT_ABORT_SERVER_ALERT));
         // Client Finished, then close_notify from both sides with no server record between.
         let x = tls13_case(r, client, &[c(fin()), c(enc(19)), s(enc(19))], true)?;
-        eq!((x.outcome, x.alert_from), (out(O::VALENCE_OUT_UNKNOWN), 0));
+        eq!((x.outcome, x.alert_from), (out(O::EPITAXY_OUT_UNKNOWN), 0));
         // Stated limit: 0.5-RTT data that the server starts after the client
         // flight, followed by a rejection of the client certificate, reads as OK.
         // rustls sends no 0.5-RTT data when it requests a client certificate
@@ -1092,31 +1377,31 @@ fn outcomes13(r: &mut Rig) -> T {
             &[c(mtls.clone()), s(enc(3000)), s(enc(19))],
             true,
         )?;
-        eq!(x.outcome, out(O::VALENCE_OUT_OK));
+        eq!(x.outcome, out(O::EPITAXY_OUT_OK));
         // A ticket in the first server flight is not an OK candidate.
         let x = tls13_case(r, client, &[s(enc(250)), c(fin())], true)?;
-        eq!(x.outcome, out(O::VALENCE_OUT_UNKNOWN));
-        check!(x.outcome != out(O::VALENCE_OUT_OK));
+        eq!(x.outcome, out(O::EPITAXY_OUT_UNKNOWN));
+        check!(x.outcome != out(O::EPITAXY_OUT_OK));
         // Server-first protocol: the first server record after the client flight.
         let x = tls13_case(r, client, &[c(fin()), s(enc(60))], false)?;
-        eq!(x.outcome, out(O::VALENCE_OUT_OK));
+        eq!(x.outcome, out(O::EPITAXY_OUT_OK));
         // The server gives up after its ServerHello, for example without a usable certificate.
         let x = tls13_case(r, client, &[s(enc(19))], true)?;
         eq!(
             (x.outcome, x.alert_from, x.alert_desc),
-            (out(O::VALENCE_OUT_ABORT_SERVER_ALERT), 2, 255)
+            (out(O::EPITAXY_OUT_ABORT_SERVER_ALERT), 2, 255)
         );
         // The client sends nothing after the ServerHello.
         let x = tls13_case(r, client, &[], true)?;
-        eq!(x.outcome, out(O::VALENCE_OUT_ABORT_CLOSE));
+        eq!(x.outcome, out(O::EPITAXY_OUT_ABORT_CLOSE));
         let x = tls13_case(r, client, &[c(ccs())], true)?;
-        eq!(x.outcome, out(O::VALENCE_OUT_ABORT_CLOSE));
+        eq!(x.outcome, out(O::EPITAXY_OUT_ABORT_CLOSE));
     }
     // No ServerHello at all.
     r.reset(true);
     r.c2s(0, &ch(300));
     r.close();
-    eq!(one_summary(r)?.outcome, out(O::VALENCE_OUT_ABORT_CLOSE));
+    eq!(one_summary(r)?.outcome, out(O::EPITAXY_OUT_ABORT_CLOSE));
     // One summary for a plaintext alert followed by a close.
     r.reset(true);
     r.hello(&alert(2, 40));
@@ -1149,26 +1434,26 @@ fn alert_and_finished_sizes(r: &mut Rig) -> T {
         r.close();
         eq!(
             one_summary(r)?.outcome,
-            out(O::VALENCE_OUT_ABORT_CLIENT_ALERT)
+            out(O::EPITAXY_OUT_ABORT_CLIENT_ALERT)
         );
         // A Finished is never alert-sized.
         r.reset(true);
         let (oc, os) = flight(r);
         r.c2s(oc, &enc(fin_len));
-        check!(has(&r.conn(), Flag::VALENCE_F_C_FLIGHT));
+        check!(has(&r.conn(), Flag::EPITAXY_F_C_FLIGHT));
         r.s2c(os, &enc(alert_len));
         r.close();
         eq!(
             one_summary(r)?.outcome,
-            out(O::VALENCE_OUT_ABORT_SERVER_ALERT)
+            out(O::EPITAXY_OUT_ABORT_SERVER_ALERT)
         );
     }
     // A short server response after the client flight, then close_notify, is no server alert.
     for (len, outcome) in [
-        (19usize, O::VALENCE_OUT_ABORT_SERVER_ALERT),
-        (20, O::VALENCE_OUT_OK),
-        (24, O::VALENCE_OUT_OK),
-        (35, O::VALENCE_OUT_OK),
+        (19usize, O::EPITAXY_OUT_ABORT_SERVER_ALERT),
+        (20, O::EPITAXY_OUT_OK),
+        (24, O::EPITAXY_OUT_OK),
+        (35, O::EPITAXY_OUT_OK),
     ] {
         let fl = cat(&[&Sh::tls13(0x11ec).rec(), &ccs(), &enc(1300)]);
         r.reset(true);
@@ -1196,7 +1481,7 @@ fn alert_and_finished_sizes(r: &mut Rig) -> T {
         r.c2s(0, &ch(300));
         r.s2c(0, &fl);
         r.c2s(ch(300).len() as u32, &enc(len));
-        if has(&r.conn(), Flag::VALENCE_F_C_FLIGHT) == sized {
+        if has(&r.conn(), Flag::EPITAXY_F_C_FLIGHT) == sized {
             return Err(format!(
                 "record of {len} bytes with suite {cipher:#06x}: alert-sized must be {sized}"
             ));
@@ -1228,11 +1513,11 @@ fn outcomes12(r: &mut Rig) -> T {
         eq!(r.conn().outcome, 0);
         r.s2c(s_full.len() as u32, &s_fin);
         let x = one_summary(r)?;
-        eq!(x.outcome, out(O::VALENCE_OUT_OK));
+        eq!(x.outcome, out(O::EPITAXY_OUT_OK));
         check!(
-            x.has(Flag::VALENCE_F_FIN_C2S)
-                && x.has(Flag::VALENCE_F_FIN_S2C)
-                && !x.has(Flag::VALENCE_F_TLS13)
+            x.has(Flag::EPITAXY_F_FIN_C2S)
+                && x.has(Flag::EPITAXY_F_FIN_S2C)
+                && !x.has(Flag::EPITAXY_F_TLS13)
         );
         // Abbreviated handshake: server CCS and Finished first, with a ticket.
         r.reset(client);
@@ -1241,7 +1526,7 @@ fn outcomes12(r: &mut Rig) -> T {
         r.s2c(0, &sh);
         eq!(r.conn().outcome, 0);
         r.c2s(c1.len() as u32, &s_fin);
-        eq!(one_summary(r)?.outcome, out(O::VALENCE_OUT_OK));
+        eq!(one_summary(r)?.outcome, out(O::EPITAXY_OUT_OK));
         // Encrypted alerts: 26 bytes with AES-GCM, 18 with ChaCha20-Poly1305.
         for len in [26usize, 18] {
             r.reset(client);
@@ -1255,7 +1540,7 @@ fn outcomes12(r: &mut Rig) -> T {
             let x = one_summary(r)?;
             eq!(
                 (x.outcome, x.alert_from, x.alert_desc),
-                (out(O::VALENCE_OUT_ABORT_SERVER_ALERT), 2, 255)
+                (out(O::EPITAXY_OUT_ABORT_SERVER_ALERT), 2, 255)
             );
         }
         // The client rejects the certificate with a plaintext alert.
@@ -1266,7 +1551,7 @@ fn outcomes12(r: &mut Rig) -> T {
         let x = one_summary(r)?;
         eq!(
             (x.outcome, x.alert_from, x.alert_desc),
-            (out(O::VALENCE_OUT_ABORT_CLIENT_ALERT), 1, 48)
+            (out(O::EPITAXY_OUT_ABORT_CLIENT_ALERT), 1, 48)
         );
         // Close before both Finished messages.
         r.reset(client);
@@ -1274,13 +1559,13 @@ fn outcomes12(r: &mut Rig) -> T {
         r.s2c(0, &s_full);
         r.c2s(c1.len() as u32, &c_full);
         r.close();
-        eq!(one_summary(r)?.outcome, out(O::VALENCE_OUT_ABORT_CLOSE));
+        eq!(one_summary(r)?.outcome, out(O::EPITAXY_OUT_ABORT_CLOSE));
     }
     Ok(())
 }
 
 fn summary_retry(r: &mut Rig) -> T {
-    let before = r.counter(Counter::VALENCE_CNT_RB_DROP_EVENTS);
+    let before = r.counter(Counter::EPITAXY_CNT_RB_DROP_EVENTS);
     let mut pending = None;
     for i in 0..100 {
         r.reset_keep_events(true);
@@ -1291,12 +1576,50 @@ fn summary_retry(r: &mut Rig) -> T {
         }
     }
     check!(pending.is_some());
-    eq!(r.counter(Counter::VALENCE_CNT_RB_DROP_EVENTS), before + 1);
+    eq!(r.counter(Counter::EPITAXY_CNT_RB_DROP_EVENTS), before + 1);
     let n = r.summaries().len();
     check!(n > 10);
     // The next hook call for the socket, here a pure ACK, emits the summary.
     r.s2c(100, &[]);
     eq!(r.conn().event_pending, 0);
+    eq!(one_summary(r)?.alert_desc, 40);
+    Ok(())
+}
+
+/// The hook of the other direction, on another CPU, read the pending event before the first hook
+/// cleared it.
+fn summary_once(r: &mut Rig) -> T {
+    r.reset(true);
+    r.hello(&alert(2, 40));
+    let s = one_summary(r)?;
+    eq!(s.flags & f(Flag::EPITAXY_F_EMITTED), 0);
+    let mut c = r.conn();
+    eq!(c.event_pending, 0);
+    c.event_pending = 1;
+    r.set_conn(&c);
+    r.s2c(100, &[]);
+    eq!(r.summaries().len(), 0);
+    Ok(())
+}
+
+/// The report of a lost first segment does not change the state, which the hook of the other
+/// direction can use at the same time.
+fn head_lost_keeps_the_state(r: &mut Rig) -> T {
+    r.reset(true);
+    r.hello(&alert(2, 40));
+    eq!(one_summary(r)?.alert_desc, 40);
+    for pending in [0, 1] {
+        let mut c = r.conn();
+        c.event_pending = pending;
+        c.flags &= !f(Flag::EPITAXY_F_EMITTED);
+        r.set_conn(&c);
+        r.head_lost = true;
+        r.s2c(100, &[1]);
+        r.head_lost = false;
+        eq!(one_summary(r)?.flags, f(Flag::EPITAXY_F_HEAD_LOST));
+        check!(abi::bytes(&r.conn()) == abi::bytes(&c));
+    }
+    r.s2c(100, &[]);
     eq!(one_summary(r)?.alert_desc, 40);
     Ok(())
 }
@@ -1364,7 +1687,7 @@ fn capture_ranges(r: &mut Rig) -> T {
 }
 
 fn capture_caps(r: &mut Rig) -> T {
-    let before = r.counter(Counter::VALENCE_CNT_CAPTURE_TRUNCATED);
+    let before = r.counter(Counter::EPITAXY_CNT_CAPTURE_TRUNCATED);
     // C2S cap 8,192: a client hello of two records over three skbs.
     r.reset(true);
     let big = cat(&[&ch(6000), &rec(22, &[1; 4000])]);
@@ -1374,7 +1697,7 @@ fn capture_caps(r: &mut Rig) -> T {
     let k = r.chunks();
     eq!(collect(&k, 0), big[..8192].to_vec());
     check!(k.last().map(|c| c.flags) == Some(3));
-    check!(has(&r.conn(), Flag::VALENCE_F_CAPTURE_TRUNC));
+    check!(has(&r.conn(), Flag::EPITAXY_F_CAPTURE_TRUNC));
     // S2C cap 16,384. The 8-chunk limit of one TSO skb needs real sockets (net tests).
     r.reset(true);
     r.c2s(0, &ch(300));
@@ -1392,7 +1715,7 @@ fn capture_caps(r: &mut Rig) -> T {
     check!(k.iter().filter(|c| c.dir == 1).all(|c| c.data_len <= 2048));
     check!(k.last().map(|c| c.flags) == Some(3));
     eq!(
-        r.counter(Counter::VALENCE_CNT_CAPTURE_TRUNCATED),
+        r.counter(Counter::EPITAXY_CNT_CAPTURE_TRUNCATED),
         before + 2
     );
     Ok(())
@@ -1434,7 +1757,7 @@ fn ssh_capture(r: &mut Rig) -> T {
     eq!(s.len(), 1);
     eq!(
         (s[0].transport, s[0].role, s[0].outcome),
-        (3, 0, out(Outcome::VALENCE_OUT_UNKNOWN))
+        (3, 0, out(Outcome::EPITAXY_OUT_UNKNOWN))
     );
     // Without the caps the summary comes at close.
     r.reset(false);
@@ -1501,7 +1824,7 @@ fn quic_sampling(r: &mut Rig) -> T {
             q[0].copied_len,
             q[0].dir
         ),
-        (Q::VALENCE_QUIC_INITIAL.0 as u8, 1, 1600, 1500, 1)
+        (Q::EPITAXY_QUIC_INITIAL.0 as u8, 1, 1600, 1500, 1)
     );
     eq!(q[0].data(), &long(1, 0, 1600)[..1500]);
     // Handshake and 0-RTT are skipped; Retry and version negotiation are kept.
@@ -1512,7 +1835,7 @@ fn quic_sampling(r: &mut Rig) -> T {
     let t: Vec<u8> = dgrams(r).iter().map(|q| q.pkt_type).collect();
     eq!(
         t,
-        vec![Q::VALENCE_QUIC_RETRY.0 as u8, Q::VALENCE_QUIC_VN.0 as u8]
+        vec![Q::EPITAXY_QUIC_RETRY.0 as u8, Q::EPITAXY_QUIC_VN.0 as u8]
     );
     // Eight datagrams per direction.
     for _ in 0..9 {
@@ -1527,7 +1850,7 @@ fn quic_sampling(r: &mut Rig) -> T {
     eq!(q.len(), 1);
     eq!(
         (q[0].pkt_type, q[0].copied_len),
-        (Q::VALENCE_QUIC_SHORT.0 as u8, 0)
+        (Q::EPITAXY_QUIC_SHORT.0 as u8, 0)
     );
     // Version 2 type bits, with the fixed bit clear (RFC 9287).
     r.reset(true);
@@ -1540,8 +1863,8 @@ fn quic_sampling(r: &mut Rig) -> T {
     eq!(
         t,
         vec![
-            (Q::VALENCE_QUIC_INITIAL.0 as u8, v2),
-            (Q::VALENCE_QUIC_RETRY.0 as u8, v2)
+            (Q::EPITAXY_QUIC_INITIAL.0 as u8, v2),
+            (Q::EPITAXY_QUIC_RETRY.0 as u8, v2)
         ]
     );
     // A GSO skb of six 500-byte datagrams: at most four are examined. One
@@ -1583,13 +1906,54 @@ fn drop_to_caps(caps: u64) -> T {
     Ok(())
 }
 
+/// A client splits its ClientHello inside the record header, and a strict server answers over real
+/// sockets.
+fn split_hello_is_blocked(probe: &probe::Probe, cgroup: &str) -> T {
+    use std::io::{Read, Write};
+    use std::os::unix::fs::MetadataExt;
+    let e = |e: std::io::Error| e.to_string();
+    let cg = std::fs::metadata(cgroup).map_err(e)?.ino();
+    let min = abi::Strict {
+        min_tls_version: 0x0304,
+        min_class: 2,
+        ..Default::default()
+    };
+    // The load exempts the cgroup of the probe, which is this one.
+    probe
+        .set_cgroup_skip(cg, false)
+        .map_err(|e| e.to_string())?;
+    probe.set_strict(cg, Some(min)).map_err(|e| e.to_string())?;
+    for (group, want) in [(0x001d, Some(libc::ETIMEDOUT)), (0x11ec, None)] {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").map_err(e)?;
+        let mut c = std::net::TcpStream::connect(l.local_addr().map_err(e)?).map_err(e)?;
+        let (mut s, _) = l.accept().map_err(e)?;
+        c.set_nodelay(true).map_err(e)?;
+        let hello = ch(300);
+        let mut b = vec![0; hello.len()];
+        c.write_all(&hello[..3]).map_err(e)?;
+        s.read_exact(&mut b[..3]).map_err(e)?;
+        c.write_all(&hello[3..]).map_err(e)?;
+        s.read_exact(&mut b[3..]).map_err(e)?;
+        s.write_all(&server_flight13(group)).map_err(e)?;
+        c.read_exact(&mut [0; 60]).map_err(e)?;
+        c.write_all(&enc(53)).map_err(e)?;
+        let got = s
+            .read_exact(&mut [0; 58])
+            .err()
+            .and_then(|e| e.raw_os_error());
+        println!("     split ClientHello, group {group:#06x}: the server reads {got:?}");
+        eq!(got, want);
+    }
+    Ok(())
+}
+
 /// Loads the production object, attaches it to a test cgroup, prints the
 /// verifier cost, and runs the kernel guard self-test. The
 /// kernel matrix runs this on every kernel. The
 /// load runs with the capabilities of the DaemonSet.
 fn production_load(_: &mut Rig) -> T {
-    const CG: &str = "/sys/fs/cgroup/valence-test-wt-probe-kernel-unit";
-    const PINS: &str = "/sys/fs/bpf/valence-test-wt-probe-kernel-unit";
+    const CG: &str = "/sys/fs/cgroup/epitaxy-test-bpf-unit";
+    const PINS: &str = "/sys/fs/bpf/epitaxy-test-bpf-unit";
     let orig = std::fs::read_to_string("/proc/self/cgroup")
         .map_err(|e| e.to_string())?
         .lines()
@@ -1612,14 +1976,46 @@ fn production_load(_: &mut Rig) -> T {
         }
         let d = probe.guard_self_test().map_err(|e| e.to_string())?;
         println!("     kernel guard self-test: abort after {d:?}");
-        probe.unpin().map_err(|e| e.to_string())
+        split_hello_is_blocked(&probe, CG)
     })
     .join()
     .map_err(|_| "the load thread panicked".to_owned())
-    .flatten();
+    .flatten()
+    .and_then(|()| detach_after_the_probe(CG, PINS));
+    let _ = probe::detach(PINS.as_ref());
     let _ = std::fs::write(format!("/sys/fs/cgroup{orig}/cgroup.procs"), "0");
     let _ = std::fs::remove_dir(CG);
     res
+}
+
+/// The programs outlive their probe, and the cleanup after an uninstall detaches them without a
+/// capability.
+fn detach_after_the_probe(cgroup: &str, pins: &'static str) -> T {
+    use std::os::unix::fs::MetadataExt;
+    let id = std::fs::metadata(cgroup).map_err(|e| e.to_string())?.ino();
+    let attached = || {
+        libbpf_rs::query::LinkInfoIter::default()
+            .filter(|l| matches!(l.info, libbpf_rs::query::LinkTypeInfo::Cgroup(ref c) if c.cgroup_id == id))
+            .count()
+    };
+    eq!(attached(), 3);
+    std::thread::spawn(move || {
+        drop_to_caps(0)?;
+        probe::detach(pins.as_ref()).map_err(|e| e.to_string())?;
+        // A second call finds nothing to remove.
+        probe::detach(pins.as_ref()).map_err(|e| e.to_string())
+    })
+    .join()
+    .map_err(|_| "the cleanup thread panicked".to_owned())
+    .flatten()?;
+    check!(!std::path::Path::new(pins).exists());
+    // The kernel frees the links in a work queue.
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while attached() != 0 && std::time::Instant::now() < end {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    eq!(attached(), 0);
+    Ok(())
 }
 
 /// Loads the uprobe object with the capabilities of deep discovery and reads the certificate that
@@ -1725,7 +2121,7 @@ fn uprobes_on_openssl(_: &mut Rig) -> T {
 /// A guest of hack/test-kernels.sh.
 fn in_guest() -> Result<bool, String> {
     let cmdline = std::fs::read_to_string("/proc/cmdline").map_err(|e| e.to_string())?;
-    Ok(cmdline.contains("VALENCE_GUEST=1"))
+    Ok(cmdline.contains("EPITAXY_GUEST=1"))
 }
 
 /// The programs of bpf/uprobe.bpf.c.
@@ -1763,7 +2159,7 @@ fn uprobes_task_stack(_: &mut Rig) -> T {
     let _uprobes = probe::uprobes::Uprobes::load().map_err(|e| e.to_string())?;
     let new: Vec<_> = list()
         .into_iter()
-        .filter(|p| !before.contains(&p.0) && p.1.starts_with("valence_"))
+        .filter(|p| !before.contains(&p.0) && p.1.starts_with("epitaxy_"))
         .collect();
     check!(new.len() == UPROBE_PROGRAMS);
     for (_, name, code) in &new {
@@ -1778,7 +2174,7 @@ fn uprobes_task_stack(_: &mut Rig) -> T {
     // pinned kernels must, because a distribution can have a fix.
     let control = list()
         .iter()
-        .filter(|p| before.contains(&p.0) && p.1 == "valence_test_pr")
+        .filter(|p| before.contains(&p.0) && p.1 == "epitaxy_test_pr")
         .any(|p| private(&p.2));
     let release =
         std::fs::read_to_string("/proc/sys/kernel/osrelease").map_err(|e| e.to_string())?;
@@ -1802,7 +2198,7 @@ fn uprobes_task_stack(_: &mut Rig) -> T {
 /// Stands for `d2i_X509(X509 **a, const unsigned char **in, long len)` of a static library.
 #[unsafe(no_mangle)]
 #[inline(never)]
-extern "C" fn valence_unit_d2i(_: usize, input: &*const u8, len: usize) -> usize {
+extern "C" fn epitaxy_unit_d2i(_: usize, input: &*const u8, len: usize) -> usize {
     std::hint::black_box(input.addr() ^ len)
 }
 
@@ -1812,7 +2208,7 @@ extern "C" fn valence_unit_d2i(_: usize, input: &*const u8, len: usize) -> usize
 fn uprobes_thread_state(_: &mut Rig) -> T {
     #[allow(clippy::all, clippy::pedantic, unsafe_code, unused_imports, dead_code)]
     mod skel {
-        include!(concat!(env!("OUT_DIR"), "/valence_uprobe.skel.rs"));
+        include!(concat!(env!("OUT_DIR"), "/epitaxy_uprobe.skel.rs"));
     }
     const THREADS: usize = 20_000;
     let err = |e: libbpf_rs::Error| e.to_string();
@@ -1823,7 +2219,7 @@ fn uprobes_thread_state(_: &mut Rig) -> T {
     }
     let der = |at: usize| flight[at..].as_ptr();
     let mut storage = std::mem::MaybeUninit::uninit();
-    let mut open = skel::ValenceUprobeSkelBuilder::default()
+    let mut open = skel::EpitaxyUprobeSkelBuilder::default()
         .open(&mut storage)
         .map_err(err)?;
     let pidns = std::fs::metadata("/proc/self/ns/pid").map_err(|e| e.to_string())?;
@@ -1832,7 +2228,7 @@ fn uprobes_thread_state(_: &mut Rig) -> T {
         .rodata_data
         .as_deref_mut()
         .ok_or("rodata")?
-        .vl_pidns = pidns;
+        .ep_pidns = pidns;
     let skel = open.load().map_err(err)?;
     let pid = std::process::id();
     let any_caller = [0; 16];
@@ -1841,12 +2237,12 @@ fn uprobes_thread_state(_: &mut Rig) -> T {
         .update(&pid.to_ne_bytes(), &any_caller, libbpf_rs::MapFlags::ANY)
         .map_err(err)?;
     let opts = libbpf_rs::UprobeOpts {
-        func_name: Some("valence_unit_d2i".into()),
+        func_name: Some("epitaxy_unit_d2i".into()),
         ..Default::default()
     };
     let _link = skel
         .progs
-        .valence_ossl_d2i
+        .epitaxy_ossl_d2i
         .attach_uprobe_with_opts(pid as i32, "/proc/self/exe", 0, opts)
         .map_err(err)?;
     let index = std::cell::RefCell::new(Vec::new());
@@ -1857,14 +2253,14 @@ fn uprobes_thread_state(_: &mut Rig) -> T {
     })
     .map_err(err)?;
     let ring = b.build().map_err(err)?;
-    valence_unit_d2i(0, &der(0), 263);
+    epitaxy_unit_d2i(0, &der(0), 263);
     for _ in 0..THREADS {
         // Not a certificate, so the thread has a state and sends nothing.
-        std::thread::spawn(|| valence_unit_d2i(0, &[1u8; 8].as_ptr(), 8))
+        std::thread::spawn(|| epitaxy_unit_d2i(0, &[1u8; 8].as_ptr(), 8))
             .join()
             .map_err(|_| "thread")?;
     }
-    valence_unit_d2i(0, &der(263), 260);
+    epitaxy_unit_d2i(0, &der(263), 260);
     ring.consume().map_err(err)?;
     eq!(*index.borrow(), [0, 1]);
     Ok(())
@@ -1873,24 +2269,24 @@ fn uprobes_thread_state(_: &mut Rig) -> T {
 /// Many TLS processes on one CPU, some of them with real-time priority, so that a uprobe run often
 /// preempts another run of the same program. A run that lost its stack reads a wrong pointer: it
 /// counts an invalid certificate, reports a wrong one, or panics the kernel. The case runs only in
-/// a guest of hack/test-kernels.sh, for VALENCE_STRESS_SECS seconds:
+/// a guest of hack/test-kernels.sh, for EPITAXY_STRESS_SECS seconds:
 ///
-///   hack/test-kernels.sh -k 7.2 -- env VALENCE_STRESS_SECS=600 VALENCE_GOPEER=... bpf-unit uprobes/stress
+///   hack/test-kernels.sh -k 7.2 -- env EPITAXY_STRESS_SECS=600 EPITAXY_GOPEER=... bpf-unit uprobes/stress
 fn uprobes_stress(_: &mut Rig) -> T {
     use probe::uprobes::{Record, Uprobes};
     use std::collections::HashSet;
     use std::process::{Child, Command, Stdio};
     use std::time::{Duration, Instant};
-    let secs = std::env::var("VALENCE_STRESS_SECS")
+    let secs = std::env::var("EPITAXY_STRESS_SECS")
         .ok()
         .and_then(|s| s.parse().ok());
     let (Some(secs), true) = (secs, in_guest()?) else {
         println!(
-            "     skipped: it can panic the kernel, so it needs a guest and VALENCE_STRESS_SECS"
+            "     skipped: it can panic the kernel, so it needs a guest and EPITAXY_STRESS_SECS"
         );
         return Ok(());
     };
-    let peer = std::env::var("VALENCE_GOPEER").map_err(|_| "VALENCE_GOPEER is not set")?;
+    let peer = std::env::var("EPITAXY_GOPEER").map_err(|_| "EPITAXY_GOPEER is not set")?;
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let file = |n: String| dir.path().join(n).display().to_string();
     let mut children: Vec<Child> = Vec::new();
@@ -2053,10 +2449,15 @@ fn main() {
         ("sh/psk_modes", psk_modes),
         ("sh/across_records", sh_across_records),
         ("sh/kernel_guard", kernel_guard),
+        ("guard/client_segments", guard_client_segments),
+        ("guard/server_segments", guard_server_segments),
+        ("guard/plaintext", guard_plaintext),
         ("outcome/tls13", outcomes13),
         ("outcome/alert_and_finished_sizes", alert_and_finished_sizes),
         ("outcome/tls12", outcomes12),
         ("outcome/summary_retry", summary_retry),
+        ("outcome/summary_once", summary_once),
+        ("outcome/head_lost", head_lost_keeps_the_state),
         ("capture/ranges", capture_ranges),
         ("capture/caps", capture_caps),
         ("capture/ssh", ssh_capture),

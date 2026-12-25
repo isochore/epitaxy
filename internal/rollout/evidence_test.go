@@ -19,10 +19,10 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
-	"github.com/isoyuki/valence/internal/featuregate"
-	"github.com/isoyuki/valence/internal/rollout"
-	agilityv1 "github.com/isoyuki/valence/proto/valence/agility/v1"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/featuregate"
+	"github.com/isochore/epitaxy/internal/rollout"
+	agilityv1 "github.com/isochore/epitaxy/proto/epitaxy/agility/v1"
 )
 
 // A step completes only on breaker evidence. Soak time alone never advances it.
@@ -147,10 +147,17 @@ func TestPodChangeKeepsGeneration(t *testing.T) {
 		t.Fatalf("bindings %v", b)
 	}
 
-	extra := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: envoyNamespace, Name: "envoy-" + ns + "-extra", Labels: map[string]string{
-		"gateway.envoyproxy.io/owning-gateway-name": "edge", "gateway.envoyproxy.io/owning-gateway-namespace": ns,
-	}}, Spec: corev1.PodSpec{NodeName: "node-a", Containers: container()}}
-	create(t, extra)
+	labels := map[string]string{"gateway.envoyproxy.io/owning-gateway-name": "edge", "gateway.envoyproxy.io/owning-gateway-namespace": ns}
+	spec := corev1.PodSpec{NodeName: "node-a", Containers: container()}
+	namespace(t, ns+"-attacker")
+	extra := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: envoyNamespace, Name: "envoy-" + ns + "-extra", Labels: labels}, Spec: spec}
+	create(t,
+		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: ns + "-attacker", Name: "not-envoy", Labels: labels}, Spec: spec},
+		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{
+			Namespace: envoyNamespace, Name: "mirror-" + ns, Labels: labels, Annotations: map[string]string{corev1.MirrorPodAnnotationKey: "0"},
+		}, Spec: spec},
+		extra,
+	)
 	if !waitUntil(t, 20*time.Second, func() bool { return len(agents["node-a"].Bindings(key).GetPods()) == 2 }) {
 		t.Fatal("the new pod got no binding")
 	}
@@ -226,6 +233,11 @@ func TestUpstreamRollbackRestores(t *testing.T) {
 	key := deploymentFixture(t, ns, 4, func(p *v1alpha1.CryptoMigrationPolicy) {
 		p.Spec.RolloutStrategy.RequirePreFlightChecks = ptr.To(false)
 	})
+	// A kubelet can keep such a pod, so the end of the canary must not wait for it.
+	create(t, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
+		Namespace: ns, Name: "mirror", Annotations: map[string]string{corev1.MirrorPodAnnotationKey: "0"},
+		Labels: map[string]string{rollout.LabelCohort: "canary", rollout.LabelCanaryOf: "shop"},
+	}, Spec: corev1.PodSpec{NodeName: "node-a", Containers: container()}})
 	p := startOperator(t, nil)
 	connectAgents(t, p)
 	pol := reach(t, p, key, nss, rollout.HybridCanary, 1)

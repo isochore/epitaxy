@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: Apache-2.0
+# The break-glass guard of the sunset webhook. Only members of epitaxy:break-glass
+# or system:masters can add or change epitaxy.isochore.github.io/emergency-bypass on the resources of
+# webhook sunset.epitaxy.isochore.github.io. Pods are not in the list: a ReplicaSet creates pods from a
+# template, and the guard would block it; on a pod the annotation only skips injection.
+# DELETE is not in the list, because a deleted object has no metadata to check.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: epitaxy-emergency-bypass
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: ["cert-manager.io"]
+      apiVersions: ["v1"]
+      resources: ["certificates"]
+      operations: ["CREATE", "UPDATE"]
+    - apiGroups: ["gateway.envoyproxy.io"]
+      apiVersions: ["v1alpha1"]
+      resources: ["clienttrafficpolicies", "backends", "envoyproxies"]
+      operations: ["CREATE", "UPDATE"]
+    - apiGroups: ["epitaxy.isochore.github.io"]
+      apiVersions: ["v1alpha1"]
+      resources: ["cryptomigrationpolicies"]
+      operations: ["CREATE", "UPDATE"]
+    - apiGroups: ["apps"]
+      apiVersions: ["v1"]
+      resources: ["deployments", "statefulsets", "daemonsets"]
+      operations: ["CREATE", "UPDATE"]
+  validations:
+  - expression: >-
+      !(has(object.metadata.annotations) && 'epitaxy.isochore.github.io/emergency-bypass' in object.metadata.annotations)
+      || (oldObject != null && has(oldObject.metadata.annotations)
+          && 'epitaxy.isochore.github.io/emergency-bypass' in oldObject.metadata.annotations
+          && oldObject.metadata.annotations['epitaxy.isochore.github.io/emergency-bypass'] == object.metadata.annotations['epitaxy.isochore.github.io/emergency-bypass'])
+      || request.userInfo.groups.exists(g, g == 'epitaxy:break-glass' || g == 'system:masters')
+    message: only members of group epitaxy:break-glass can set epitaxy.isochore.github.io/emergency-bypass
+    reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: epitaxy-emergency-bypass
+spec:
+  policyName: epitaxy-emergency-bypass
+  validationActions: ["Deny"]

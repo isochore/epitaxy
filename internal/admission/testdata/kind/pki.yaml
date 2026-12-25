@@ -40,7 +40,7 @@ spec:
       serviceAccountName: app
       containers:
       - name: app
-        image: docker.io/library/busybox:1.37.0
+        image: docker.io/library/busybox:1.38.0
         command: ["sleep", "86400"]
 ---
 # Its own volume with the shortest lifetime that the API allows, for the renewal test.
@@ -60,7 +60,7 @@ spec:
       serviceAccountName: app
       containers:
       - name: app
-        image: docker.io/library/busybox:1.37.0
+        image: docker.io/library/busybox:1.38.0
         command: ["sleep", "86400"]
         volumeMounts:
         - {name: creds, mountPath: /creds}
@@ -69,7 +69,7 @@ spec:
         projected:
           sources:
           - podCertificate:
-              signerName: valence.io/workload
+              signerName: epitaxy.isochore.github.io/workload
               keyType: ECDSAP256
               maxExpirationSeconds: 3600
               keyPath: tls.key
@@ -84,7 +84,7 @@ metadata:
 spec:
   containers:
   - name: app
-    image: docker.io/library/busybox:1.37.0
+    image: docker.io/library/busybox:1.38.0
     command: ["sleep", "86400"]
     volumeMounts:
     - {name: creds, mountPath: /creds}
@@ -93,11 +93,11 @@ spec:
     projected:
       sources:
       - podCertificate:
-          signerName: valence.io/workload
+          signerName: epitaxy.isochore.github.io/workload
           keyType: ECDSAP256
           credentialBundlePath: bundle.pem
 ---
-# Another pod that projects the signer-linked ClusterTrustBundles.
+# Another pod that projects the signer-linked ClusterTrustBundles of the namespace.
 apiVersion: v1
 kind: Pod
 metadata:
@@ -106,7 +106,7 @@ metadata:
 spec:
   containers:
   - name: app
-    image: docker.io/library/busybox:1.37.0
+    image: docker.io/library/busybox:1.38.0
     command: ["sleep", "86400"]
     volumeMounts:
     - {name: trust, mountPath: /trust}
@@ -115,6 +115,6 @@ spec:
     projected:
       sources:
       - clusterTrustBundle:
-          signerName: valence.io/workload
-          labelSelector: {}
+          signerName: epitaxy.isochore.github.io/workload
+          labelSelector: {matchLabels: {epitaxy.isochore.github.io/policy-namespace: pki}}
           path: ca.crt

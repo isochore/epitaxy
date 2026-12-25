@@ -3,63 +3,36 @@
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: valence-operator
+  name: epitaxy-operator
 rules:
 - apiGroups:
   - ""
   resources:
   - namespaces
-  verbs:
-  - get
-  - list
-  - watch
-- apiGroups:
-  - ""
-  resources:
   - pods
-  verbs:
-  - get
-  - list
-  - patch
-  - watch
-- apiGroups:
-  - ""
-  resources:
   - services
   verbs:
-  - create
-  - get
-  - list
-  - patch
-  - watch
-- apiGroups:
-  - admissionregistration.k8s.io
-  resourceNames:
-  - valence-pods
-  resources:
-  - mutatingwebhookconfigurations
-  verbs:
-  - update
-- apiGroups:
-  - admissionregistration.k8s.io
-  resources:
-  - mutatingwebhookconfigurations
-  - validatingwebhookconfigurations
-  verbs:
-  - create
   - get
   - list
   - watch
 - apiGroups:
   - admissionregistration.k8s.io
   resourceNames:
-  - valence-sunset
+  - epitaxy-pods
+  resources:
+  - mutatingwebhookconfigurations
+  verbs:
+  - get
+- apiGroups:
+  - admissionregistration.k8s.io
+  resourceNames:
+  - epitaxy-sunset
   resources:
   - validatingwebhookconfigurations
   verbs:
-  - update
+  - get
 - apiGroups:
-  - agility.valence.io
+  - agility.epitaxy.isochore.github.io
   resources:
   - livecboms
   verbs:
@@ -70,23 +43,28 @@ rules:
   - apiservices
   verbs:
   - create
-  - get
-  - list
-  - watch
 - apiGroups:
   - apiregistration.k8s.io
   resourceNames:
-  - v1alpha1.canary.agility.valence.io
+  - v1alpha1.agility.epitaxy.isochore.github.io
+  resources:
+  - apiservices
+  verbs:
+  - get
+- apiGroups:
+  - apiregistration.k8s.io
+  resourceNames:
+  - v1alpha1.canary.agility.epitaxy.isochore.github.io
   resources:
   - apiservices
   verbs:
   - delete
+  - get
 - apiGroups:
   - apiregistration.k8s.io
   resourceNames:
-  - v1alpha1.agility.valence.io
+  - v1alpha1.agility.epitaxy.isochore.github.io
   resources:
-  - apiservices
   - apiservices/status
   verbs:
   - update
@@ -95,10 +73,8 @@ rules:
   resources:
   - deployments
   verbs:
-  - create
   - get
   - list
-  - patch
   - watch
 - apiGroups:
   - authentication.k8s.io
@@ -119,8 +95,6 @@ rules:
   resources:
   - certificaterequests
   verbs:
-  - create
-  - delete
   - get
   - list
   - watch
@@ -134,7 +108,6 @@ rules:
   - get
   - list
   - patch
-  - watch
 - apiGroups:
   - certificates.k8s.io
   resources:
@@ -152,7 +125,7 @@ rules:
 - apiGroups:
   - certificates.k8s.io
   resourceNames:
-  - valence.io/workload
+  - epitaxy.isochore.github.io/workload
   resources:
   - signers
   verbs:
@@ -166,81 +139,114 @@ rules:
   - list
   - watch
 - apiGroups:
-  - gateway.envoyproxy.io
-  resources:
-  - clienttrafficpolicies
-  verbs:
-  - get
-  - list
-  - watch
-- apiGroups:
-  - gateway.envoyproxy.io
-  resources:
-  - envoypatchpolicies
-  verbs:
-  - create
-  - get
-  - list
-  - patch
-  - watch
-- apiGroups:
-  - gateway.networking.k8s.io
-  resources:
-  - gateways
-  verbs:
-  - get
-  - list
-  - watch
-- apiGroups:
-  - gateway.networking.k8s.io
-  resources:
-  - httproutes
-  verbs:
-  - get
-  - list
-  - patch
-  - watch
-- apiGroups:
-  - rbac.authorization.k8s.io
-  resourceNames:
-  - valence-operator
-  resources:
-  - clusterroles
-  verbs:
-  - get
-- apiGroups:
-  - valence.io
+  - epitaxy.isochore.github.io
   resources:
   - cryptomigrationpolicies
-  verbs:
-  - get
-  - list
-  - update
-  - watch
-- apiGroups:
-  - valence.io
-  resources:
-  - cryptomigrationpolicies/finalizers
-  - cryptomigrationpolicies/status
-  - cryptosunsetrules/status
-  verbs:
-  - update
-- apiGroups:
-  - valence.io
-  resources:
   - cryptosunsetrules
   - workloadcryptosummaries
   verbs:
   - get
   - list
   - watch
+- apiGroups:
+  - epitaxy.isochore.github.io
+  resources:
+  - cryptomigrationpolicies/status
+  - cryptosunsetrules/status
+  verbs:
+  - update
+- apiGroups:
+  - gateway.envoyproxy.io
+  resources:
+  - clienttrafficpolicies
+  - envoypatchpolicies
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - gateway.networking.k8s.io
+  resources:
+  - gateways
+  - httproutes
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - rbac.authorization.k8s.io
+  resourceNames:
+  - epitaxy-operator
+  resources:
+  - clusterroles
+  verbs:
+  - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: epitaxy-operator-workloads
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - pods
+  verbs:
+  - patch
+- apiGroups:
+  - ""
+  resources:
+  - services
+  verbs:
+  - create
+  - patch
+- apiGroups:
+  - apps
+  resources:
+  - deployments
+  verbs:
+  - create
+  - patch
+- apiGroups:
+  - cert-manager.io
+  resources:
+  - certificaterequests
+  verbs:
+  - create
+  - delete
+- apiGroups:
+  - epitaxy.isochore.github.io
+  resources:
+  - cryptomigrationpolicies
+  - cryptomigrationpolicies/finalizers
+  verbs:
+  - update
+- apiGroups:
+  - gateway.envoyproxy.io
+  resources:
+  - envoypatchpolicies
+  verbs:
+  - create
+  - patch
+- apiGroups:
+  - gateway.networking.k8s.io
+  resources:
+  - httproutes
+  verbs:
+  - patch
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: valence-operator
-  namespace: valence-system
+  name: epitaxy-operator
+  namespace: epitaxy-system
 rules:
+- apiGroups:
+  - ""
+  resources:
+  - podtemplates
+  verbs:
+  - create
 - apiGroups:
   - ""
   resources:
@@ -260,6 +266,13 @@ rules:
   verbs:
   - create
   - patch
+- apiGroups:
+  - cert-manager.io
+  resources:
+  - certificaterequests
+  verbs:
+  - create
+  - delete
 - apiGroups:
   - cert-manager.io
   resources:

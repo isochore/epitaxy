@@ -12,9 +12,9 @@ CARGO_FUZZ_VERSION := 0.13.2
 CARGO_FUZZ_ROOT := $(CURDIR)/bin/cargo-fuzz-$(CARGO_FUZZ_VERSION)-$(shell uname -s)
 FUZZ_TARGETS := tls_chunks ssh_stream quic_datagrams x509
 FUZZ_SECONDS ?= 60
-LIMA_INSTANCE := valence-dev
-APISERVER_IMAGE ?= valence-apiserver:dev
-APISERVER_KIND_CLUSTER ?= valence-apiserver-e2e
+LIMA_INSTANCE := epitaxy-dev
+APISERVER_IMAGE ?= epitaxy-apiserver:dev
+APISERVER_KIND_CLUSTER ?= epitaxy-apiserver-e2e
 # cosign is a test-only download for the publication contract test. It runs in the VM, so the path names Linux.
 COSIGN_VERSION := v3.1.7
 COSIGN_SHA256_arm64 := c84ae4e7cf6e53144927a255cc74f160d737d916332d2e78eec681ec33b90977
@@ -28,7 +28,7 @@ COSIGN_FETCH = arch=$$(go env GOARCH); cosign=$$PWD/bin/cosign-$(COSIGN_VERSION)
 	fi
 GO_VERSION := $(shell sed -n 's/^toolchain go//p' go.mod)
 RUST_VERSION := $(shell sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
-GENERATED := api/v1alpha1/zz_generated.deepcopy.go api/agility/v1alpha1/zz_generated.deepcopy.go config/crd config/rbac proto/valence/agility/v1 charts/valence/files \
+GENERATED := api/v1alpha1/zz_generated.deepcopy.go api/agility/v1alpha1/zz_generated.deepcopy.go config/crd config/rbac proto/epitaxy/agility/v1 charts/epitaxy/files \
 	$(addprefix docs/reference/,api.md algorithms.md command-line.md helm-values.md)
 
 # IN_VM runs a shell command inside the Lima VM on macOS and directly on Linux.
@@ -43,11 +43,11 @@ endif
 ABI_TU = printf '%s\n' 'typedef unsigned char __u8;' 'typedef unsigned short __u16;' \
 	'typedef unsigned int __u32;' 'typedef unsigned long long __u64;' '\#include "abi.h"'
 
-# valence-credential-agent: pinned CSI spec, image and test inputs.
+# epitaxy-credential-agent: pinned CSI spec, image and test inputs.
 CSI_SPEC_VERSION := v1.14.0
-AGENT_IMAGE := valence-credential-agent:dev
+AGENT_IMAGE := epitaxy-credential-agent:dev
 AGENT_KIND_CLUSTER := credential-agent
-BUSYBOX_IMAGE := docker.io/library/busybox:1.37.0
+BUSYBOX_IMAGE := docker.io/library/busybox:1.38.0
 CERT_MANAGER_VERSION := v1.22.0
 AGENT_SOURCES := Cargo.toml Cargo.lock rust-toolchain.toml api/registry/registry.json proto crates
 
@@ -57,9 +57,9 @@ generate:
 	$(GO_TOOL) controller-gen object:headerFile=hack/boilerplate.go.txt paths=./api/...
 	$(GO_TOOL) controller-gen crd:headerFile=hack/boilerplate.yaml.txt paths=./api/v1alpha1/... output:crd:dir=config/crd
 	$(GO_TOOL) buf generate
-	$(GO_TOOL) controller-gen rbac:roleName=valence-operator,headerFile=hack/boilerplate.yaml.txt paths=./cmd/operator/... paths=./internal/... output:rbac:dir=config/rbac
-	cp config/crd/*.yaml config/samples/csidriver.yaml config/samples/emergency-bypass.yaml charts/valence/files/
-	cp config/rbac/role.yaml charts/valence/files/operator-role.yaml
+	$(GO_TOOL) controller-gen rbac:roleName=epitaxy-operator,headerFile=hack/boilerplate.yaml.txt paths=./cmd/operator/... paths=./internal/... output:rbac:dir=config/rbac
+	cp config/crd/*.yaml config/samples/csidriver.yaml config/samples/emergency-bypass.yaml config/samples/operator-limits.yaml charts/epitaxy/files/
+	cp config/rbac/role.yaml charts/epitaxy/files/operator-role.yaml
 	$(GO_TOOL) crd-ref-docs --source-path=api --config=hack/docs/crd-ref-docs.yaml --renderer=markdown --log-level=ERROR --output-path=docs/reference/api.md
 	go run ./hack/docs
 
@@ -112,7 +112,7 @@ image-apiserver:
 	$(IN_VM) 'tar -c go.mod go.sum api internal/apiserver cmd/apiserver | \
 		docker build -f cmd/apiserver/Dockerfile -t $(APISERVER_IMAGE) -'
 
-# Creates a kind cluster, runs the aggregation tests of valence-apiserver and deletes the cluster.
+# Creates a kind cluster, runs the aggregation tests of epitaxy-apiserver and deletes the cluster.
 # TestCosign checks the publication contract against cosign with registry containers.
 .PHONY: test-apiserver-kind
 test-apiserver-kind: image-apiserver
@@ -200,34 +200,34 @@ agent-kind-down:
 	$(IN_VM) 'kind delete cluster --name $(AGENT_KIND_CLUSTER)'
 
 # Lints the Helm chart, validates the rendered objects against the Kubernetes schemas, and compares
-# the rendered privileges with charts/valence/testdata/privileges.txt. It needs helm.
+# the rendered privileges with charts/epitaxy/testdata/privileges.txt. It needs helm.
 # The CustomResourceDefinitions and the cert-manager objects have no schema there; make e2e applies them.
 .PHONY: test-chart
 test-chart:
-	@set -e; for v in --set=cbom.ociRepository=registry.example.com/valence --values=charts/valence/testdata/every-option.yaml; do \
-		helm lint --strict --namespace valence-system charts/valence $$v; \
-		helm template valence charts/valence --namespace valence-system $$v \
+	@set -e; for v in --set=cbom.ociRepository=registry.example.com/epitaxy --values=charts/epitaxy/testdata/every-option.yaml --set=inventoryOnly=true; do \
+		helm lint --strict --namespace epitaxy-system charts/epitaxy $$v; \
+		helm template epitaxy charts/epitaxy --namespace epitaxy-system $$v \
 			| $(GO_TOOL) kubeconform -strict -summary -kubernetes-version $(ENVTEST_K8S_VERSION) -skip CustomResourceDefinition,Certificate,Issuer; \
 	done
-	go test -tags chart -count=1 ./charts/valence
+	go test -tags chart -count=1 ./charts/epitaxy
 
-OPERATOR_IMAGE ?= valence-operator:dev
+OPERATOR_IMAGE ?= epitaxy-operator:dev
 
 .PHONY: operator-image
 operator-image:
 	$(IN_VM) 'git ls-files -z --cached --others --exclude-standard go.mod go.sum api cmd internal proto | tar --null -T - -c \
 		| docker build -t $(OPERATOR_IMAGE) -f cmd/operator/Dockerfile -'
 
-# Creates kind cluster wt-operator-core-smoke with Envoy Gateway v1.10.1, cert-manager v1.22.0
-# and the credential agent, and deletes it at the end unless VALENCE_KEEP_KIND is set.
+# Creates kind cluster epitaxy-operator-smoke with Envoy Gateway v1.10.1, cert-manager v1.22.0
+# and the credential agent, and deletes it at the end unless EPITAXY_KEEP_KIND is set.
 .PHONY: kind-smoke
-kind-smoke: AGENT_IMAGE = valence-credential-agent:wt-operator-core
+kind-smoke: AGENT_IMAGE = epitaxy-credential-agent:operator-smoke
 kind-smoke: agent-image
 	$(IN_VM) 'AGENT_IMAGE=$(AGENT_IMAGE) go test -tags kind -run TestKindSmoke -count=1 -v -timeout 40m ./internal/operator/'
 
-CBOM_IMAGE ?= valence-cbom-engine:dev
+CBOM_IMAGE ?= epitaxy-cbom-engine:dev
 
-# The CycloneDX documents of valence-cbom-engine against the pinned CycloneDX 1.7.2 schema.
+# The CycloneDX documents of epitaxy-cbom-engine against the pinned CycloneDX 1.7.2 schema.
 .PHONY: cbom-schema
 cbom-schema:
 	cargo test --locked -p cbom --lib cbom::tests::golden_documents
@@ -249,40 +249,40 @@ cbom-image:
 	$(IN_VM) 'git ls-files -z --cached --others --exclude-standard $(AGENT_SOURCES) | tar --null -T - -c \
 		| docker build -t $(CBOM_IMAGE) -f crates/cbom/Dockerfile -'
 
-# kind cluster wt-cbom-engine-e2e with the engine, valence-apiserver, cert-manager and a registry.
+# kind cluster epitaxy-cbom-e2e with the engine, epitaxy-apiserver, cert-manager and a registry.
 .PHONY: test-cbom-kind
 test-cbom-kind: cbom-image
 	$(IN_VM) 'set -e; $(COSIGN_FETCH); CBOM_IMAGE=$(CBOM_IMAGE) CERT_MANAGER_VERSION=$(CERT_MANAGER_VERSION) crates/cbom/test/kind.sh'
 
-ADMISSION_KIND_CLUSTER ?= wt-operator-admission-kind
-ADMISSION_TAG ?= wt-operator-admission
+ADMISSION_KIND_CLUSTER ?= epitaxy-admission-e2e
+ADMISSION_TAG ?= admission-e2e
 # The kind node pulls it: kind load fails for a multi-platform image pulled by digest.
 JDK_IMAGE := docker.io/library/eclipse-temurin@sha256:aa7488aba88894cbf34bd8f278353741e7382aaa8e53599a21b74dde45bf5351
 
 # kind with Kubernetes 1.37: pod certificates from the signer through the kubelet, a serving
 # certificate rotation under load, the operator scaled to zero, and runtime group injection into
-# OpenSSL 3.5, JDK 27 and Go 1.27 servers. Deletes the cluster at the end unless VALENCE_KEEP_KIND is set.
+# OpenSSL 3.5, JDK 27 and Go 1.27 servers. Deletes the cluster at the end unless EPITAXY_KEEP_KIND is set.
 .PHONY: test-admission-kind
-test-admission-kind: OPERATOR_IMAGE = valence-operator:$(ADMISSION_TAG)
-test-admission-kind: APISERVER_IMAGE = valence-apiserver:$(ADMISSION_TAG)
+test-admission-kind: OPERATOR_IMAGE = epitaxy-operator:$(ADMISSION_TAG)
+test-admission-kind: APISERVER_IMAGE = epitaxy-apiserver:$(ADMISSION_TAG)
 test-admission-kind: operator-image image-apiserver
 	$(IN_VM) 'set -e; d=$$(mktemp -d); trap "rm -rf $$d" EXIT; \
 		CGO_ENABLED=0 go build -o $$d/tlspeer ./internal/admission/testdata/kind/tlspeer; \
 		cp internal/admission/testdata/kind/tlspeer/Dockerfile $$d/; \
-		docker build -q -t valence-tlspeer:$(ADMISSION_TAG) $$d; \
-		docker build -q -t valence-openssl-peer:$(ADMISSION_TAG) internal/admission/testdata/kind/openssl; \
+		docker build -q -t epitaxy-tlspeer:$(ADMISSION_TAG) $$d; \
+		docker build -q -t epitaxy-openssl-peer:$(ADMISSION_TAG) internal/admission/testdata/kind/openssl; \
 		ADMISSION_KIND_CLUSTER=$(ADMISSION_KIND_CLUSTER) OPERATOR_IMAGE=$(OPERATOR_IMAGE) APISERVER_IMAGE=$(APISERVER_IMAGE) \
-		OPENSSL_IMAGE=valence-openssl-peer:$(ADMISSION_TAG) TLSPEER_IMAGE=valence-tlspeer:$(ADMISSION_TAG) TLSPEER_BIN=$$d/tlspeer \
+		OPENSSL_IMAGE=epitaxy-openssl-peer:$(ADMISSION_TAG) TLSPEER_IMAGE=epitaxy-tlspeer:$(ADMISSION_TAG) TLSPEER_BIN=$$d/tlspeer \
 		JDK_IMAGE=$(JDK_IMAGE) go test -tags kind -run TestKind -count=1 -v -timeout 100m ./internal/admission/'
 
 # Reference CA and peers for the alpha certificate features (test/reference-peers/README.md).
 REFERENCE_CA_IMAGE ?= reference-ca:dev
 REFERENCE_PEER_IMAGE ?= reference-peer:dev
-REFERENCE_KIND_CLUSTER ?= wt-reference-peers-e2e
+REFERENCE_KIND_CLUSTER ?= epitaxy-reference-peers-e2e
 KIND_NODE_IMAGE := kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
 REFERENCE_PEER_SOURCES := Cargo.toml rust-toolchain.toml rustfmt.toml api/registry/registry.json crates/registry \
 	crates/credential-agent/src/composite.rs test/reference-peers/peer test/reference-peers/Dockerfile.peer
-REFERENCE_TARGET := $$HOME/.cache/valence/target-reference-peers
+REFERENCE_TARGET := $$HOME/.cache/epitaxy/target-reference-peers
 
 # The peer image runs the peer unit tests while it builds.
 .PHONY: reference-peers-images
@@ -298,28 +298,28 @@ test-reference-peers: reference-peers-images
 	$(IN_VM) 'set -e; mkdir -p bin; c=$$(docker create $(REFERENCE_PEER_IMAGE)); \
 		docker cp $$c:/usr/bin/reference-peer bin/reference-peer-linux; docker rm $$c >/dev/null; \
 		CARGO_TARGET_DIR=$(REFERENCE_TARGET) cargo build --locked -p credential-agent --example composite-csr; \
-		export REFERENCE_PEER=$$PWD/bin/reference-peer-linux VALENCE_AGENT_CSR=$(REFERENCE_TARGET)/debug/examples/composite-csr; \
+		export REFERENCE_PEER=$$PWD/bin/reference-peer-linux EPITAXY_AGENT_CSR=$(REFERENCE_TARGET)/debug/examples/composite-csr; \
 		(cd test/reference-peers && go vet ./... && go vet -tags kind ./e2e && go test -count=1 ./...); \
 		REFERENCE_KIND_CLUSTER=$(REFERENCE_KIND_CLUSTER) REFERENCE_CA_IMAGE=$(REFERENCE_CA_IMAGE) REFERENCE_PEER_IMAGE=$(REFERENCE_PEER_IMAGE) \
 		CERT_MANAGER_VERSION=$(CERT_MANAGER_VERSION) KIND_NODE_IMAGE=$(KIND_NODE_IMAGE) test/reference-peers/kind.sh'
 
 # kind with Kubernetes 1.37: one policy per alpha certificate feature, from Observe to the terminal
 # stage, with the operator, the credential agent, cert-manager, the reference CA and the reference peers.
-# Deletes the cluster at the end unless VALENCE_KEEP_KIND is set.
-ALPHA_TAG ?= wt-operator-alpha
+# Deletes the cluster at the end unless EPITAXY_KEEP_KIND is set.
+ALPHA_TAG ?= alpha-e2e
 .PHONY: test-alpha-kind
-test-alpha-kind: OPERATOR_IMAGE = valence-operator:$(ALPHA_TAG)
-test-alpha-kind: AGENT_IMAGE = valence-credential-agent:$(ALPHA_TAG)
+test-alpha-kind: OPERATOR_IMAGE = epitaxy-operator:$(ALPHA_TAG)
+test-alpha-kind: AGENT_IMAGE = epitaxy-credential-agent:$(ALPHA_TAG)
 test-alpha-kind: REFERENCE_CA_IMAGE = reference-ca:$(ALPHA_TAG)
 test-alpha-kind: REFERENCE_PEER_IMAGE = reference-peer:$(ALPHA_TAG)
 test-alpha-kind: operator-image agent-image reference-peers-images
 	$(IN_VM) 'OPERATOR_IMAGE=$(OPERATOR_IMAGE) AGENT_IMAGE=$(AGENT_IMAGE) REFERENCE_CA_IMAGE=$(REFERENCE_CA_IMAGE) \
 		REFERENCE_PEER_IMAGE=$(REFERENCE_PEER_IMAGE) go test -tags kind -run TestKindAlpha -count=1 -v -timeout 60m ./internal/operator/'
 
-# valence-probe: image, the end-to-end test in network namespaces, and the kind test.
-PROBE_IMAGE := valence-probe:wt-probe-userspace
-PROBE_PEER_IMAGE := valence-probe-peer:wt-probe-userspace
-PROBE_KIND_CLUSTER := wt-probe-userspace-kind
+# epitaxy-probe: image, the end-to-end test in network namespaces, and the kind test.
+PROBE_IMAGE := epitaxy-probe:probe-e2e
+PROBE_PEER_IMAGE := epitaxy-probe-peer:probe-e2e
+PROBE_KIND_CLUSTER := epitaxy-probe-e2e
 PROBE_SOURCES := Cargo.toml Cargo.lock rust-toolchain.toml api/registry/registry.json proto crates bpf test/bench test/bpf test/probe
 
 .PHONY: probe-image
@@ -334,7 +334,7 @@ test-probe:
 
 # The probe DaemonSet with the agent in kind; the cluster is deleted at the end.
 .PHONY: test-probe-kind
-test-probe-kind: AGENT_IMAGE = valence-credential-agent:wt-probe-userspace
+test-probe-kind: AGENT_IMAGE = epitaxy-credential-agent:probe-e2e
 test-probe-kind: probe-image agent-image
 	$(IN_VM) 'PROBE_KIND_CLUSTER=$(PROBE_KIND_CLUSTER) PROBE_IMAGE=$(PROBE_IMAGE) PROBE_PEER_IMAGE=$(PROBE_PEER_IMAGE) \
 		AGENT_IMAGE=$(AGENT_IMAGE) crates/probe/test/kind.sh'
@@ -345,9 +345,9 @@ test-probe-kind: probe-image agent-image
 test-probe-deep:
 	$(IN_VM) 'crates/probe/test/deep.sh'
 
-PROBE_DEEP_KIND_CLUSTER ?= wt-discovery-deep
+PROBE_DEEP_KIND_CLUSTER ?= epitaxy-probe-deep-e2e
 
-# Both probe DaemonSets with the engine and valence-apiserver in kind; the cluster is deleted at the end.
+# Both probe DaemonSets with the engine and epitaxy-apiserver in kind; the cluster is deleted at the end.
 .PHONY: test-probe-deep-kind
 test-probe-deep-kind: probe-image cbom-image
 	$(IN_VM) 'cluster=$(PROBE_DEEP_KIND_CLUSTER) PROBE_IMAGE=$(PROBE_IMAGE) PROBE_PEER_IMAGE=$(PROBE_PEER_IMAGE) \
@@ -376,8 +376,9 @@ bench:
 # End-to-end tests of the installed product (test/e2e). By default they run in the kind cluster
 # E2E_CLUSTER, which stays for the next run; make e2e-down deletes it. For another cluster, set
 # E2E_KUBECONFIG and an E2E_REGISTRY that docker can push to and the nodes can pull from.
-# E2E_RUN=<scenario> runs one scenario.
-E2E_CLUSTER ?= valence-e2e
+# E2E_RUN=<scenario> runs one scenario. The kind nodes share the CPUs of this machine, so half of the
+# CPUs is the number of scenarios at the same time.
+E2E_CLUSTER ?= epitaxy-e2e
 E2E_REGISTRY_PORT ?= 5001
 E2E_REGISTRY ?= localhost:$(E2E_REGISTRY_PORT)
 E2E_TAG ?= e2e
@@ -385,25 +386,59 @@ E2E_KUBECONFIG ?=
 E2E_RUN ?=
 
 .PHONY: e2e-images
-e2e-images: OPERATOR_IMAGE = $(E2E_REGISTRY)/valence-operator:$(E2E_TAG)
-e2e-images: APISERVER_IMAGE = $(E2E_REGISTRY)/valence-apiserver:$(E2E_TAG)
-e2e-images: CBOM_IMAGE = $(E2E_REGISTRY)/valence-cbom-engine:$(E2E_TAG)
-e2e-images: AGENT_IMAGE = $(E2E_REGISTRY)/valence-credential-agent:$(E2E_TAG)
-e2e-images: PROBE_IMAGE = $(E2E_REGISTRY)/valence-probe:$(E2E_TAG)
+e2e-images: OPERATOR_IMAGE = $(E2E_REGISTRY)/epitaxy-operator:$(E2E_TAG)
+e2e-images: APISERVER_IMAGE = $(E2E_REGISTRY)/epitaxy-apiserver:$(E2E_TAG)
+e2e-images: CBOM_IMAGE = $(E2E_REGISTRY)/epitaxy-cbom-engine:$(E2E_TAG)
+e2e-images: AGENT_IMAGE = $(E2E_REGISTRY)/epitaxy-credential-agent:$(E2E_TAG)
+e2e-images: PROBE_IMAGE = $(E2E_REGISTRY)/epitaxy-probe:$(E2E_TAG)
 e2e-images: operator-image image-apiserver cbom-image agent-image probe-image
 	$(IN_VM) 'set -e; git ls-files -z --cached --others --exclude-standard go.mod go.sum test/e2e/peer | tar --null -T - -c \
-		| docker build -t $(E2E_REGISTRY)/valence-e2e-peer:$(E2E_TAG) -f test/e2e/peer/Dockerfile -'
+		| docker build -t $(E2E_REGISTRY)/epitaxy-e2e-peer:$(E2E_TAG) -f test/e2e/peer/Dockerfile -'
 
 .PHONY: e2e
 e2e: e2e-images
 	$(IN_VM) 'set -e; export KUBECONFIG=$(or $(E2E_KUBECONFIG),$$HOME/.kube/$(E2E_CLUSTER)); \
 		if [ -z "$(E2E_KUBECONFIG)" ]; then \
 			KIND_NODE_IMAGE=$(KIND_NODE_IMAGE) E2E_REGISTRY_PORT=$(E2E_REGISTRY_PORT) hack/e2e-kind.sh up $(E2E_CLUSTER) $$KUBECONFIG; \
+			parallel=-parallel=$$((($$(nproc) + 1) / 2)); \
 		fi; \
 		hack/e2e-images.sh $(E2E_REGISTRY) $(E2E_TAG); \
 		E2E_RUN=$(E2E_RUN) E2E_PREVIOUS_CHART=$(E2E_PREVIOUS_CHART) E2E_ARTIFACTS=$(E2E_ARTIFACTS) CERT_MANAGER_VERSION=$(CERT_MANAGER_VERSION) COSIGN_VERSION=$(COSIGN_VERSION) \
-		go test -tags e2e -count=1 -timeout 90m -v ./test/e2e'
+		go test -tags e2e -run TestE2E -count=1 -timeout 90m $$parallel -v ./test/e2e'
 
 .PHONY: e2e-down
 e2e-down:
 	$(IN_VM) 'hack/e2e-kind.sh down $(E2E_CLUSTER) $$HOME/.kube/$(E2E_CLUSTER)'
+
+# inventoryOnly=true without cert-manager and without a registry of documents, on the oldest Kubernetes
+# of the chart, and then on the current one with the change to the full installation.
+INVENTORY_KIND_CLUSTER ?= epitaxy-inventory-e2e
+OLDEST_KIND_NODE_IMAGE := kindest/node:v1.33.12@sha256:3f5c8443c620245e4d355cfe09e96a91ead32ceaa569d3f1ca9edf0cb2fe2ff4
+.PHONY: test-inventory-kind
+test-inventory-kind: E2E_TAG = inventory-e2e
+test-inventory-kind: e2e-images
+	$(IN_VM) 'set -e; export KUBECONFIG=$$HOME/.kube/$(INVENTORY_KIND_CLUSTER) E2E_REGISTRY_PORT=$(E2E_REGISTRY_PORT); \
+		export CERT_MANAGER_VERSION=$(CERT_MANAGER_VERSION) COSIGN_VERSION=$(COSIGN_VERSION) E2E_ARTIFACTS=$(E2E_ARTIFACTS); \
+		down() { hack/e2e-kind.sh down $(INVENTORY_KIND_CLUSTER) $$KUBECONFIG; }; trap down EXIT; \
+		for node in $(OLDEST_KIND_NODE_IMAGE) $(KIND_NODE_IMAGE); do \
+			down; \
+			KIND_NODE_IMAGE=$$node hack/e2e-kind.sh up $(INVENTORY_KIND_CLUSTER) $$KUBECONFIG; \
+			hack/e2e-images.sh $(E2E_REGISTRY) $(E2E_TAG); \
+			go test -tags e2e -run TestInventoryOnly -count=1 -timeout 40m -v ./test/e2e; \
+		done'
+
+# The website of docs/ in website/dist. The build fails for a broken link or anchor.
+WEBSITE_MODULES := website/node_modules/.package-lock.json
+website website-dev: export ASTRO_TELEMETRY_DISABLED = 1
+
+.PHONY: website
+website: $(WEBSITE_MODULES)
+	npm --prefix website test
+	npm --prefix website run build
+
+.PHONY: website-dev
+website-dev: $(WEBSITE_MODULES)
+	npm --prefix website run dev
+
+$(WEBSITE_MODULES): website/package.json website/package-lock.json
+	npm --prefix website ci --ignore-scripts

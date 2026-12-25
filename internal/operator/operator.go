@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package operator wires the rollout core of valence-operator into a
+// Package operator wires the rollout core of epitaxy-operator into a
 // controller-runtime manager: the AgentSync server with the credential broker,
 // the CohortFeed client and the CryptoMigrationPolicy reconciler.
 package operator
@@ -15,6 +15,7 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/keepalive"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	"k8s.io/apimachinery/pkg/labels"
@@ -29,18 +30,18 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
-	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
-	"github.com/isoyuki/valence/internal/agentsync"
-	"github.com/isoyuki/valence/internal/channel"
-	"github.com/isoyuki/valence/internal/cohortfeed"
-	"github.com/isoyuki/valence/internal/featuregate"
-	"github.com/isoyuki/valence/internal/rollout"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/agentsync"
+	"github.com/isochore/epitaxy/internal/channel"
+	"github.com/isochore/epitaxy/internal/cohortfeed"
+	"github.com/isochore/epitaxy/internal/featuregate"
+	"github.com/isochore/epitaxy/internal/rollout"
 )
 
 // Fixed endpoints that the components share.
 const (
-	SDSURL        = "unix:///var/run/valence/sds/sds.sock"
-	TelemetryHost = "valence-cbom-engine.valence-system.svc"
+	SDSURL        = "unix:///var/run/epitaxy/sds/sds.sock"
+	TelemetryHost = "epitaxy-cbom-engine.epitaxy-system.svc"
 	TelemetryPort = 4317
 )
 
@@ -48,7 +49,11 @@ const (
 type Options struct {
 	Gates     featuregate.Gates
 	Protected []string
-	MinMSS    int32
+	// Namespaces are the namespaces that the operator may change. An empty list permits all of them.
+	Namespaces []string
+	// EnvoyGatewayNamespace must also be in Protected.
+	EnvoyGatewayNamespace string
+	MinMSS                int32
 	// MaxRetransRatio is the PreFlight limit of retransmitted segments per handshake.
 	MaxRetransRatio float64
 	STEKRotation    time.Duration
@@ -59,7 +64,7 @@ type Options struct {
 	// EngineAddr is the CohortFeed address; empty disables the feed. EngineTokenFile is the projected token.
 	EngineAddr, EngineTokenFile string
 	Clock                       clock.Clock
-	// InternalCAIssuer is the cert-manager Issuer of the Valence internal CA in valence-system.
+	// InternalCAIssuer is the cert-manager Issuer of the Epitaxy internal CA in epitaxy-system.
 	// It signs the telemetry client certificates of Envoy pods.
 	InternalCAIssuer string
 }
@@ -81,12 +86,12 @@ func AddToScheme(s *runtime.Scheme) error {
 	return nil
 }
 
-// Cache limits what the manager caches: Secret RBAC exists only in valence-system, and the operator
+// Cache limits what the manager caches: Secret RBAC exists only in epitaxy-system, and the operator
 // reads the EndpointSlices of canary Services only.
 func Cache() cache.Options {
 	canary, _ := labels.NewRequirement(rollout.LabelCanaryOf, selection.Exists, nil)
 	return cache.Options{ByObject: map[client.Object]cache.ByObject{
-		&corev1.Secret{}:             {Namespaces: map[string]cache.Config{"valence-system": {}}},
+		&corev1.Secret{}:             {Namespaces: map[string]cache.Config{"epitaxy-system": {}}},
 		&discoveryv1.EndpointSlice{}: {Label: labels.NewSelector().Add(*canary)},
 	}}
 }
@@ -118,7 +123,7 @@ func New(mgr ctrl.Manager, o Options) (*Operator, error) {
 	}
 	events := make(chan event.GenericEvent, 1024)
 	op := &Operator{}
-	op.Broker = &agentsync.Broker{Client: mgr.GetClient(), Watcher: watcher, TrustDomain: o.TrustDomain, ClusterDomain: o.ClusterDomain, Protected: o.Protected}
+	op.Broker = &agentsync.Broker{Client: mgr.GetClient(), Watcher: watcher, TrustDomain: o.TrustDomain, ClusterDomain: o.ClusterDomain, Protected: o.Protected, EnvoyGatewayNamespace: o.EnvoyGatewayNamespace}
 	if o.InternalCAIssuer != "" {
 		op.Broker.InternalCA = &v1alpha1.ExternalIssuerReference{Name: o.InternalCAIssuer, Kind: "Issuer", Group: "cert-manager.io"}
 	}
@@ -133,7 +138,7 @@ func New(mgr ctrl.Manager, o Options) (*Operator, error) {
 	op.Rollout = &rollout.Reconciler{
 		Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(), Clock: o.Clock, Log: ctrl.Log.WithName("rollout"),
 		Agents: op.Agents, Broker: op.Broker, Events: events,
-		Gates: o.Gates, Protected: o.Protected, MinMSS: o.MinMSS, MaxRetransPerMille: int32(math.Round(o.MaxRetransRatio * 1000)), STEKRotation: o.STEKRotation,
+		Gates: o.Gates, Protected: o.Protected, Namespaces: o.Namespaces, MinMSS: o.MinMSS, MaxRetransPerMille: int32(math.Round(o.MaxRetransRatio * 1000)), STEKRotation: o.STEKRotation,
 		SDSURL: SDSURL, TelemetryHost: TelemetryHost, TelemetryPort: TelemetryPort,
 		PodKeyType: func(ctx context.Context, keyType string) (bool, error) {
 			return rollout.AcceptsKeyType(ctx, mgr.GetClient(), keyType)
@@ -149,7 +154,9 @@ func New(mgr ctrl.Manager, o Options) (*Operator, error) {
 			return nil, err
 		}
 		conn, err := grpc.NewClient(o.EngineAddr, grpc.WithTransportCredentials(credentials.NewTLS(tlsConf)),
-			grpc.WithPerRPCCredentials(channel.TokenFile(o.EngineTokenFile)))
+			grpc.WithPerRPCCredentials(channel.TokenFile(o.EngineTokenFile)), channel.RedialEngine(),
+			// The client only receives, so nothing else finds an engine node that disappeared.
+			grpc.WithKeepaliveParams(keepalive.ClientParameters{Time: 20 * time.Second, Timeout: 10 * time.Second}))
 		if err != nil {
 			return nil, fmt.Errorf("dial CohortFeed: %w", err)
 		}

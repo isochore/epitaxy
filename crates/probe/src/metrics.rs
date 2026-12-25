@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! The probe metrics in OTLP and in Prometheus format on port
-//! 9090, the `valence.security.quantum_downgrade` log event, and the health endpoints.
+//! 9090, the `epitaxy.security.quantum_downgrade` log event, and the health endpoints.
 //! OTLP export starts when the standard variable `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -34,7 +34,7 @@ use crate::window::Flow;
 /// The loop is alive when it ticked within this time.
 pub const LIVENESS: Duration = Duration::from_secs(10);
 
-/// The kernel counters in the order of `enum valence_counter`, with their metric and
+/// The kernel counters in the order of `enum epitaxy_counter`, with their metric and
 /// attribute. `capture_truncated` comes from the chunk flags, because the
 /// kernel counter has no direction.
 pub const KERNEL_COUNTERS: [(&str, &str); 13] = [
@@ -136,29 +136,29 @@ impl Metrics {
         }
         let provider = b.build();
         let logs = lb.build();
-        let m = provider.meter("valence-probe");
+        let m = provider.meter("epitaxy-probe");
         Self {
             node,
-            logger: logs.logger("valence-probe"),
+            logger: logs.logger("epitaxy-probe"),
             logs,
             handshakes: counter(
                 &m,
-                "valence.tls.handshakes",
+                "epitaxy.tls.handshakes",
                 "Handshakes with an outcome other than unknown",
             ),
             hello_retries: counter(
                 &m,
-                "valence.tls.hello_retry_requests",
+                "epitaxy.tls.hello_retry_requests",
                 "HelloRetryRequest messages and QUIC Retry packets",
             ),
-            failures: counter(&m, "valence.tls.handshake_failures", "Abort outcomes"),
+            failures: counter(&m, "epitaxy.tls.handshake_failures", "Abort outcomes"),
             retrans: counter(
                 &m,
-                "valence.tls.handshake_retransmissions",
+                "epitaxy.tls.handshake_retransmissions",
                 "Retransmitted segments before the outcome",
             ),
             mss: m
-                .u64_histogram("valence.tls.path_mss_bytes")
+                .u64_histogram("epitaxy.tls.path_mss_bytes")
                 .with_description("Current MSS at the outcome")
                 .with_boundaries(vec![
                     536.0, 1220.0, 1280.0, 1360.0, 1400.0, 1448.0, 1460.0, 8948.0,
@@ -166,36 +166,36 @@ impl Metrics {
                 .build(),
             downgrades: counter(
                 &m,
-                "valence.security.downgrade_anomalies",
+                "epitaxy.security.downgrade_anomalies",
                 "Ratchet violations",
             ),
             ring_drops: counter(
                 &m,
-                "valence.probe.ringbuf_dropped_events",
+                "epitaxy.probe.ringbuf_dropped_events",
                 "Failed ring buffer reservations",
             ),
             capture_truncated: counter(
                 &m,
-                "valence.probe.capture_truncated",
+                "epitaxy.probe.capture_truncated",
                 "Handshake captures that reached the cap",
             ),
-            parser_events: counter(&m, "valence.probe.parser_events", "Kernel parser events"),
+            parser_events: counter(&m, "epitaxy.probe.parser_events", "Kernel parser events"),
             dropped: counter(
                 &m,
-                "valence.probe.dropped",
+                "epitaxy.probe.dropped",
                 "State and messages that a bound dropped",
             ),
             certificate_files: counter(
                 &m,
-                "valence.probe.certificate_files",
+                "epitaxy.probe.certificate_files",
                 "Certificate files that deep discovery looked at",
             ),
             tls_libraries: m
-                .u64_gauge("valence.probe.tls_libraries")
+                .u64_gauge("epitaxy.probe.tls_libraries")
                 .with_description("Binaries with a TLS library that pods run")
                 .build(),
             certificates: m
-                .u64_gauge("valence.probe.discovered_certificates")
+                .u64_gauge("epitaxy.probe.discovered_certificates")
                 .with_description("Certificate chains that deep discovery knows")
                 .build(),
             libraries: Mutex::new(BTreeSet::new()),
@@ -375,7 +375,7 @@ impl Metrics {
         }
     }
 
-    /// Counts a downgrade and, with `emit`, sends the `valence.security.quantum_downgrade` event.
+    /// Counts a downgrade and, with `emit`, sends the `epitaxy.security.quantum_downgrade` event.
     pub fn downgrade(&self, d: &Downgrade, emit: bool) {
         self.downgrades.add(
             1,
@@ -399,14 +399,14 @@ impl Metrics {
             .map(|g| group_name((*g).into()))
             .collect();
         tracing::warn!(
-            event = "valence.security.quantum_downgrade",
+            event = "epitaxy.security.quantum_downgrade",
             caller = %d.caller, callee = %d.callee, previous_kem_level = d.previous_kem_level,
             kem_level = d.kem_level, previous_tls_version = d.previous_tls_version, tls_version = d.tls_version,
             named_group = %group_name(d.named_group.into()), offered_groups = ?offered, layer = d.layer,
             action = d.action, "quantum downgrade"
         );
         let mut r = self.logger.create_log_record();
-        r.set_event_name("valence.security.quantum_downgrade");
+        r.set_event_name("epitaxy.security.quantum_downgrade");
         r.set_severity_number(Severity::Warn);
         r.set_severity_text("WARN");
         r.set_timestamp(SystemTime::now());
@@ -711,7 +711,7 @@ mod tests {
         };
         let hs = |psk: &str| {
             line(
-                "valence_tls_handshakes_total{",
+                "epitaxy_tls_handshakes_total{",
                 &[
                     &format!("psk_resumed=\"{psk}\""),
                     "named_group=\"X25519MLKEM768\"",
@@ -723,42 +723,42 @@ mod tests {
         assert!(hs("true").ends_with(" 1") && hs("false").ends_with(" 2"));
         assert!(
             line(
-                "valence_tls_hello_retry_requests_total{",
+                "epitaxy_tls_hello_retry_requests_total{",
                 &["selected_group=\"X25519MLKEM768\""]
             )
             .ends_with(" 2")
         );
         assert!(
             line(
-                "valence_tls_handshake_failures_total{",
+                "epitaxy_tls_handshake_failures_total{",
                 &["outcome=\"abort_client_alert\"", "alert_desc=\"40\""]
             )
             .ends_with(" 1")
         );
         assert!(
             line(
-                "valence_probe_ringbuf_dropped_events_total{",
+                "epitaxy_probe_ringbuf_dropped_events_total{",
                 &["ring=\"events\""]
             )
             .ends_with(" 4")
         );
         assert!(
             line(
-                "valence_probe_ringbuf_dropped_events_total{",
+                "epitaxy_probe_ringbuf_dropped_events_total{",
                 &["ring=\"quic\""]
             )
             .ends_with(" 1")
         );
-        assert!(line("valence_probe_parser_events_total{", &["reason=\"desync\""]).ends_with(" 2"));
+        assert!(line("epitaxy_probe_parser_events_total{", &["reason=\"desync\""]).ends_with(" 2"));
         assert!(
             line(
-                "valence_probe_capture_truncated_total{",
+                "epitaxy_probe_capture_truncated_total{",
                 &["direction=\"s2c\""]
             )
             .ends_with(" 2")
         );
-        assert!(line("valence_probe_dropped_total{", &["reason=\"conn_evicted\""]).ends_with(" 7"));
-        assert!(line("valence_tls_path_mss_bytes_bucket{", &["le=\"1448\""]).ends_with(" 1"));
-        assert!(line("valence_tls_path_mss_bytes_count{", &[]).ends_with(" 1"));
+        assert!(line("epitaxy_probe_dropped_total{", &["reason=\"conn_evicted\""]).ends_with(" 7"));
+        assert!(line("epitaxy_tls_path_mss_bytes_bucket{", &["le=\"1448\""]).ends_with(" 1"));
+        assert!(line("epitaxy_tls_path_mss_bytes_count{", &[]).ends_with(" 1"));
     }
 }

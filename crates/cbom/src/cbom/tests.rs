@@ -209,8 +209,8 @@ fn hybrid_group_maps_to_a_combiner_with_constituents() {
             .is_none()
     );
     let cprops = props(&combiner);
-    assert_eq!(cprops["valence:hybrid:secretOrder"], "ML-KEM-768,X25519");
-    assert_eq!(cprops["valence:tls:namedGroup"], "0x11EC");
+    assert_eq!(cprops["epitaxy:hybrid:secretOrder"], "ML-KEM-768,X25519");
+    assert_eq!(cprops["epitaxy:tls:namedGroup"], "0x11EC");
     let deps = v["dependencies"].as_array().unwrap();
     let dep = |r: &str| deps.iter().find(|d| d["ref"] == r).unwrap()["dependsOn"].clone();
     assert_eq!(
@@ -260,8 +260,8 @@ fn hybrid_group_maps_to_a_combiner_with_constituents() {
         serde_json::json!({"type": "publicKeyAlgorithm", "ref": "algorithm/ml-dsa-65"})
     );
     let pr = props(&proto);
-    assert_eq!(pr["valence:edge:peer"], CHECKOUT);
-    assert_eq!(pr["valence:ratchet:kemLevel"], "3");
+    assert_eq!(pr["epitaxy:edge:peer"], CHECKOUT);
+    assert_eq!(pr["epitaxy:ratchet:kemLevel"], "3");
     assert_eq!(s.signature_level(), 3);
     assert_eq!(s.min_kem_level(), 3);
     assert_eq!(
@@ -286,7 +286,7 @@ fn strict_fips_claims_no_pq_strength_and_tokens_lower_the_level() {
         .find(|c| c["bom-ref"] == "protocol/ledger/1")
         .unwrap()
         .clone();
-    assert_eq!(props(&proto)["valence:fips:pqStrengthClaimed"], "false");
+    assert_eq!(props(&proto)["epitaxy:fips:pqStrengthClaimed"], "false");
     assert_eq!(
         s.signature_level(),
         0,
@@ -314,6 +314,8 @@ fn digest_ignores_order_time_and_external_offers() {
             owner: None,
             secrets: vec![],
             sa_token: false,
+            mirror: false,
+            started: 0,
         });
     }
     let flow = |peer: &str, group: u32, offered: Vec<u32>| FlowCryptoSummary {
@@ -386,6 +388,8 @@ fn snapshot_reads_policy_certs_and_tokens() {
         owner: None,
         secrets: vec!["api-tls".into()],
         sa_token: true,
+        mirror: false,
+        started: 0,
     });
     m.cluster.policies.insert(
         ("shop".into(), "p".into()),
@@ -486,6 +490,8 @@ fn wire_certificates_are_bounded_checked_and_mapped() {
         owner: None,
         secrets: vec![],
         sa_token: false,
+        mirror: false,
+        started: 0,
     });
     let key = WorkloadKey::new("shop", "Deployment", "legacy");
     let flow = |certs| FlowCryptoSummary {
@@ -555,13 +561,13 @@ fn wire_certificates_are_bounded_checked_and_mapped() {
     assert!(
         certs
             .iter()
-            .all(|c| props(c)["valence:certificate:source"] == "wire")
+            .all(|c| props(c)["epitaxy:certificate:source"] == "wire")
     );
     let violations: Vec<_> = certs
         .iter()
         .filter_map(|c| {
             props(c)
-                .get("valence:certificate:keyUsageViolation")
+                .get("epitaxy:certificate:keyUsageViolation")
                 .cloned()
         })
         .collect();
@@ -598,6 +604,8 @@ fn pod(uid: &str, node: &str, workload: &WorkloadKey) -> PodInfo {
         owner: None,
         secrets: vec![],
         sa_token: false,
+        mirror: false,
+        started: 0,
     }
 }
 
@@ -645,8 +653,8 @@ fn deep_discovery_merges_with_the_other_tiers() {
             .filter(|c| c["cryptoProperties"]["assetType"] == "certificate")
             .map(|c| {
                 let p = props(c);
-                let role = p.get("valence:certificate:role").map_or("own", |r| r);
-                let source = format!("{} {role}", p["valence:certificate:source"]);
+                let role = p.get("epitaxy:certificate:role").map_or("own", |r| r);
+                let source = format!("{} {role}", p["epitaxy:certificate:source"]);
                 (c["bom-ref"].as_str().unwrap()[12..14].to_owned(), source)
             })
             .collect()
@@ -887,6 +895,8 @@ fn gateway_certificates_come_from_the_policy_namespace_only() {
         owner: None,
         secrets: vec![],
         sa_token: false,
+        mirror: false,
+        started: 0,
     });
     m.cluster.policies.insert(
         ("payments".into(), "gw".into()),

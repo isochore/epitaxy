@@ -3,9 +3,8 @@
 package admission_test
 
 import (
-	"bytes"
 	"context"
-	"encoding/pem"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"runtime"
@@ -18,13 +17,14 @@ import (
 	admissionv1 "k8s.io/api/admission/v1"
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	appsv1 "k8s.io/api/apps/v1"
+	certificatesv1 "k8s.io/api/certificates/v1"
 	corev1 "k8s.io/api/core/v1"
-	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	k8sruntime "k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/clock"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
@@ -33,12 +33,12 @@ import (
 	webhook "sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
-	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
-	"github.com/isoyuki/valence/internal/admission"
-	"github.com/isoyuki/valence/internal/featuregate"
-	"github.com/isoyuki/valence/internal/operator"
-	"github.com/isoyuki/valence/internal/rollout"
-	"github.com/isoyuki/valence/internal/runtimegroups"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/admission"
+	"github.com/isochore/epitaxy/internal/featuregate"
+	"github.com/isochore/epitaxy/internal/operator"
+	"github.com/isochore/epitaxy/internal/rollout"
+	"github.com/isochore/epitaxy/internal/runtimegroups"
 )
 
 func repoFile(parts ...string) string {
@@ -46,19 +46,23 @@ func repoFile(parts ...string) string {
 	return filepath.Join(append([]string{filepath.Dir(file), "..", ".."}, parts...)...)
 }
 
-// waitBootstrap waits until the operator issued its first certificate through the canary and rendered both configurations.
+// waitBootstrap waits until the operator issued its first certificate through the canary, and the
+// kube-apiserver trusts it on every path.
 func waitBootstrap(t *testing.T) {
 	t.Helper()
 	eventually(t, 90*time.Second, func() error {
+		if err := apiServiceAvailable(admission.APIServiceName); err != nil {
+			return err
+		}
 		var m admissionregistrationv1.MutatingWebhookConfiguration
 		if err := admin.Get(context.Background(), client.ObjectKey{Name: admission.MutatingName}, &m); err != nil {
 			return err
 		}
-		var v admissionregistrationv1.ValidatingWebhookConfiguration
-		if err := admin.Get(context.Background(), client.ObjectKey{Name: admission.ValidatingName}, &v); err != nil {
-			return err
+		if len(m.Webhooks[0].ClientConfig.CABundle) == 0 {
+			return errors.New("the pod webhook has no caBundle")
 		}
-		return apiServiceAvailable(admission.APIServiceName)
+		// With failurePolicy Fail, only a webhook that answers lets this pass.
+		return admin.Create(context.Background(), deployment(appNS, "bootstrap"), client.DryRunAll)
 	})
 }
 
@@ -109,6 +113,10 @@ func mkPolicy(t *testing.T, op client.Client, o policyOpts) *v1alpha1.CryptoMigr
 				PqcIssuerRef:               &v1alpha1.ExternalIssuerReference{Name: pcrIssuer, Kind: "ClusterIssuer"},
 			},
 		},
+	}
+	if o.delivery == rollout.ExistingCertificate {
+		p.Spec.TargetProfile = v1alpha1.TargetCryptoProfileSpec{CertificateStrategy: "ClassicalCertWithHybridKEM"}
+		p.Spec.CredentialBindings = v1alpha1.CredentialBindingsSpec{DeliveryMode: o.delivery}
 	}
 	sel := p.Spec.WorkloadSelector
 	if o.targetGateway {
@@ -183,8 +191,8 @@ func TestRuntimeGroupsDisabled(t *testing.T) {
 		{"nothing", nil, false},
 		{"GODEBUG tlsmlkem", []corev1.EnvVar{{Name: "GODEBUG", Value: "http2client=0,tlsmlkem=0"}}, true},
 		{"GODEBUG of a group not preferred", []corev1.EnvVar{{Name: "GODEBUG", Value: "tlssecpmlkem=0"}}, true},
-		{"classical VALENCE_TLS_GROUPS", []corev1.EnvVar{{Name: "VALENCE_TLS_GROUPS", Value: "x25519"}}, true},
-		{"hybrid VALENCE_TLS_GROUPS", []corev1.EnvVar{{Name: "VALENCE_TLS_GROUPS", Value: "x25519,X25519MLKEM768"}}, false},
+		{"classical EPITAXY_TLS_GROUPS", []corev1.EnvVar{{Name: "EPITAXY_TLS_GROUPS", Value: "x25519"}}, true},
+		{"hybrid EPITAXY_TLS_GROUPS", []corev1.EnvVar{{Name: "EPITAXY_TLS_GROUPS", Value: "x25519,X25519MLKEM768"}}, false},
 		{"classical JDK groups", []corev1.EnvVar{{Name: "JAVA_TOOL_OPTIONS", Value: "-Xmx1g -Djdk.tls.namedGroups=x25519,secp256r1"}}, true},
 		{"injected JDK groups", []corev1.EnvVar{{Name: "JDK_JAVA_OPTIONS", Value: "-Djdk.tls.namedGroups=X25519MLKEM768,x25519"}}, false},
 	} {
@@ -201,14 +209,14 @@ func TestRuntimeGroupsDisabled(t *testing.T) {
 	}
 }
 
-// TestKeyTypeGates covers each combination of the Valence gate, the answer of the API server and the cohort.
+// TestKeyTypeGates covers each combination of the Epitaxy gate, the answer of the API server and the cohort.
 func TestKeyTypeGates(t *testing.T) {
 	p := &v1alpha1.CryptoMigrationPolicy{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "p"},
 		Spec: v1alpha1.CryptoMigrationPolicySpec{
 			TargetProfile:      v1alpha1.TargetCryptoProfileSpec{TargetSignatureAlgorithm: "ML-DSA-65", CertificateStrategy: "PureMLDSA"},
 			RolloutStrategy:    v1alpha1.CanaryRolloutSpec{ExecutionMode: rollout.Replica, CanaryStepsPercent: []int32{5, 50}},
-			CredentialBindings: v1alpha1.CredentialBindingsSpec{DeliveryMode: rollout.PCR, PodCertificateSignerName: "valence.io/workload"},
+			CredentialBindings: v1alpha1.CredentialBindingsSpec{DeliveryMode: rollout.PCR, PodCertificateSignerName: "epitaxy.isochore.github.io/workload"},
 		},
 		Status: v1alpha1.CryptoMigrationPolicyStatus{CurrentStage: rollout.PurePQCCanary, StepIndex: 1, RolloutGeneration: 3, Breaker: v1alpha1.BreakerStatus{State: rollout.Closed}},
 	}
@@ -295,7 +303,7 @@ func TestNoPodCertificateBefore137(t *testing.T) {
 	p := &v1alpha1.CryptoMigrationPolicy{
 		Spec: v1alpha1.CryptoMigrationPolicySpec{
 			RolloutStrategy:    v1alpha1.CanaryRolloutSpec{ExecutionMode: rollout.Replica},
-			CredentialBindings: v1alpha1.CredentialBindingsSpec{DeliveryMode: rollout.PCR, PodCertificateSignerName: "valence.io/workload"},
+			CredentialBindings: v1alpha1.CredentialBindingsSpec{DeliveryMode: rollout.PCR, PodCertificateSignerName: "epitaxy.isochore.github.io/workload"},
 		},
 		Status: v1alpha1.CryptoMigrationPolicyStatus{CurrentStage: rollout.Observe, RolloutGeneration: 1, Breaker: v1alpha1.BreakerStatus{State: rollout.Closed}},
 	}
@@ -330,6 +338,7 @@ func TestAdmission(t *testing.T) {
 	op, _ := startOperator(t, opts{gates: featuregate.Gates{featuregate.PodCertificateMLDSA: true}})
 	waitBootstrap(t)
 	applyYAML(t, repoFile("config", "samples", "emergency-bypass.yaml"))
+	applyYAML(t, repoFile("config", "samples", "operator-limits.yaml"))
 
 	t.Run("AcceptsKeyType", func(t *testing.T) {
 		for keyType, want := range map[string]bool{"ECDSAP256": true, "MLDSA65": kube138, "BOGUS": false} {
@@ -343,7 +352,8 @@ func TestAdmission(t *testing.T) {
 	t.Run("Sunset", func(t *testing.T) { testSunset(t, op) })
 	t.Run("BreakGlass", testBreakGlass)
 	t.Run("SunsetRuleController", testRuleController)
-	t.Run("Drift", testDrift)
+	t.Run("OperatorLimits", func(t *testing.T) { testOperatorLimits(t, op) })
+	t.Run("ChartUpgrade", testChartUpgrade)
 	t.Run("PodCertificateSigner", func(t *testing.T) { testSigner(t, op) })
 }
 
@@ -371,38 +381,38 @@ func testRuntimeRows(t *testing.T, op client.Client) {
 		{
 			name: "all runtimes", labels: canary("web"),
 			wantEnv: map[string]string{
-				"OPENSSL_CONF": runtimegroups.OpenSSLConf, "JDK_JAVA_OPTIONS": "-Djdk.tls.namedGroups=" + def, "VALENCE_TLS_GROUPS": def,
+				"OPENSSL_CONF": runtimegroups.OpenSSLConf, "JDK_JAVA_OPTIONS": "-Djdk.tls.namedGroups=" + def, "EPITAXY_TLS_GROUPS": def,
 			},
 			wantInclude: "/etc/ssl/openssl.cnf", wantLabel: "canary",
 		},
 		{
 			name: "include annotation", labels: canary("web"), annotations: map[string]string{admission.AnnotationOpenSSLInclude: "/opt/app/openssl.cnf"},
-			wantEnv:     map[string]string{"OPENSSL_CONF": runtimegroups.OpenSSLConf, "JDK_JAVA_OPTIONS": "-Djdk.tls.namedGroups=" + def, "VALENCE_TLS_GROUPS": def},
+			wantEnv:     map[string]string{"OPENSSL_CONF": runtimegroups.OpenSSLConf, "JDK_JAVA_OPTIONS": "-Djdk.tls.namedGroups=" + def, "EPITAXY_TLS_GROUPS": def},
 			wantInclude: "/opt/app/openssl.cnf", wantLabel: "canary",
 		},
 		{
 			name: "include annotation with a newline", labels: canary("web"), annotations: map[string]string{admission.AnnotationOpenSSLInclude: "/x\n[evil]"},
-			wantEnv:   map[string]string{"JDK_JAVA_OPTIONS": "-Djdk.tls.namedGroups=" + def, "VALENCE_TLS_GROUPS": def},
+			wantEnv:   map[string]string{"JDK_JAVA_OPTIONS": "-Djdk.tls.namedGroups=" + def, "EPITAXY_TLS_GROUPS": def},
 			wantLabel: "canary",
 		},
 		{
 			name: "the container sets every variable", labels: canary("web"),
 			container: corev1.Container{Env: []corev1.EnvVar{
-				{Name: "OPENSSL_CONF", Value: "/etc/own.cnf"}, {Name: "JDK_JAVA_OPTIONS", Value: "-Djdk.tls.namedGroups=x25519"}, {Name: "VALENCE_TLS_GROUPS", Value: "x25519"},
+				{Name: "OPENSSL_CONF", Value: "/etc/own.cnf"}, {Name: "JDK_JAVA_OPTIONS", Value: "-Djdk.tls.namedGroups=x25519"}, {Name: "EPITAXY_TLS_GROUPS", Value: "x25519"},
 			}},
-			wantEnv:   map[string]string{"OPENSSL_CONF": "/etc/own.cnf", "JDK_JAVA_OPTIONS": "-Djdk.tls.namedGroups=x25519", "VALENCE_TLS_GROUPS": "x25519"},
+			wantEnv:   map[string]string{"OPENSSL_CONF": "/etc/own.cnf", "JDK_JAVA_OPTIONS": "-Djdk.tls.namedGroups=x25519", "EPITAXY_TLS_GROUPS": "x25519"},
 			wantLabel: "canary",
 		},
 		{
 			name: "JDK options without groups get the property appended", labels: canary("web"),
 			container:   corev1.Container{Env: []corev1.EnvVar{{Name: "JDK_JAVA_OPTIONS", Value: "-Xmx512m"}}},
-			wantEnv:     map[string]string{"OPENSSL_CONF": runtimegroups.OpenSSLConf, "JDK_JAVA_OPTIONS": "-Xmx512m -Djdk.tls.namedGroups=" + def, "VALENCE_TLS_GROUPS": def},
+			wantEnv:     map[string]string{"OPENSSL_CONF": runtimegroups.OpenSSLConf, "JDK_JAVA_OPTIONS": "-Xmx512m -Djdk.tls.namedGroups=" + def, "EPITAXY_TLS_GROUPS": def},
 			wantInclude: "/etc/ssl/openssl.cnf", wantLabel: "canary",
 		},
 		{
 			name: "JAVA_TOOL_OPTIONS with groups", labels: canary("web"),
 			container:   corev1.Container{Env: []corev1.EnvVar{{Name: "JAVA_TOOL_OPTIONS", Value: "-Djdk.tls.namedGroups=x25519"}}},
-			wantEnv:     map[string]string{"OPENSSL_CONF": runtimegroups.OpenSSLConf, "JAVA_TOOL_OPTIONS": "-Djdk.tls.namedGroups=x25519", "VALENCE_TLS_GROUPS": def},
+			wantEnv:     map[string]string{"OPENSSL_CONF": runtimegroups.OpenSSLConf, "JAVA_TOOL_OPTIONS": "-Djdk.tls.namedGroups=x25519", "EPITAXY_TLS_GROUPS": def},
 			wantInclude: "/etc/ssl/openssl.cnf", wantLabel: "canary",
 		},
 		{
@@ -414,13 +424,13 @@ func testRuntimeRows(t *testing.T, op client.Client) {
 			name: "intersection with the runtime groups", labels: canary("big"),
 			wantEnv: map[string]string{
 				"OPENSSL_CONF": runtimegroups.OpenSSLConf, "JDK_JAVA_OPTIONS": "-Djdk.tls.namedGroups=SecP384r1MLKEM1024,x25519,secp256r1",
-				"VALENCE_TLS_GROUPS": "SecP384r1MLKEM1024,MLKEM1024,x25519,secp256r1",
+				"EPITAXY_TLS_GROUPS": "SecP384r1MLKEM1024,MLKEM1024,x25519,secp256r1",
 			},
 			wantInclude: "/etc/ssl/openssl.cnf", wantOpenSSL: "SecP384r1MLKEM1024:x25519:secp256r1", wantLabel: "canary",
 		},
 		{
 			name: "no post-quantum group for OpenSSL and the JDK", labels: canary("pure"),
-			wantEnv: map[string]string{"VALENCE_TLS_GROUPS": "MLKEM1024,x25519,secp256r1"}, wantLabel: "canary",
+			wantEnv: map[string]string{"EPITAXY_TLS_GROUPS": "MLKEM1024,x25519,secp256r1"}, wantLabel: "canary",
 		},
 		{
 			name: "baseline pod in a canary stage", labels: map[string]string{"app": "web"},
@@ -428,19 +438,19 @@ func testRuntimeRows(t *testing.T, op client.Client) {
 		},
 		{
 			name: "enforced stage labels the pod canary", labels: map[string]string{"app": "enforced"},
-			wantEnv:     map[string]string{"OPENSSL_CONF": runtimegroups.OpenSSLConf, "JDK_JAVA_OPTIONS": "-Djdk.tls.namedGroups=" + def, "VALENCE_TLS_GROUPS": def},
+			wantEnv:     map[string]string{"OPENSSL_CONF": runtimegroups.OpenSSLConf, "JDK_JAVA_OPTIONS": "-Djdk.tls.namedGroups=" + def, "EPITAXY_TLS_GROUPS": def},
 			wantInclude: "/etc/ssl/openssl.cnf", wantLabel: "canary",
 		},
 		{
 			name: "enforced stage keeps an existing baseline label", labels: map[string]string{"app": "enforced", rollout.LabelCohort: "baseline"},
-			wantEnv:     map[string]string{"OPENSSL_CONF": runtimegroups.OpenSSLConf, "JDK_JAVA_OPTIONS": "-Djdk.tls.namedGroups=" + def, "VALENCE_TLS_GROUPS": def},
+			wantEnv:     map[string]string{"OPENSSL_CONF": runtimegroups.OpenSSLConf, "JDK_JAVA_OPTIONS": "-Djdk.tls.namedGroups=" + def, "EPITAXY_TLS_GROUPS": def},
 			wantInclude: "/etc/ssl/openssl.cnf", wantLabel: "baseline",
 		},
 		{
 			name: "after classicalSunsetDeadline", labels: map[string]string{"app": "late"},
 			wantEnv: map[string]string{
 				"OPENSSL_CONF": runtimegroups.OpenSSLConf, "JDK_JAVA_OPTIONS": "-Djdk.tls.namedGroups=X25519MLKEM768,SecP256r1MLKEM768",
-				"VALENCE_TLS_GROUPS": "X25519MLKEM768,SecP256r1MLKEM768",
+				"EPITAXY_TLS_GROUPS": "X25519MLKEM768,SecP256r1MLKEM768",
 			},
 			wantInclude: "/etc/ssl/openssl.cnf", wantOpenSSL: "X25519MLKEM768:SecP256r1MLKEM768", wantLabel: "canary",
 		},
@@ -467,7 +477,7 @@ func testRuntimeRows(t *testing.T, op client.Client) {
 			}
 			conf := pod.Annotations[admission.AnnotationOpenSSLConf]
 			if tc.wantInclude == "" {
-				if conf != "" || slices.ContainsFunc(pod.Spec.Volumes, func(v corev1.Volume) bool { return v.Name == "valence-runtime" }) {
+				if conf != "" || slices.ContainsFunc(pod.Spec.Volumes, func(v corev1.Volume) bool { return v.Name == "epitaxy-runtime" }) {
 					t.Errorf("unexpected OpenSSL injection: %q", conf)
 				}
 				return
@@ -514,6 +524,7 @@ func testDeliveryVolumes(t *testing.T, op client.Client) {
 	mkPolicy(t, op, policyOpts{name: "files", step: 1, delivery: rollout.CSI})
 	mkPolicy(t, op, policyOpts{name: "pcr", stage: rollout.PurePQCCanary, step: 1, delivery: rollout.PCR})
 	mkPolicy(t, op, policyOpts{name: "edge", mode: rollout.Downstream, delivery: rollout.EnvoySds, targetGateway: true})
+	mkPolicy(t, op, policyOpts{name: "own", step: 1, delivery: rollout.ExistingCertificate})
 
 	csi := func(t *testing.T, pod *corev1.Pod, mode, policy, mount string) {
 		t.Helper()
@@ -526,9 +537,14 @@ func testDeliveryVolumes(t *testing.T, op client.Client) {
 		if v.Driver != admission.CSIDriver || !cmp.Equal(v.VolumeAttributes, want) {
 			t.Fatalf("CSI volume %+v, want driver %s and attributes %v", v, admission.CSIDriver, want)
 		}
+		if ptr.Deref(v.ReadOnly, false) {
+			t.Error("the kubelet does not relabel a read-only volume for SELinux")
+		}
 		for _, c := range pod.Spec.Containers {
-			if !slices.ContainsFunc(c.VolumeMounts, func(m corev1.VolumeMount) bool { return m.MountPath == mount }) {
-				t.Errorf("container %s has no mount at %s", c.Name, mount)
+			if !slices.ContainsFunc(c.VolumeMounts, func(m corev1.VolumeMount) bool {
+				return m.MountPath == mount && m.ReadOnly == (mode == "files")
+			}) {
+				t.Errorf("container %s has no mount at %s with readOnly=%t", c.Name, mount, mode == "files")
 			}
 		}
 	}
@@ -536,13 +552,30 @@ func testDeliveryVolumes(t *testing.T, op client.Client) {
 		pod := mkPod(t, appNS, "sds", map[string]string{"app": "sds"}, nil)
 		csi(t, pod, "sds", appNS+"/sds", admission.SDSMountPath)
 	})
-	t.Run("ValenceCsiEphemeral", func(t *testing.T) {
+	t.Run("EpitaxyCsiEphemeral", func(t *testing.T) {
 		pod := mkPod(t, appNS, "files", map[string]string{"app": "files"}, nil)
 		csi(t, pod, "files", appNS+"/files", admission.CredentialsMountPath)
 	})
+	t.Run("ExistingCertificate", func(t *testing.T) {
+		pod := mkPod(t, appNS, "own", map[string]string{"app": "own", rollout.LabelCohort: "canary"}, nil)
+		if len(pod.Spec.Containers[0].Env) == 0 || pod.Annotations[rollout.AnnotationInjected] == "" {
+			t.Errorf("the canary pod has no hybrid groups: %+v", pod)
+		}
+		if slices.ContainsFunc(pod.Spec.Volumes, func(v corev1.Volume) bool { return v.CSI != nil || v.Projected != nil }) {
+			t.Errorf("the pod got a credential volume: %+v", pod.Spec.Volumes)
+		}
+		envoy := &corev1.Pod{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "envoy"}}}}
+		p := &v1alpha1.CryptoMigrationPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: appNS, Name: "own-edge"}}
+		p.Spec.CredentialBindings.DeliveryMode, p.Spec.RolloutStrategy.ExecutionMode = rollout.ExistingCertificate, rollout.Downstream
+		(&admission.Pods{Clock: clock.RealClock{}}).Mutate(envoy, p)
+		csi(t, envoy, "telemetry", appNS+"/own-edge", admission.SDSMountPath)
+	})
 	t.Run("Envoy pod of a target Gateway", func(t *testing.T) {
 		labels := map[string]string{"gateway.envoyproxy.io/owning-gateway-name": "gw", "gateway.envoyproxy.io/owning-gateway-namespace": appNS}
-		pod := mkPod(t, "gateways", "envoy", labels, nil, corev1.Container{Name: "envoy", Image: "envoy"}, corev1.Container{Name: "shutdown-manager", Image: "envoy"})
+		if other := mkPod(t, "gateways", "envoy", labels, nil); len(other.Spec.Volumes) != 0 {
+			t.Errorf("a pod outside the namespace of the policy got volumes: %+v", other.Spec.Volumes)
+		}
+		pod := mkPod(t, appNS, "envoy", labels, nil, corev1.Container{Name: "envoy", Image: "envoy"}, corev1.Container{Name: "shutdown-manager", Image: "envoy"})
 		csi(t, pod, "sds", appNS+"/edge", admission.SDSMountPath)
 		if pod.Labels[rollout.LabelCohort] != "" || len(pod.Spec.Containers[0].Env) != 0 {
 			t.Fatal("an Envoy pod gets no cohort label and no runtime variables; its cohort is the client address hash")
@@ -568,13 +601,13 @@ func testDeliveryVolumes(t *testing.T, op client.Client) {
 		}
 		t.Cleanup(func() { _ = admin.Delete(context.Background(), pod) })
 		if len(pod.Spec.Volumes) != 1 {
-			t.Fatalf("the webhook added a second csi.valence.io volume: %+v", pod.Spec.Volumes)
+			t.Fatalf("the webhook added a second csi.epitaxy.isochore.github.io volume: %+v", pod.Spec.Volumes)
 		}
 	})
 	t.Run("ControlPlanePodCertificateRequest", func(t *testing.T) {
 		for _, cohort := range []string{"baseline", "canary"} {
 			pod := mkPod(t, appNS, "pcr-"+cohort, map[string]string{"app": "pcr", rollout.LabelCohort: cohort}, nil)
-			i := slices.IndexFunc(pod.Spec.Volumes, func(v corev1.Volume) bool { return v.Projected != nil && v.Name == "valence-credentials" })
+			i := slices.IndexFunc(pod.Spec.Volumes, func(v corev1.Volume) bool { return v.Projected != nil && v.Name == "epitaxy-credentials" })
 			if i < 0 {
 				t.Fatalf("%s: no podCertificate volume", cohort)
 			}
@@ -584,12 +617,24 @@ func testDeliveryVolumes(t *testing.T, op client.Client) {
 			if kube138 && cohort == "canary" {
 				keyType = "MLDSA65"
 			}
-			if pc := src[0].PodCertificate; pc == nil || pc.SignerName != "valence.io/workload" || pc.KeyType != keyType || pc.CertificateChainPath != "tls.crt" || pc.KeyPath != "tls.key" {
+			if pc := src[0].PodCertificate; pc == nil || pc.SignerName != "epitaxy.isochore.github.io/workload" || pc.KeyType != keyType || pc.CertificateChainPath != "tls.crt" || pc.KeyPath != "tls.key" {
 				t.Fatalf("%s: podCertificate %+v", cohort, src[0].PodCertificate)
 			}
-			if ctb := src[1].ClusterTrustBundle; ctb == nil || *ctb.SignerName != "valence.io/workload" || ctb.Path != "ca.crt" || !*ctb.Optional {
+			if ctb := src[1].ClusterTrustBundle; ctb == nil || *ctb.SignerName != "epitaxy.isochore.github.io/workload" || ctb.Path != "ca.crt" || !*ctb.Optional {
 				t.Fatalf("%s: clusterTrustBundle %+v", cohort, src[1].ClusterTrustBundle)
+			} else if want := (&metav1.LabelSelector{MatchLabels: map[string]string{"epitaxy.isochore.github.io/policy-namespace": appNS}}); !cmp.Equal(ctb.LabelSelector, want) {
+				t.Fatalf("%s: the pod trusts the bundles of other tenants: selector %+v", cohort, ctb.LabelSelector)
 			}
+		}
+	})
+	t.Run("ControlPlanePodCertificateRequest with another signer", func(t *testing.T) {
+		pod := &corev1.Pod{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "app"}}}}
+		p := &v1alpha1.CryptoMigrationPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: appNS, Name: "other-signer"}}
+		p.Spec.CredentialBindings = v1alpha1.CredentialBindingsSpec{DeliveryMode: rollout.PCR, PodCertificateSignerName: "example.com/ca"}
+		(&admission.Pods{Clock: clock.RealClock{}, PodCertificates: true}).Mutate(pod, p)
+		ctb := pod.Spec.Volumes[0].Projected.Sources[1].ClusterTrustBundle
+		if *ctb.SignerName != "example.com/ca" || !cmp.Equal(ctb.LabelSelector, &metav1.LabelSelector{}) {
+			t.Fatalf("clusterTrustBundle %+v, want all bundles of the signer", ctb)
 		}
 	})
 }
@@ -807,7 +852,7 @@ func testBreakGlass(t *testing.T) {
 		}
 		return c
 	}
-	before := counter(t, "valence.admission.emergency_bypass", map[string]string{"namespace": appNS, "resource": "certificates"})
+	before := counter(t, "epitaxy.admission.emergency_bypass", map[string]string{"namespace": appNS, "resource": "certificates"})
 	eventually(t, 10*time.Second, func() error {
 		err := admin.Create(ctx, certificate("probe-rsa", "RSA", nil))
 		if err == nil {
@@ -825,14 +870,14 @@ func testBreakGlass(t *testing.T) {
 			if err == nil {
 				_ = admin.Delete(ctx, certificate("bg-dev", "", nil))
 			}
-			if !apierrors.IsForbidden(err) || !strings.Contains(err.Error(), "valence-emergency-bypass") {
-				return fmt.Errorf("want a denial by ValidatingAdmissionPolicy valence-emergency-bypass, got %w", err)
+			if !apierrors.IsForbidden(err) || !strings.Contains(err.Error(), "epitaxy-emergency-bypass") {
+				return fmt.Errorf("want a denial by ValidatingAdmissionPolicy epitaxy-emergency-bypass, got %w", err)
 			}
 			return nil
 		})
 	})
-	t.Run("member of valence:break-glass", func(t *testing.T) {
-		c := user(t, "oncall", "valence:break-glass")
+	t.Run("member of epitaxy:break-glass", func(t *testing.T) {
+		c := user(t, "oncall", "epitaxy:break-glass")
 		if err := c.Create(ctx, certificate("bg-oncall", "RSA", bypass)); err != nil {
 			t.Fatalf("break-glass create: %v", err)
 		}
@@ -854,8 +899,8 @@ func testBreakGlass(t *testing.T) {
 	})
 	t.Run("counter", func(t *testing.T) {
 		eventually(t, 5*time.Second, func() error {
-			if got := counter(t, "valence.admission.emergency_bypass", map[string]string{"namespace": appNS, "resource": "certificates"}); got < before+2 {
-				return fmt.Errorf("valence.admission.emergency_bypass is %d, want at least %d", got, before+2)
+			if got := counter(t, "epitaxy.admission.emergency_bypass", map[string]string{"namespace": appNS, "resource": "certificates"}); got < before+2 {
+				return fmt.Errorf("epitaxy.admission.emergency_bypass is %d, want at least %d", got, before+2)
 			}
 			return nil
 		})
@@ -899,118 +944,109 @@ func testRuleController(t *testing.T) {
 	})
 }
 
-func testDrift(t *testing.T) {
+// testOperatorLimits writes what the RBAC of the operator allows and its admission policy must deny.
+func testOperatorLimits(t *testing.T, op client.Client) {
 	ctx := context.Background()
-	var m admissionregistrationv1.MutatingWebhookConfiguration
-	if err := admin.Get(ctx, client.ObjectKey{Name: admission.MutatingName}, &m); err != nil {
+	api := func(name, group, service string) client.Object {
+		u := apiServiceObj()
+		u.SetName(name)
+		u.Object["spec"] = map[string]any{
+			"group": group, "version": "v1alpha1", "groupPriorityMinimum": int64(1000), "versionPriority": int64(15), "caBundle": "Zm9v",
+			"service": map[string]any{"name": service, "namespace": admission.Namespace, "port": int64(admission.CanaryPort)},
+		}
+		return u
+	}
+	secret := func(typ corev1.SecretType, data map[string][]byte) client.Object {
+		return &corev1.Secret{Type: typ, Data: data, ObjectMeta: metav1.ObjectMeta{
+			Namespace: admission.Namespace, Name: "limits", Annotations: map[string]string{corev1.ServiceAccountNameKey: "epitaxy-cbom-engine"},
+		}}
+	}
+	service := func(ips ...string) *corev1.Service {
+		return &corev1.Service{
+			ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "limits"},
+			Spec:       corev1.ServiceSpec{ExternalIPs: ips, Ports: []corev1.ServicePort{{Port: 443}}},
+		}
+	}
+	trust := func(name string) client.Object {
+		pem := issuers.snapshot()[issuerCA].PEM
+		b := &certificatesv1.ClusterTrustBundle{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: certificatesv1.ClusterTrustBundleSpec{TrustBundle: string(pem)}}
+		if strings.Contains(name, ":") {
+			b.Spec.SignerName = rollout.SignerName
+		}
+		return b
+	}
+	for name, tc := range map[string]struct {
+		o       client.Object
+		allowed bool
+	}{
+		"canary APIService":                       {api(admission.CanaryName, admission.CanaryGroup, admission.ServiceName), true},
+		"APIService of another group":             {api("v1alpha1.metrics.example.com", "metrics.example.com", admission.ServiceName), false},
+		"canary APIService on another Service":    {api(admission.CanaryName, admission.CanaryGroup, "other"), false},
+		"Secret":                                  {secret(corev1.SecretTypeOpaque, nil), true},
+		"token of another ServiceAccount":         {secret(corev1.SecretTypeServiceAccountToken, nil), false},
+		"Helm release":                            {secret("helm.sh/release.v1", nil), false},
+		"Service":                                 {service(), true},
+		"Service with an external address":        {service("203.0.113.1"), false},
+		"ClusterTrustBundle of the signer":        {trust("epitaxy.isochore.github.io:workload:limits"), true},
+		"ClusterTrustBundle of another component": {trust("limits"), false},
+	} {
+		err := op.Create(ctx, tc.o, client.DryRunAll)
+		if tc.allowed && err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if !tc.allowed && (err == nil || !strings.Contains(err.Error(), "ValidatingAdmissionPolicy 'epitaxy-operator'")) {
+			t.Errorf("%s: got %v, want a denial by the policy", name, err)
+		}
+	}
+	release := secret("helm.sh/release.v1", nil)
+	if err := create(t, release); err != nil {
 		t.Fatal(err)
 	}
-	want := m.DeepCopy()
-	t.Run("the operator ClusterRole owns the cluster-scoped objects", func(t *testing.T) {
-		role := &rbacv1.ClusterRole{}
-		if err := admin.Get(ctx, client.ObjectKey{Name: "valence-operator"}, role); err != nil {
-			t.Fatal(err)
-		}
-		api := &unstructured.Unstructured{}
-		api.SetAPIVersion("apiregistration.k8s.io/v1")
-		api.SetKind("APIService")
-		v := &admissionregistrationv1.ValidatingWebhookConfiguration{}
-		for name, o := range map[string]client.Object{admission.MutatingName: &m, admission.ValidatingName: v, admission.APIServiceName: api} {
-			if err := admin.Get(ctx, client.ObjectKey{Name: name}, o); err != nil {
+	release.SetLabels(map[string]string{"status": "superseded"})
+	if err := op.Patch(ctx, release, client.Merge); err == nil || !strings.Contains(err.Error(), "epitaxy-operator") {
+		t.Errorf("a change of a Helm release: got %v, want a denial by the policy", err)
+	}
+	// A Service of a user can have an address, and a rollout changes its selector.
+	svc := service("203.0.113.1")
+	if err := create(t, svc); err != nil {
+		t.Fatal(err)
+	}
+	if err := op.Patch(ctx, svc, client.RawPatch(types.MergePatchType, []byte(`{"spec":{"selector":{"app":"canary"}}}`))); err != nil {
+		t.Errorf("a new selector: %v", err)
+	}
+	if err := op.Patch(ctx, svc, client.RawPatch(types.MergePatchType, []byte(`{"spec":{"externalIPs":["203.0.113.2"]}}`))); err == nil || !strings.Contains(err.Error(), "epitaxy-operator") {
+		t.Errorf("a new address of a Service: got %v, want a denial by the policy", err)
+	}
+}
+
+// testChartUpgrade checks the objects that only the chart writes: both exclusions of every protected
+// namespace, and a caBundle that stays when the chart is applied again.
+func testChartUpgrade(t *testing.T) {
+	get := func() ([][]byte, []admissionregistrationv1.MatchCondition, *metav1.LabelSelector) {
+		var m admissionregistrationv1.MutatingWebhookConfiguration
+		var v admissionregistrationv1.ValidatingWebhookConfiguration
+		for name, o := range map[string]client.Object{admission.MutatingName: &m, admission.ValidatingName: &v} {
+			if err := admin.Get(context.Background(), client.ObjectKey{Name: name}, o); err != nil {
 				t.Fatal(err)
 			}
-			if refs := o.GetOwnerReferences(); len(refs) != 1 || refs[0].Kind != "ClusterRole" || refs[0].UID != role.UID {
-				t.Errorf("%s has owner %v, so an uninstall leaves it behind", name, refs)
-			}
 		}
-	})
-	t.Run("rendering is stable", func(t *testing.T) {
-		// Longer than the 30 s resync of the controller.
-		time.Sleep(32 * time.Second)
-		var again admissionregistrationv1.MutatingWebhookConfiguration
-		if err := admin.Get(ctx, client.ObjectKey{Name: admission.MutatingName}, &again); err != nil {
-			t.Fatal(err)
-		}
-		if again.ResourceVersion != m.ResourceVersion {
-			t.Fatalf("the operator rewrites an unchanged configuration: resourceVersion %s, then %s", m.ResourceVersion, again.ResourceVersion)
-		}
-	})
-	t.Run("namespaceSelector and matchConditions", func(t *testing.T) {
-		m.Webhooks[0].NamespaceSelector = &metav1.LabelSelector{}
-		m.Webhooks[0].MatchConditions = nil
-		m.Webhooks[0].FailurePolicy = ptr.To(admissionregistrationv1.Fail)
-		if err := admin.Update(ctx, &m); err != nil {
-			t.Fatal(err)
-		}
-		eventually(t, 15*time.Second, func() error {
-			var got admissionregistrationv1.MutatingWebhookConfiguration
-			if err := admin.Get(ctx, client.ObjectKey{Name: admission.MutatingName}, &got); err != nil {
-				return err
-			}
-			if diff := cmp.Diff(want.Webhooks, got.Webhooks); diff != "" {
-				return fmt.Errorf("not repaired:\n%s", diff)
-			}
-			return nil
-		})
-	})
-	t.Run("deleted configuration", func(t *testing.T) {
-		v := &admissionregistrationv1.ValidatingWebhookConfiguration{ObjectMeta: metav1.ObjectMeta{Name: admission.ValidatingName}}
-		if err := admin.Delete(ctx, v); err != nil {
-			t.Fatal(err)
-		}
-		eventually(t, 15*time.Second, func() error {
-			return admin.Get(ctx, client.ObjectKey{Name: admission.ValidatingName}, v)
-		})
-	})
-	t.Run("extra webhook entry", func(t *testing.T) {
-		var v admissionregistrationv1.ValidatingWebhookConfiguration
-		if err := admin.Get(ctx, client.ObjectKey{Name: admission.ValidatingName}, &v); err != nil {
-			t.Fatal(err)
-		}
-		extra := v.Webhooks[0].DeepCopy()
-		extra.Name, extra.NamespaceSelector, extra.MatchConditions = "extra.example.com", &metav1.LabelSelector{}, nil
-		v.Webhooks = append(v.Webhooks, *extra)
-		if err := admin.Update(ctx, &v); err != nil {
-			t.Fatal(err)
-		}
-		eventually(t, 15*time.Second, func() error {
-			if err := admin.Get(ctx, client.ObjectKey{Name: admission.ValidatingName}, &v); err != nil {
-				return err
-			}
-			if len(v.Webhooks) != 2 {
-				return fmt.Errorf("%d webhooks, want 2", len(v.Webhooks))
-			}
-			return nil
-		})
-	})
-	t.Run("caBundle", func(t *testing.T) {
-		var v admissionregistrationv1.ValidatingWebhookConfiguration
-		if err := admin.Get(ctx, client.ObjectKey{Name: admission.ValidatingName}, &v); err != nil {
-			t.Fatal(err)
-		}
-		good := v.Webhooks[0].ClientConfig.CABundle
-		v.Webhooks[0].ClientConfig.CABundle = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("junk")})
-		if err := admin.Update(ctx, &v); err != nil {
-			t.Fatal(err)
-		}
-		eventually(t, 15*time.Second, func() error {
-			if err := admin.Get(ctx, client.ObjectKey{Name: admission.ValidatingName}, &v); err != nil {
-				return err
-			}
-			if !bytes.Equal(v.Webhooks[0].ClientConfig.CABundle, good) {
-				return fmt.Errorf("caBundle not repaired")
-			}
-			return nil
-		})
-	})
-	// The configurations keep both exclusions of every protected namespace.
-	for _, wh := range want.Webhooks {
-		sel := wh.NamespaceSelector.MatchExpressions
-		if len(sel) != 1 || sel[0].Operator != metav1.LabelSelectorOpNotIn || !cmp.Equal(sel[0].Values, protected) {
-			t.Errorf("namespaceSelector %+v", sel)
-		}
-		if len(wh.MatchConditions) != 2 || !strings.Contains(wh.MatchConditions[0].Expression, "'kube-system'") {
-			t.Errorf("matchConditions %+v", wh.MatchConditions)
-		}
+		return [][]byte{m.Webhooks[0].ClientConfig.CABundle, v.Webhooks[0].ClientConfig.CABundle, v.Webhooks[1].ClientConfig.CABundle}, v.Webhooks[1].MatchConditions, m.Webhooks[0].NamespaceSelector
+	}
+	before, conditions, selector := get()
+	if want := (&metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{{Key: corev1.LabelMetadataName, Operator: metav1.LabelSelectorOpNotIn, Values: protected}}}); !cmp.Equal(selector, want) {
+		t.Errorf("namespaceSelector %v, want %v", selector, want)
+	}
+	if want := "!(request.namespace in ['" + strings.Join(protected, "', '") + "'])"; len(conditions) != 2 || conditions[0].Expression != want {
+		t.Errorf("matchConditions %+v, want %s", conditions, want)
+	}
+	injectorDown.Store(true)
+	defer injectorDown.Store(false)
+	installChart(t, "--set=webhooks.sunset.failurePolicy=Fail", "--set=protectedNamespaces={linkerd}")
+	after, _, selector := get()
+	if !slices.Contains(selector.MatchExpressions[0].Values, "linkerd") {
+		t.Errorf("the upgrade did not change the selector: %v", selector)
+	}
+	if diff := cmp.Diff(before, after); diff != "" {
+		t.Errorf("the upgrade changed the injected caBundle:\n%s", diff)
 	}
 }

@@ -16,7 +16,7 @@ use opentelemetry_proto::tonic::common::v1::{AnyValue, KeyValue, any_value};
 use opentelemetry_proto::tonic::logs::v1::{LogRecord, ResourceLogs, ScopeLogs};
 use proto::agility::v1::{
     CertificateOrigin, CertificateSummary, CertificateUse, CryptoTelemetryBatch, FlowCryptoSummary,
-    KernelGuardSelfTest, Role, TelemetryAck, Transport, WorkloadCertificate,
+    KernelGuardSelfTest, ProbeCounters, Role, TelemetryAck, Transport, WorkloadCertificate,
 };
 use proto::channel::{self, Authenticator};
 use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair, SanType};
@@ -25,11 +25,11 @@ use tokio_stream::wrappers::TcpListenerStream;
 
 fn config() -> Config {
     Config {
-        namespace: "valence-system".into(),
-        probe_sa: ("valence-system".into(), "valence-probe".into()),
-        operator_sa: ("valence-system".into(), "valence-operator".into()),
+        namespace: "epitaxy-system".into(),
+        probe_sa: ("epitaxy-system".into(), "epitaxy-probe".into()),
+        operator_sa: ("epitaxy-system".into(), "epitaxy-operator".into()),
         cluster: "test".into(),
-        oci_repository: "registry.invalid/valence".into(),
+        oci_repository: "registry.invalid/epitaxy".into(),
         registry_ca: None,
         signing_secret: "s".into(),
         registry_secret: "r".into(),
@@ -66,6 +66,8 @@ fn pod(
         owner: None,
         secrets: vec![],
         sa_token: false,
+        mirror: false,
+        started: 0,
     }
 }
 
@@ -105,7 +107,7 @@ fn write(dir: &Path, name: &str, s: &str) -> std::path::PathBuf {
 
 fn attr(k: &str, v: &str) -> KeyValue {
     KeyValue {
-        key: format!("valence.{k}"),
+        key: format!("epitaxy.{k}"),
         value: Some(AnyValue {
             value: Some(any_value::Value::StringValue(v.into())),
         }),
@@ -152,7 +154,7 @@ async fn otlp_receiver_authenticates_envoy_and_feeds_the_model() {
     let dir = tempfile::tempdir().unwrap();
     let pki = Pki::new();
     let (cert, key) = pki.issue(vec![SanType::DnsName(
-        "valence-cbom-engine.valence-system.svc".try_into().unwrap(),
+        "epitaxy-cbom-engine.epitaxy-system.svc".try_into().unwrap(),
     )]);
     let ca = write(dir.path(), "ca.crt", &pki.ca_pem);
     let (cert, key) = (
@@ -232,7 +234,7 @@ async fn otlp_receiver_authenticates_envoy_and_feeds_the_model() {
             cfg.alpn_protocols = vec![b"h2".to_vec()];
             channel::connect(
                 &addr,
-                "valence-cbom-engine.valence-system.svc",
+                "epitaxy-cbom-engine.epitaxy-system.svc",
                 Arc::new(cfg),
             )
             .await
@@ -245,8 +247,8 @@ async fn otlp_receiver_authenticates_envoy_and_feeds_the_model() {
         .unwrap();
 
     let first = vec![
-        record("1", "X25519MLKEM768", "valence-canary-gw-0"),
-        record("1", "X25519MLKEM768", "valence-canary-gw-0"),
+        record("1", "X25519MLKEM768", "epitaxy-canary-gw-0"),
+        record("1", "X25519MLKEM768", "epitaxy-canary-gw-0"),
         record("2", "X25519MLKEM768", "envoy-gateway-system/eg/https"),
     ];
     let resp = c.export(request(first)).await.unwrap().into_inner();
@@ -418,7 +420,7 @@ async fn ingest_batches_are_checked_at_the_trust_boundary() {
         kube::Client::try_from(kube::Config::new("https://127.0.0.1:1".parse().unwrap())).unwrap();
     let ingest = Ingest {
         engine: engine.clone(),
-        auth: Authenticator::new(kube, "valence-cbom-engine"),
+        auth: Authenticator::new(kube, "epitaxy-cbom-engine"),
     };
     // A new leader counts from the next window on.
     let t = now() as i64 + 2;
@@ -539,7 +541,7 @@ async fn deep_discovery_batches_add_only_certificates() {
         kube::Client::try_from(kube::Config::new("https://127.0.0.1:1".parse().unwrap())).unwrap();
     let ingest = Ingest {
         engine: engine.clone(),
-        auth: Authenticator::new(kube, "valence-cbom-engine"),
+        auth: Authenticator::new(kube, "epitaxy-cbom-engine"),
     };
     let window = |s: u64| {
         Some(prost_types::Timestamp {
@@ -581,4 +583,19 @@ async fn deep_discovery_batches_add_only_certificates() {
     assert_eq!(m.evidence(&key, now()).handshakes, 5);
     assert_eq!(m.cluster.guard["n1"], KernelGuardSelfTest::Passed);
     assert_eq!(m.workloads[&key].seen_certs.len(), 1);
+    drop(m);
+
+    let gap = |b: &CryptoTelemetryBatch| {
+        ingest.batch("n1", b, &mut TelemetryAck::default()).unwrap();
+        lock(&engine.model).workloads[&key].evidence.gap
+    };
+    assert_eq!(gap(&default_probe), 0);
+    let lossy = CryptoTelemetryBatch {
+        counters: Some(ProbeCounters {
+            lost_handshakes: 1,
+            ..Default::default()
+        }),
+        ..default_probe.clone()
+    };
+    assert!(gap(&lossy) > 0, "the probe lost events");
 }

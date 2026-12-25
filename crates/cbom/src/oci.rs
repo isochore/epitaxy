@@ -11,8 +11,9 @@ use std::time::Duration;
 
 use aws_lc_rs::encoding::AsDer;
 use aws_lc_rs::signature::{
-    ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair, ML_DSA_44_SIGNING, ML_DSA_65_SIGNING,
-    ML_DSA_87_SIGNING, PqdsaKeyPair,
+    ECDSA_P256_SHA256_ASN1, ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair, ML_DSA_44,
+    ML_DSA_44_SIGNING, ML_DSA_65, ML_DSA_65_SIGNING, ML_DSA_87, ML_DSA_87_SIGNING, PqdsaKeyPair,
+    UnparsedPublicKey, VerificationAlgorithm,
 };
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -23,7 +24,7 @@ use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
 use rustls::pki_types::pem::PemObject;
-use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, SubjectPublicKeyInfoDer};
 use serde_json::{Value, json};
 
 use crate::cbom::Document;
@@ -37,22 +38,84 @@ pub const PAYLOAD_IN_TOTO: &str = "application/vnd.in-toto+json";
 pub const PREDICATE_CYCLONEDX: &str = "https://cyclonedx.org/bom";
 /// The key hint of the bundle on its referrer manifest. A referrers list shows the annotations,
 /// so one request tells whether a key signed an artifact.
-const ANNOTATION_KEY: &str = "io.valence.cbom.signing-key";
+const ANNOTATION_KEY: &str = "io.github.isochore.epitaxy.cbom.signing-key";
 
 /// Bounds on registry answers: the registry is outside the trust boundary.
 const MAX_RESPONSE: usize = 8 << 20;
 const TIMEOUT: Duration = Duration::from_secs(30);
+/// Attestations of one key that the engine reads for one document.
+const MAX_ATTESTATIONS: usize = 8;
 
 pub type Error = String;
 
-/// The DSSE signing key of Secret `valence-cbom-signing`, key `key.pem`: ECDSA P-256 in PKCS#8
+/// The DSSE signing key of Secret `epitaxy-cbom-signing`, key `key.pem`: ECDSA P-256 in PKCS#8
 /// or SEC1 PEM (the default, and the only key that cosign verifies), or ML-DSA-44, -65 or -87 in
 /// PKCS#8 PEM, signed in pure mode with an empty context. cosign 3.1.7 rejects ML-DSA keys for
-/// these bundles; `valence-apiserver` verifies both.
+/// these bundles; `epitaxy-apiserver` verifies both.
 pub struct Signer {
     key: Key,
+    public: PublicKey,
+}
+
+/// A public key that verifies attestations.
+#[derive(Clone)]
+pub struct PublicKey {
     spki: Vec<u8>,
     hint: String,
+}
+
+impl PublicKey {
+    fn new(spki: Vec<u8>) -> Self {
+        let hint = STANDARD.encode(aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, &spki));
+        Self { spki, hint }
+    }
+
+    /// The keys of `cosign.pub` in ConfigMap `epitaxy-cbom-signing-pub`.
+    pub fn from_pem(pem: &[u8]) -> Result<Vec<Self>, Error> {
+        SubjectPublicKeyInfoDer::pem_slice_iter(pem)
+            .map(|k| k.map(|k| Self::new(k.to_vec())))
+            .collect::<Result<_, _>>()
+            .map_err(|e| format!("public key PEM: {e}"))
+    }
+
+    /// Whether `bundle` is an attestation by this key of the artifact with the digest `subject`.
+    fn verifies(&self, bundle: &[u8], subject: &str) -> bool {
+        let bundle: Value = serde_json::from_slice(bundle).unwrap_or_default();
+        let envelope = &bundle["dsseEnvelope"];
+        let decode = |v: &Value| STANDARD.decode(v.as_str().unwrap_or_default());
+        let (Ok(statement), Ok(sig)) = (
+            decode(&envelope["payload"]),
+            decode(&envelope["signatures"][0]["sig"]),
+        ) else {
+            return false;
+        };
+        let algorithms: [&dyn VerificationAlgorithm; 4] =
+            [&ECDSA_P256_SHA256_ASN1, &ML_DSA_44, &ML_DSA_65, &ML_DSA_87];
+        let pae = pae(&statement);
+        if envelope["payloadType"] != PAYLOAD_IN_TOTO
+            || !algorithms.into_iter().any(|a| {
+                let key = UnparsedPublicKey::new(a, &self.spki);
+                key.verify(&pae, &sig).is_ok()
+            })
+        {
+            return false;
+        }
+        let statement: Value = serde_json::from_slice(&statement).unwrap_or_default();
+        let subjects = statement["subject"].as_array();
+        statement["predicateType"] == PREDICATE_CYCLONEDX
+            && subjects.into_iter().flatten().any(|s| {
+                let hex = s["digest"]["sha256"].as_str();
+                hex.is_some() && hex == subject.strip_prefix("sha256:")
+            })
+    }
+}
+
+/// The bytes that a DSSE signature covers.
+fn pae(statement: &[u8]) -> Vec<u8> {
+    let (kind, len) = (PAYLOAD_IN_TOTO.len(), statement.len());
+    let mut pae = format!("DSSEv1 {kind} {PAYLOAD_IN_TOTO} {len} ").into_bytes();
+    pae.extend_from_slice(statement);
+    pae
 }
 
 enum Key {
@@ -78,18 +141,22 @@ impl Signer {
             Key::MlDsa(k) => k.public_key().as_der().map(|d| d.as_ref().to_vec()),
         }
         .map_err(|_| "encode the public key".to_owned())?;
-        let hint = STANDARD.encode(aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, &spki));
-        Ok(Self { key, spki, hint })
+        let public = PublicKey::new(spki);
+        Ok(Self { key, public })
     }
 
     /// Base64 of the SHA-256 of the public key: the key hint of the bundles.
     pub fn hint(&self) -> &str {
-        &self.hint
+        &self.public.hint
     }
 
-    /// PEM `PUBLIC KEY` of the key, the form of ConfigMap `valence-cbom-signing-pub`.
+    pub fn public(&self) -> &PublicKey {
+        &self.public
+    }
+
+    /// PEM `PUBLIC KEY` of the key, the form of ConfigMap `epitaxy-cbom-signing-pub`.
     pub fn public_pem(&self) -> String {
-        let b64 = STANDARD.encode(&self.spki);
+        let b64 = STANDARD.encode(&self.public.spki);
         let lines: Vec<&str> = b64
             .as_bytes()
             .chunks(64)
@@ -103,13 +170,7 @@ impl Signer {
 
     /// The Sigstore bundle v0.3 with a DSSE envelope over `statement`.
     pub fn bundle(&self, statement: &[u8]) -> Result<Vec<u8>, Error> {
-        let mut pae = format!(
-            "DSSEv1 {} {PAYLOAD_IN_TOTO} {} ",
-            PAYLOAD_IN_TOTO.len(),
-            statement.len()
-        )
-        .into_bytes();
-        pae.extend_from_slice(statement);
+        let pae = pae(statement);
         let sig = match &self.key {
             Key::Ecdsa(k) => k
                 .sign(&aws_lc_rs::rand::SystemRandom::new(), &pae)
@@ -126,7 +187,7 @@ impl Signer {
         .map_err(|_| "sign the DSSE envelope".to_owned())?;
         serde_json::to_vec(&json!({
             "mediaType": MEDIA_BUNDLE,
-            "verificationMaterial": {"publicKey": {"hint": self.hint}},
+            "verificationMaterial": {"publicKey": {"hint": self.hint()}},
             "dsseEnvelope": {
                 "payload": STANDARD.encode(statement),
                 "payloadType": PAYLOAD_IN_TOTO,
@@ -178,7 +239,7 @@ impl Repository {
         let (host, prefix) = base.split_once('/').unwrap_or((base, ""));
         let ns = if namespace.is_empty() {
             // No namespace has a dot in its name, and a repository path cannot start with "_".
-            "valence.host"
+            "epitaxy.host"
         } else {
             namespace
         };
@@ -283,6 +344,7 @@ pub async fn get_json(client: &HttpsClient, url: &str) -> Result<Value, Error> {
 
 /// A client of one registry with Basic or Bearer token authentication.
 pub struct Registry {
+    host: String,
     client: HttpsClient,
     basic: Option<(String, String)>,
     tokens: Mutex<HashMap<String, String>>,
@@ -306,8 +368,14 @@ struct Reply {
 }
 
 impl Registry {
-    pub fn new(ca: Option<&[u8]>, basic: Option<(String, String)>) -> Result<Self, Error> {
+    /// `basic` is the credential for `host`, and the client sends requests to no other registry.
+    pub fn new(
+        host: &str,
+        ca: Option<&[u8]>,
+        basic: Option<(String, String)>,
+    ) -> Result<Self, Error> {
         Ok(Self {
+            host: host.to_owned(),
             client: https_client(ca)?,
             basic,
             tokens: Mutex::new(HashMap::new()),
@@ -353,7 +421,9 @@ impl Registry {
             .map(|(u, p)| format!("Basic {}", STANDARD.encode(format!("{u}:{p}"))))
     }
 
-    /// Sends a request and answers one authentication challenge (distribution token auth).
+    /// Sends a request and answers one authentication challenge (distribution token auth). Only
+    /// the configured registry gets the credential and names the token realm. The client follows
+    /// no redirect.
     async fn send(
         &self,
         method: Method,
@@ -362,6 +432,12 @@ impl Registry {
         body: Bytes,
         scope: &str,
     ) -> Result<Reply, Error> {
+        if !url.starts_with(&format!("https://{}/", self.host)) {
+            return Err(format!(
+                "{method} {url}: the host is not the configured registry {}",
+                self.host
+            ));
+        }
         let cached = self
             .tokens
             .lock()
@@ -478,9 +554,6 @@ impl Registry {
         } else {
             loc.to_owned()
         };
-        if !url.starts_with(&format!("https://{}/", repo.host)) {
-            return Err(format!("blob upload location {url} is on another host"));
-        }
         url.push(if url.contains('?') { '&' } else { '?' });
         url.push_str(&format!("digest={}", digest.replace(':', "%3A")));
         let headers = [
@@ -600,7 +673,7 @@ impl Registry {
                 "dev.sigstore.bundle.content": "dsse-envelope",
                 "dev.sigstore.bundle.predicateType": PREDICATE_CYCLONEDX,
                 "org.opencontainers.image.created": created,
-                ANNOTATION_KEY: signer.hint,
+                ANNOTATION_KEY: signer.hint(),
             },
         });
         let (desc, processed) = self.manifest(repo, None, &referrer, MEDIA_MANIFEST).await?;
@@ -612,8 +685,9 @@ impl Registry {
             return Ok(true);
         }
         // Without the API, the client keeps the index of the referrers tag schema.
-        let list = index["manifests"]
-            .as_array_mut()
+        let list = index
+            .get_mut("manifests")
+            .and_then(Value::as_array_mut)
             .ok_or_else(|| format!("the referrers index of {subject_digest} has no manifests"))?;
         if !list.iter().any(|m| m["digest"] == desc["digest"]) {
             list.push(desc);
@@ -655,20 +729,40 @@ impl Registry {
         }
     }
 
-    /// Whether the artifact at `uri` has an attestation of `signer`. The annotation is not
-    /// signed: a registry that lies about it can only withhold the attestation, as it can anyway.
-    pub async fn attested_by(&self, uri: &str, signer: &Signer) -> Result<bool, Error> {
+    /// The key hint of the first of `keys` with an attestation of the artifact at `uri` that
+    /// verifies. The annotation is not signed and only selects the candidates: a registry that
+    /// lies about it can only withhold the attestation, as it can anyway.
+    pub async fn attested_by(
+        &self,
+        uri: &str,
+        keys: &[PublicKey],
+    ) -> Result<Option<String>, Error> {
         let (repo, digest) = parse_uri(uri)?;
-        let (index, _) = self.referrers(&repo, digest).await?;
-        Ok(index["manifests"].as_array().is_some_and(|l| {
-            l.iter().any(|m| {
-                m["artifactType"] == MEDIA_BUNDLE && m["annotations"][ANNOTATION_KEY] == signer.hint
-            })
-        }))
+        let bundles: Vec<(String, String)> = {
+            let (index, _) = self.referrers(&repo, digest).await?;
+            let list = index["manifests"].as_array().into_iter().flatten();
+            list.filter(|m| m["artifactType"] == MEDIA_BUNDLE)
+                .filter_map(|m| {
+                    let hint = m["annotations"][ANNOTATION_KEY].as_str()?;
+                    Some((hint.to_owned(), m["digest"].as_str()?.to_owned()))
+                })
+                .collect()
+        };
+        for key in keys {
+            let of_key = bundles.iter().filter(|(hint, _)| *hint == key.hint);
+            for (_, d) in of_key.take(MAX_ATTESTATIONS) {
+                let referrer = format!("{}@{d}", repo.name());
+                let (_, bundle) = self.fetch(&referrer, MEDIA_BUNDLE).await?;
+                if key.verifies(&bundle, digest) {
+                    return Ok(Some(key.hint.clone()));
+                }
+            }
+        }
+        Ok(None)
     }
 
-    /// Attaches an attestation of `signer` to the published artifact at `uri`. The digest in
-    /// `uri` binds the document, so the engine signs only what it published.
+    /// Attaches an attestation of `signer` to the artifact at `uri`. The digest in `uri` binds the
+    /// document. The caller must know that the engine made it.
     pub async fn attest_again(
         &self,
         uri: &str,
@@ -676,7 +770,7 @@ impl Registry {
         created: &str,
     ) -> Result<(), Error> {
         let (repo, _) = parse_uri(uri)?;
-        let (subject, json) = self.fetch(uri).await?;
+        let (subject, json) = self.fetch(uri, MEDIA_CYCLONEDX).await?;
         self.attest(&repo, signer, &subject, &json, created)
             .await
             .map(|_| ())
@@ -684,11 +778,11 @@ impl Registry {
 
     /// Fetches the CycloneDX layer of the artifact at `uri` and checks both digests.
     pub async fn fetch_document(&self, uri: &str) -> Result<Vec<u8>, Error> {
-        Ok(self.fetch(uri).await?.1)
+        Ok(self.fetch(uri, MEDIA_CYCLONEDX).await?.1)
     }
 
-    /// The descriptor and the document of the artifact at `uri`.
-    async fn fetch(&self, uri: &str) -> Result<(Value, Vec<u8>), Error> {
+    /// The descriptor and the first layer of the artifact at `uri`, which has the type `media`.
+    async fn fetch(&self, uri: &str, media: &str) -> Result<(Value, Vec<u8>), Error> {
         let (repo, digest) = parse_uri(uri)?;
         let scope = format!("repository:{}:pull", repo.path);
         let m = self
@@ -710,8 +804,8 @@ impl Registry {
             serde_json::from_slice(&m.body).map_err(|e| format!("manifest {uri}: {e}"))?;
         let layer = v["layers"][0]["digest"]
             .as_str()
-            .filter(|_| v["artifactType"] == MEDIA_CYCLONEDX)
-            .ok_or_else(|| format!("{uri} is not a CycloneDX artifact"))?;
+            .filter(|_| v["artifactType"] == media)
+            .ok_or_else(|| format!("{uri} is not an artifact of type {media}"))?;
         let b = self
             .send(
                 Method::GET,
@@ -723,7 +817,7 @@ impl Registry {
             .await?;
         if b.status != StatusCode::OK || sha256(&b.body) != layer {
             return Err(format!(
-                "document {layer}: status {} or digest mismatch",
+                "layer {layer}: status {} or digest mismatch",
                 b.status
             ));
         }
@@ -747,13 +841,199 @@ fn parse_uri(uri: &str) -> Result<(Repository, &str), Error> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use crate::engine::lock;
+    use hyper::Response;
+    use std::sync::Arc;
+
+    type Answer = (u16, &'static str, String, Bytes);
+
+    /// An HTTPS registry in memory, without the referrers API.
+    #[derive(Default)]
+    pub struct FakeRegistry {
+        pub host: String,
+        pub ca: String,
+        /// Media type and body by path.
+        pub objects: Mutex<HashMap<String, (String, Bytes)>>,
+        /// Answers that replace the registry: status, header name, header value and body by path.
+        pub fixed: Mutex<HashMap<String, Answer>>,
+        /// The `WWW-Authenticate` header for a request without `Bearer t`.
+        challenge: Mutex<Option<String>>,
+        /// `<method> <path> <Authorization>` of each request.
+        pub requests: Mutex<Vec<String>>,
+    }
+
+    impl FakeRegistry {
+        pub async fn start() -> Arc<Self> {
+            let cert = rcgen::generate_simple_self_signed(["127.0.0.1".to_owned()]).unwrap();
+            let key = PrivateKeyDer::from_pem_slice(cert.signing_key.serialize_pem().as_bytes());
+            let tls = rustls::ServerConfig::builder_with_provider(proto::channel::provider())
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_no_client_auth()
+                .with_single_cert(vec![cert.cert.der().clone()], key.unwrap())
+                .unwrap();
+            let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let registry = Arc::new(Self {
+                host: l.local_addr().unwrap().to_string(),
+                ca: cert.cert.pem(),
+                ..Self::default()
+            });
+            let r = registry.clone();
+            let accepted = tokio_stream::wrappers::TcpListenerStream::new(l);
+            let mut incoming = Box::pin(proto::channel::tls_incoming(accepted, Arc::new(tls)));
+            tokio::spawn(async move {
+                while let Some(stream) = tokio_stream::StreamExt::next(&mut incoming).await {
+                    let r = r.clone();
+                    let service = hyper::service::service_fn(move |q| {
+                        let r = r.clone();
+                        async move { Ok::<_, std::convert::Infallible>(r.answer(q).await) }
+                    });
+                    let stream = hyper_util::rt::TokioIo::new(stream.unwrap());
+                    let server = hyper::server::conn::http1::Builder::new();
+                    tokio::spawn(server.serve_connection(stream, service));
+                }
+            });
+            registry
+        }
+
+        async fn answer(&self, q: Request<hyper::body::Incoming>) -> Response<Full<Bytes>> {
+            let (head, body) = q.into_parts();
+            let body = body.collect().await.unwrap().to_bytes();
+            let path = head.uri.path().to_owned();
+            let auth = head.headers.get(header::AUTHORIZATION);
+            let auth = auth.map_or("-", |v| v.to_str().unwrap()).to_owned();
+            lock(&self.requests).push(format!("{} {path} {auth}", head.method));
+            let reply = |status: u16, name: &str, value: &str, body: Bytes| {
+                let r = Response::builder().status(status).header(name, value);
+                r.body(Full::new(body)).unwrap()
+            };
+            if let Some((status, name, value, body)) = lock(&self.fixed).get(&path) {
+                return reply(*status, name, value, body.clone());
+            }
+            if let Some(c) = lock(&self.challenge).as_deref()
+                && auth != "Bearer t"
+            {
+                return reply(401, "www-authenticate", c, Bytes::new());
+            }
+            let mut objects = lock(&self.objects);
+            match (head.method.as_str(), path.strip_suffix("/uploads/x")) {
+                ("POST", _) => reply(202, "location", &format!("{path}x"), body),
+                ("PUT", Some(blobs)) => {
+                    objects.insert(format!("{blobs}/{}", sha256(&body)), (String::new(), body));
+                    reply(201, "x", "x", Bytes::new())
+                }
+                ("PUT", None) => {
+                    let media = head.headers[header::CONTENT_TYPE].to_str().unwrap();
+                    let manifests = path.rsplit_once('/').unwrap().0;
+                    let digest = format!("{manifests}/{}", sha256(&body));
+                    objects.insert(digest, (media.to_owned(), body.clone()));
+                    objects.insert(path.clone(), (media.to_owned(), body));
+                    reply(201, "x", "x", Bytes::new())
+                }
+                _ => match objects.get(&path) {
+                    Some((media, body)) => reply(200, "content-type", media, body.clone()),
+                    None => reply(404, "x", "x", Bytes::new()),
+                },
+            }
+        }
+
+        pub fn client(&self, ca: &str) -> Registry {
+            let basic = Some(("u".to_owned(), "p".to_owned()));
+            Registry::new(&self.host, Some(ca.as_bytes()), basic).unwrap()
+        }
+
+        pub fn repository(&self) -> Repository {
+            Repository::for_workload(&self.host, "c", "shop", "Deployment", "api").unwrap()
+        }
+    }
+
+    pub fn signing_key() -> String {
+        let random = aws_lc_rs::rand::SystemRandom::new();
+        let key = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &random);
+        let key = STANDARD.encode(key.unwrap());
+        format!("-----BEGIN PRIVATE KEY-----\n{key}\n-----END PRIVATE KEY-----\n")
+    }
+
+    fn document() -> Document {
+        let snapshot = crate::cbom::Snapshot {
+            key: crate::model::WorkloadKey::new("shop", "Deployment", "api"),
+            ..Default::default()
+        };
+        crate::cbom::document(&snapshot, 0).unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_credential_goes_only_to_the_configured_registry() {
+        let (own, other) = (FakeRegistry::start().await, FakeRegistry::start().await);
+        let ca = format!("{}{}", own.ca, other.ca);
+        let registry = own.client(&ca);
+        let signer = Signer::from_pem(signing_key().as_bytes()).unwrap();
+        let doc = document();
+        let publish = async || registry.publish(&own.repository(), &signer, &doc).await;
+        let (uri, _) = publish().await.unwrap();
+        assert_eq!(registry.fetch_document(&uri).await.unwrap(), doc.json);
+        let basic = "Basic dTpw";
+        assert!(lock(&own.requests).iter().all(|r| r.ends_with(basic)));
+
+        let moved = uri.replace(&own.host, &other.host);
+        assert!(registry.fetch_document(&moved).await.is_err());
+        assert_eq!(*lock(&other.requests), [""; 0]);
+        let blob = format!("/v2/{}/blobs/", own.repository().path);
+        let elsewhere = format!("https://{}/x", other.host);
+        lock(&own.objects).clear();
+        let upload = (202, "location", elsewhere.clone(), Bytes::new());
+        lock(&own.fixed).insert(format!("{blob}uploads/"), upload);
+        assert!(publish().await.is_err(), "upload to another host");
+        lock(&own.fixed).clear();
+        let digest = uri.split_once('@').unwrap().1;
+        let manifest = format!("/v2/{}/manifests/{digest}", own.repository().path);
+        lock(&own.fixed).insert(manifest, (307, "location", elsewhere, Bytes::new()));
+        assert!(registry.fetch_document(&uri).await.is_err(), "redirect");
+        assert_eq!(*lock(&other.requests), [""; 0]);
+
+        // The token service of a registry often has another host.
+        lock(&own.fixed).clear();
+        lock(&own.requests).clear();
+        let token = Bytes::from_static(br#"{"token":"t"}"#);
+        lock(&other.fixed).insert("/token".into(), (200, "x", "x".into(), token));
+        let challenge = format!(r#"Bearer realm="https://{}/token",service="r""#, other.host);
+        *lock(&own.challenge) = Some(challenge);
+        publish().await.unwrap();
+        assert!(
+            lock(&other.requests)
+                .iter()
+                .all(|r| r == "GET /token Basic dTpw")
+        );
+        assert!(lock(&own.requests).last().unwrap().ends_with("Bearer t"));
+        assert!(registry.fetch_document(&moved).await.is_err());
+        assert!(!lock(&other.requests).iter().any(|r| r.contains("/v2/")));
+    }
+
+    #[tokio::test]
+    async fn an_index_of_another_json_type_is_an_error() {
+        let store = FakeRegistry::start().await;
+        let registry = store.client(&store.ca);
+        let signer = Signer::from_pem(signing_key().as_bytes()).unwrap();
+        let (repo, doc) = (store.repository(), document());
+        let (uri, _) = registry.publish(&repo, &signer, &doc).await.unwrap();
+        let tag = uri.split_once('@').unwrap().1.replace(':', "-");
+        for body in ["[]", "1", "\"x\"", "null", "{}", r#"{"manifests":{}}"#] {
+            let answer = (200, "content-type", MEDIA_INDEX.to_owned(), body.into());
+            let path = format!("/v2/{}/manifests/{tag}", repo.path);
+            lock(&store.fixed).insert(path, answer);
+            let published = registry.publish(&repo, &signer, &doc).await;
+            assert!(published.unwrap_err().contains("no manifests"), "{body}");
+            let keys = std::slice::from_ref(signer.public());
+            assert_eq!(registry.attested_by(&uri, keys).await, Ok(None), "{body}");
+        }
+    }
 
     #[test]
     fn repository_names() {
         let r = Repository::for_workload(
-            "registry.example:5000/valence",
+            "registry.example:5000/epitaxy",
             "prod",
             "shop",
             "Deployment",
@@ -762,13 +1042,13 @@ mod tests {
         .unwrap();
         assert_eq!(
             r.name(),
-            "registry.example:5000/valence/prod/shop/deployment-api"
+            "registry.example:5000/epitaxy/prod/shop/deployment-api"
         );
         assert_eq!(
             Repository::for_workload("r.io", "prod", "", "Host", "node-1")
                 .unwrap()
                 .path,
-            "prod/valence.host/host-node-1"
+            "prod/epitaxy.host/host-node-1"
         );
         for cluster in ["Prod", "_prod", "prod-", "a..b", "a._b", "a/b/"] {
             assert!(
@@ -794,9 +1074,6 @@ mod tests {
 
     #[test]
     fn dsse_signature_verifies() {
-        use aws_lc_rs::signature::{
-            ECDSA_P256_SHA256_ASN1, ML_DSA_65, UnparsedPublicKey, VerificationAlgorithm,
-        };
         let ecdsa = EcdsaKeyPair::generate_pkcs8(
             &ECDSA_P256_SHA256_ASN1_SIGNING,
             &aws_lc_rs::rand::SystemRandom::new(),
@@ -835,6 +1112,23 @@ mod tests {
                 .verify(pae.as_bytes(), &sig)
                 .unwrap();
             assert!(s.public_pem().starts_with("-----BEGIN PUBLIC KEY-----\n"));
+
+            let keys = PublicKey::from_pem(s.public_pem().repeat(2).as_bytes()).unwrap();
+            assert_eq!((keys.len(), &keys[1].hint), (2, &s.public().hint));
+            let statement = |predicate: &str| json!({"predicateType": predicate, "subject": [{"digest": {"sha256": "aa"}}]});
+            let good = statement(PREDICATE_CYCLONEDX).to_string();
+            let good = s.bundle(good.as_bytes()).unwrap();
+            let other = s.bundle(statement("x").to_string().as_bytes()).unwrap();
+            let mut forged: Value = serde_json::from_slice(&good).unwrap();
+            forged["dsseEnvelope"]["payload"] =
+                serde_json::from_slice::<Value>(&other).unwrap()["dsseEnvelope"]["payload"].clone();
+            let stranger = Signer::from_pem(signing_key().as_bytes()).unwrap();
+            assert!(keys[1].verifies(&good, "sha256:aa"));
+            assert!(!keys[1].verifies(&good, "sha256:bb"), "another artifact");
+            assert!(!keys[1].verifies(&other, "sha256:aa"), "another predicate");
+            assert!(!keys[1].verifies(forged.to_string().as_bytes(), "sha256:aa"));
+            assert!(!stranger.public().verifies(&good, "sha256:aa"));
+            assert!(!keys[1].verifies(b"[]", "sha256:aa"));
         }
         assert!(
             Signer::from_pem(b"-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n")

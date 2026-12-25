@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! `NodeLocal.Outcomes` on `/var/run/valence/agent.sock`. Only the
-//! `valence-probe` pod of this node may send outcomes, and they feed the local fuse.
+//! `NodeLocal.Outcomes` on `/var/run/epitaxy/agent.sock`. Only the
+//! `epitaxy-probe` pod of this node may send outcomes, and they feed the local fuse.
 
 use std::sync::Arc;
 
@@ -12,7 +12,7 @@ use tonic::{Request, Response, Status, Streaming};
 
 use crate::agent::Agent;
 
-pub const AUDIENCE: &str = "valence-credential-agent";
+pub const AUDIENCE: &str = "epitaxy-credential-agent";
 
 pub struct Outcomes {
     agent: Arc<Agent>,

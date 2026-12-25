@@ -26,55 +26,58 @@ use tokio::sync::watch;
 use crate::model::Downgrade;
 
 fn meter() -> opentelemetry::metrics::Meter {
-    global::meter("valence-cbom-engine")
+    // An instrument stays on the meter provider of its first use, and the tests run in parallel.
+    #[cfg(test)]
+    LazyLock::force(&tests::METRICS);
+    global::meter("epitaxy-cbom-engine")
 }
 
 static DOWNGRADES: LazyLock<Counter<u64>> = LazyLock::new(|| {
     meter()
-        .u64_counter("valence.security.downgrade_anomalies")
+        .u64_counter("epitaxy.security.downgrade_anomalies")
         .with_description("Ratchet violations")
         .build()
 });
 static REJECTED: LazyLock<Counter<u64>> = LazyLock::new(|| {
     meter()
-        .u64_counter("valence.cbom.ingest_rejected")
+        .u64_counter("epitaxy.cbom.ingest_rejected")
         .with_description("Telemetry that the engine rejected")
         .build()
 });
 static OFFERS: LazyLock<Counter<u64>> = LazyLock::new(|| {
     meter()
-        .u64_counter("valence.cbom.offered_groups")
+        .u64_counter("epitaxy.cbom.offered_groups")
         .with_description("Offered groups of callers without a verified identity")
         .build()
 });
 static PUBLICATIONS: LazyLock<Counter<u64>> = LazyLock::new(|| {
     meter()
-        .u64_counter("valence.cbom.publications")
+        .u64_counter("epitaxy.cbom.publications")
         .with_description("Signed CBOM publications")
         .build()
 });
 static WRITES: LazyLock<Counter<u64>> = LazyLock::new(|| {
     meter()
-        .u64_counter("valence.cbom.summary_writes")
+        .u64_counter("epitaxy.cbom.summary_writes")
         .with_description("WorkloadCryptoSummary status writes")
         .build()
 });
 static VULNERABLE: LazyLock<UpDownCounter<i64>> = LazyLock::new(|| {
     meter()
-        .i64_up_down_counter("valence.cbom.quantum_vulnerable_assets")
+        .i64_up_down_counter("epitaxy.cbom.quantum_vulnerable_assets")
         .with_description("Assets at quantum level 0")
         .build()
 });
 static SUNSET: LazyLock<UpDownCounter<i64>> = LazyLock::new(|| {
     meter()
-        .i64_up_down_counter("valence.cbom.sunset_violations")
+        .i64_up_down_counter("epitaxy.cbom.sunset_violations")
         .with_description("Workloads whose observed posture matches a confirmed CryptoSunsetRule")
         .build()
 });
 
 static ATTESTATIONS: LazyLock<UpDownCounter<i64>> = LazyLock::new(|| {
     meter()
-        .i64_up_down_counter("valence.cbom.attestations")
+        .i64_up_down_counter("epitaxy.cbom.attestations")
         .with_description("Published CBOM documents by the key of their attestation")
         .build()
 });
@@ -112,8 +115,8 @@ pub fn summary_write(result: &'static str) {
     WRITES.add(1, &[KeyValue::new("result", result)]);
 }
 
-/// The ratchet event: counter `valence.security.downgrade_anomalies` and the
-/// OTLP log record `valence.security.quantum_downgrade`.
+/// The ratchet event: counter `epitaxy.security.downgrade_anomalies` and the
+/// OTLP log record `epitaxy.security.quantum_downgrade`.
 pub fn downgrade(d: &Downgrade, layer: &'static str) {
     DOWNGRADES.add(
         1,
@@ -128,7 +131,7 @@ pub fn downgrade(d: &Downgrade, layer: &'static str) {
     let group = registry::group(d.named_group)
         .map_or_else(|| format!("0x{:04X}", d.named_group), |g| g.name.clone());
     tracing::warn!(
-        event.name = "valence.security.quantum_downgrade",
+        event.name = "epitaxy.security.quantum_downgrade",
         caller = %d.caller, callee = %d.callee,
         previous_kem_level = d.previous.kem, kem_level = d.current.kem,
         previous_tls_version = d.previous.tls, tls_version = d.current.tls,
@@ -137,7 +140,7 @@ pub fn downgrade(d: &Downgrade, layer: &'static str) {
     );
     if let Some(l) = LOGGER.get() {
         let mut r = l.create_log_record();
-        r.set_event_name("valence.security.quantum_downgrade");
+        r.set_event_name("epitaxy.security.quantum_downgrade");
         r.set_severity_number(Severity::Warn);
         r.set_body(AnyValue::from("quantum downgrade on an authenticated edge"));
         r.add_attribute("caller", d.caller.clone());
@@ -162,9 +165,10 @@ pub struct Totals(HashMap<Vec<(&'static str, String)>, i64>);
 impl Totals {
     fn set(&mut self, c: &UpDownCounter<i64>, next: BTreeMap<Vec<(&'static str, String)>, i64>) {
         for (attrs, v) in &next {
-            let old = self.0.get(attrs).copied().unwrap_or(0);
-            if *v != old {
-                c.add(v - old, &kv(attrs));
+            let old = self.0.get(attrs);
+            // Also a first 0: a reader waits for `attestations` of the other keys to be 0.
+            if old != Some(v) {
+                c.add(v - old.unwrap_or(&0), &kv(attrs));
             }
         }
         for (attrs, old) in &self.0 {
@@ -255,7 +259,7 @@ impl Metrics {
         let provider = b.build();
         global::set_meter_provider(provider.clone());
         let logs = lb.build();
-        let _ = LOGGER.set(logs.logger("valence-cbom-engine"));
+        let _ = LOGGER.set(logs.logger("epitaxy-cbom-engine"));
         Self {
             reader,
             provider,
@@ -375,9 +379,11 @@ mod tests {
     use super::*;
     use crate::model::Mark;
 
-    #[tokio::test]
-    async fn prometheus_format_and_totals() {
-        let m = Metrics::install();
+    pub(super) static METRICS: LazyLock<Metrics> = LazyLock::new(Metrics::install);
+
+    #[test]
+    fn prometheus_format_and_totals() {
+        let m = &*METRICS;
         let d = Downgrade {
             namespace: "shop".into(),
             caller: "spiffe://c/ns/a/sa/b".into(),
@@ -399,7 +405,7 @@ mod tests {
         let mut t = Totals::default();
         let key = vec![
             ("namespace", "shop".to_owned()),
-            ("rule", "r".to_owned()),
+            ("rule", "metrics-test".to_owned()),
             ("action", "Warn".to_owned()),
         ];
         t.sunset(BTreeMap::from([(key.clone(), 3)]));
@@ -407,30 +413,35 @@ mod tests {
         let text = m.prometheus();
         let line = text
             .lines()
-            .find(|l| l.starts_with("valence_security_downgrade_anomalies_total{"))
+            .find(|l| {
+                l.starts_with("epitaxy_security_downgrade_anomalies_total{")
+                    && l.contains(r#"caller="spiffe://c/ns/a/sa/b""#)
+            })
             .unwrap();
-        for l in [
-            r#"layer="proxy""#,
-            r#"caller="spiffe://c/ns/a/sa/b""#,
-            r#"action="AuditAndAlert""#,
-        ] {
+        for l in [r#"layer="proxy""#, r#"action="AuditAndAlert""#] {
             assert!(line.contains(l), "{line}");
         }
         assert!(
-            text.contains("# TYPE valence_cbom_sunset_violations gauge"),
+            text.contains("# TYPE epitaxy_cbom_sunset_violations gauge"),
             "{text}"
         );
-        let s = text
-            .lines()
-            .find(|l| l.starts_with("valence_cbom_sunset_violations{"))
-            .unwrap();
-        assert!(s.ends_with(" 1"), "{s}");
+        let violations = |text: &str, n: &str| {
+            text.lines().any(|l| {
+                l.starts_with("epitaxy_cbom_sunset_violations{")
+                    && l.contains(r#"rule="metrics-test""#)
+                    && l.ends_with(n)
+            })
+        };
+        assert!(violations(&text, " 1"), "{text}");
         t.sunset(BTreeMap::new());
-        let s = m.prometheus();
+        let text = m.prometheus();
+        assert!(violations(&text, " 0"), "{text}");
+        let zero = vec![("rule", "metrics-zero".to_owned())];
+        t.sunset(BTreeMap::from([(zero, 0)]));
+        let text = m.prometheus();
         assert!(
-            s.lines()
-                .any(|l| l.starts_with("valence_cbom_sunset_violations{") && l.ends_with(" 0")),
-            "{s}"
+            text.contains(r#"epitaxy_cbom_sunset_violations{rule="metrics-zero"} 0"#),
+            "{text}"
         );
     }
 }

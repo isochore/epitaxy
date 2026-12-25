@@ -8,20 +8,20 @@
 #
 #   hack/bench-skb.sh [seconds]
 #
-# VALENCE_PROBE names a built probe binary; without it the script builds one.#
+# EPITAXY_PROBE names a built probe binary; without it the script builds one.#
 # Needs root (through sudo), iperf3, jq and bpftool. Run it on an idle host;
 # kernel.bpf_stats_enabled is a global switch and is set back afterwards.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 secs=${1:-10}
-name=wt-probe-kernel-bench
-cg=/sys/fs/cgroup/valence-$name
-pins=/sys/fs/bpf/valence-$name
+name=epitaxy-skb-bench
+cg=/sys/fs/cgroup/epitaxy-$name
+pins=/sys/fs/bpf/epitaxy-$name
 sudo=sudo
 [ "$(id -u)" != 0 ] || sudo=
 
-probe=${VALENCE_PROBE:-$(cargo build -p probe --bin valence-probe --locked --message-format=json |
+probe=${EPITAXY_PROBE:-$(cargo build -p probe --bin epitaxy-probe --locked --message-format=json |
 	jq -r 'select(.executable != null) | .executable')}
 stats=$(sysctl -n kernel.bpf_stats_enabled)
 cleanup() {
@@ -51,7 +51,7 @@ $sudo mkdir -p "$cg"
 
 $sudo "$probe" --cgroup "$cg" --bpffs "$pins" --detach >/dev/null 2>&1 &
 pid=$!
-until $sudo test -e "$pins/links/valence_sockops"; do sleep 0.1; done
+until $sudo test -e "$pins/links/epitaxy_sockops"; do sleep 0.1; done
 $sudo sysctl -qw kernel.bpf_stats_enabled=1
 
 # bpftool 7.8 can exit 255 after it prints valid JSON, so jq judges the output.
@@ -65,19 +65,19 @@ serve() {
 	until $sudo ip netns exec $name-a ss -Hltn 'sport = :5201' | grep -q .; do sleep 0.1; done
 }
 
-ing=$(prog_id valence_skb_ingress)
-eg=$(prog_id valence_skb_egress)
+ing=$(prog_id epitaxy_skb_ingress)
+eg=$(prog_id epitaxy_skb_egress)
 for fam in 4 6; do
 	addr=10.232.0.1
 	[ $fam = 4 ] || addr=fd00:232::1
 	serve
 	read -r it ic <<<"$(counts "$ing")"
 	read -r et ec <<<"$(counts "$eg")"
-	in_cg $name-b iperf3 -c $addr -p 5201 -t "$secs" -J >/tmp/valence-bench-$$.json
+	in_cg $name-b iperf3 -c $addr -p 5201 -t "$secs" -J >/tmp/epitaxy-bench-$$.json
 	read -r it2 ic2 <<<"$(counts "$ing")"
 	read -r et2 ec2 <<<"$(counts "$eg")"
-	gbps=$(jq '.end.sum_received.bits_per_second / 1e9 * 100 | floor / 100' /tmp/valence-bench-$$.json)
-	rm -f /tmp/valence-bench-$$.json
+	gbps=$(jq '.end.sum_received.bits_per_second / 1e9 * 100 | floor / 100' /tmp/epitaxy-bench-$$.json)
+	rm -f /tmp/epitaxy-bench-$$.json
 	echo "ipv$fam: $gbps Gbit/s; ingress $(( (it2 - it) / (ic2 - ic) )) ns/run over $((ic2 - ic)) runs;" \
 		"egress $(( (et2 - et) / (ec2 - ec) )) ns/run over $((ec2 - ec)) runs"
 done

@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/isoyuki/valence/internal/tai"
+	"github.com/isochore/epitaxy/internal/tai"
 )
 
 // Authority is a CA certificate of a Hierarchy and its key. The certificate carries
@@ -56,7 +56,7 @@ func newAuthority(id tai.ID, key crypto.Signer, parent *Authority, notBefore, no
 	if err != nil {
 		return Authority{}, err
 	}
-	name := tai.PlainName("Valence reference CA " + id.String())
+	name := tai.PlainName("Epitaxy reference CA " + id.String())
 	a := Authority{ID: id, Name: name, NotAfter: notAfter, key: key, keyID: KeyID(spki)}
 	t := &Template{
 		Serial: SerialNumber(), Issuer: name, Subject: name, NotBefore: notBefore, NotAfter: notAfter, SPKI: spki,

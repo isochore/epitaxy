@@ -1,14 +1,14 @@
 # API Reference
 
 ## Packages
-- [agility.valence.io/v1alpha1](#agilityvalenceiov1alpha1)
-- [valence.io/v1alpha1](#valenceiov1alpha1)
+- [agility.epitaxy.isochore.github.io/v1alpha1](#agilityepitaxyisochoregithubiov1alpha1)
+- [epitaxy.isochore.github.io/v1alpha1](#epitaxyisochoregithubiov1alpha1)
 
 
-## agility.valence.io/v1alpha1
+## agility.epitaxy.isochore.github.io/v1alpha1
 
-Package v1alpha1 holds the agility.valence.io/v1alpha1 API types that
-valence-apiserver serves.
+Package v1alpha1 holds the agility.epitaxy.isochore.github.io/v1alpha1 API types that
+epitaxy-apiserver serves.
 
 ### Resource Types
 - [LiveCBOM](#livecbom)
@@ -19,7 +19,7 @@ valence-apiserver serves.
 
 
 
-LiveCBOM serves the signed CycloneDX bill of materials of one workload. valence-apiserver serves it.
+LiveCBOM serves the signed CycloneDX bill of materials of one workload. epitaxy-apiserver serves it.
 The name is the name of the WorkloadCryptoSummary.
 
 
@@ -28,7 +28,7 @@ The name is the name of the WorkloadCryptoSummary.
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `agility.valence.io/v1alpha1` | | |
+| `apiVersion` _string_ | `agility.epitaxy.isochore.github.io/v1alpha1` | | |
 | `kind` _string_ | `LiveCBOM` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[LiveCBOMSpec](#livecbomspec)_ | Always empty. |  |  |
@@ -69,9 +69,9 @@ _Appears in:_
 
 
 
-## valence.io/v1alpha1
+## epitaxy.isochore.github.io/v1alpha1
 
-Package v1alpha1 holds the valence.io/v1alpha1 API types.
+Package v1alpha1 holds the epitaxy.isochore.github.io/v1alpha1 API types.
 
 ### Resource Types
 - [CryptoMigrationPolicy](#cryptomigrationpolicy)
@@ -94,10 +94,33 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `state` _string_ | Closed, Tripped (the rollback is not programmed yet) or HoldForReview (waits for an acknowledgement). |  | Enum: [Closed Tripped HoldForReview] <br /> |
-| `trippedGeneration` _integer_ | Rollout generation that tripped. Acknowledge this value with the annotation valence.io/acknowledge-trip. |  |  |
+| `trippedGeneration` _integer_ | Rollout generation that tripped. Acknowledge this value with the annotation epitaxy.isochore.github.io/acknowledge-trip. |  |  |
 | `reason` _string_ | Bound that tripped: ClusterBound, EwmaBound, AbsoluteCeiling or LocalFuse. |  | Enum: [ClusterBound EwmaBound AbsoluteCeiling LocalFuse] <br /> |
 | `trippedAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | Time of the trip. |  |  |
 | `acknowledgedGeneration` _integer_ | Rollback generation that the last acknowledgement reviewed. It covers every trip up to it: another<br />node can trip at the rollback generation, before its canary connections end. |  |  |
+
+
+#### CallerEvidence
+
+
+
+CallerEvidence names the callers that offered no hybrid and no pure ML-KEM group. The rollout enters
+an enforced stage of mode ProxyReject or SocketReset after a full period without such a caller.
+
+
+
+_Appears in:_
+- [WorkloadCryptoSummaryStatus](#workloadcryptosummarystatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `since` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | The engine knows every such caller since this time. It starts again at each gap: no engine ran<br />for more than two minutes, more than two minutes of telemetry from a node of the workload are<br />missing in one period, or the probe of such a node lost events. |  |  |
+| `until` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | The list is complete until this time. The engine updates it about every ten minutes, and only<br />for the workload of a policy. |  | Optional: \{\} <br /> |
+| `periodSeconds` _integer_ | How long a caller counts after its last handshake. |  | Minimum: 1 <br /> |
+| `callers` _[ClassicalPeer](#classicalpeer) array_ | The callers, at most 10, the most used first. |  | MaxItems: 10 <br /> |
+| `omittedLastSeen` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | Last handshake of a caller that is not in the full list. Unset when the list is complete. |  | Optional: \{\} <br /> |
+| `lastGap` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | Time of the last gap. Unset when there was none. |  | Optional: \{\} <br /> |
+| `unobservedNodes` _string array_ | Nodes of the workload that send no telemetry now. |  | MaxItems: 64 <br /> |
 
 
 #### CanaryRolloutSpec
@@ -117,7 +140,7 @@ _Appears in:_
 | `requirePreFlightChecks` _boolean_ | Holds PreFlight until every check passes. With false, only the checks that the policy cannot work<br />without stop it. The default is true. | true | Optional: \{\} <br /> |
 | `canaryStepsPercent` _integer array_ | Canary shares in percent, strictly ascending, 1 to 99. The default is 5, 25, 50, 98. | [5 25 50 98] | MaxItems: 10 <br />MinItems: 1 <br />items:Maximum: 99 <br />items:Minimum: 1 <br />Optional: \{\} <br /> |
 | `stepSoakDuration` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#duration-v1-meta)_ | Minimum time of each step and of Observe before the policy advances. The default is 30m. | 30m | Optional: \{\} <br /> |
-| `minCanarySampleHandshakes` _integer_ | Canary handshakes in the breaker window that the breaker needs before it can judge. The default is 500. | 500 | Minimum: 1 <br />Optional: \{\} <br /> |
+| `minCanarySampleHandshakes` _integer_ | Canary handshakes in the breaker window that a step needs before it can pass. With fewer handshakes,<br />the breaker trips only on clear evidence of failure. The default is 500. | 500 | Minimum: 1 <br />Optional: \{\} <br /> |
 | `minBaselineSampleHandshakes` _integer_ | Baseline handshakes that Observe needs, and that the breaker needs to compare with the baseline.<br />The default is 500. | 500 | Minimum: 1 <br />Optional: \{\} <br /> |
 | `maxExcessAlertBps` _integer_ | Maximum canary failure rate above the baseline, in basis points, before the breaker trips.<br />The default is 30. | 30 | Maximum: 5000 <br />Minimum: 1 <br />Optional: \{\} <br /> |
 | `maxAbsoluteFailureBps` _integer_ | Maximum canary failure rate in basis points when there is no baseline. It also bounds the share of<br />hybrid offers that may get a classical group. The default is 500. | 500 | Maximum: 10000 <br />Minimum: 1 <br />Optional: \{\} <br /> |
@@ -125,9 +148,30 @@ _Appears in:_
 | `baselineEwmaMaxAge` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#duration-v1-meta)_ | Maximum age of the baseline average that the breaker uses when the window has too few baseline<br />handshakes. The default is 30m. | 30m | Optional: \{\} <br /> |
 | `callerPrefixHandshakeCap` _integer_ | Maximum handshakes of one caller address prefix (/24 or /48) that count in one second, so that one caller<br />cannot decide the verdict. The default is 50. | 50 | Minimum: 1 <br />Optional: \{\} <br /> |
 | `callerPrefixAlertCap` _integer_ | Maximum failures of one caller address prefix that count in one second. The default is 5. | 5 | Minimum: 1 <br />Optional: \{\} <br /> |
-| `localEmergencyFuseDistinctPrefixes` _integer_ | Distinct caller prefixes with failures on one node that trip the local fuse. The default is 8. | 8 | Minimum: 3 <br />Optional: \{\} <br /> |
+| `localEmergencyFuseDistinctPrefixes` _integer_ | Distinct caller prefixes with failures on one node that trip the local fuse. The default is 8.<br />A trip in the ML-DSA stages restores the classical certificate on the node; in the hybrid stages it is<br />only a report to the operator. | 8 | Minimum: 3 <br />Optional: \{\} <br /> |
 | `localEmergencyFuseWindow` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#duration-v1-meta)_ | Window in which the local fuse counts failures. The default is 10s. | 10s | Optional: \{\} <br /> |
 | `localEmergencyFuseMinFailureRatioBps` _integer_ | Minimum failure ratio on a node, in basis points, that the local fuse needs to trip. The default is 2000. | 2000 | Maximum: 10000 <br />Minimum: 1 <br />Optional: \{\} <br /> |
+
+
+#### ClassicalPeer
+
+
+
+ClassicalPeer is a peer of classical handshakes.
+
+
+
+_Appears in:_
+- [CallerEvidence](#callerevidence)
+- [WorkloadCryptoSummaryStatus](#workloadcryptosummarystatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `identity` _string_ | SPIFFE ID, or the address prefix of a peer without one. |  |  |
+| `namedGroup` _integer_ | Negotiated TLS group. 0 for SSH. |  |  |
+| `tlsVersion` _integer_ | TLS version as a wire value. 0 for SSH. |  |  |
+| `handshakes` _integer_ | Handshakes with this peer since the engine knows it. |  |  |
+| `lastSeen` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | Time of the last handshake. |  |  |
 
 
 #### CohortHashStatus
@@ -160,12 +204,12 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `deliveryMode` _string_ | EnvoySds (default) serves Envoy Gateway proxies over SDS. ValenceCsiEphemeral mounts a csi.valence.io<br />volume. ControlPlanePodCertificateRequest uses Kubernetes pod certificates and needs ReplicaCanary. | EnvoySds | Enum: [EnvoySds ValenceCsiEphemeral ControlPlanePodCertificateRequest] <br />Optional: \{\} <br /> |
+| `deliveryMode` _string_ | EnvoySds (default) serves Envoy Gateway proxies over SDS. EpitaxyCsiEphemeral mounts a csi.epitaxy.isochore.github.io<br />volume. ControlPlanePodCertificateRequest uses Kubernetes pod certificates and needs ReplicaCanary.<br />ExistingCertificate changes only the key exchange: the workload keeps its certificate, and you renew it.<br />It needs certificateStrategy ClassicalCertWithHybridKEM and no issuer. | EnvoySds | Enum: [EnvoySds EpitaxyCsiEphemeral ControlPlanePodCertificateRequest ExistingCertificate] <br />Optional: \{\} <br /> |
 | `pqcIssuerRef` _[ExternalIssuerReference](#externalissuerreference)_ | Issuer of the post-quantum certificate. Required unless certificateStrategy is ClassicalCertWithHybridKEM. |  | Optional: \{\} <br /> |
 | `classicalFallbackIssuerRef` _[ExternalIssuerReference](#externalissuerreference)_ | Issuer of the classical certificate (ECDSA P-256). |  | Optional: \{\} <br /> |
-| `podCertificateSignerName` _string_ | Signer of pod certificates. The Valence signer only issues for the default, valence.io/workload. | valence.io/workload | Optional: \{\} <br /> |
-| `trustBundleSelector` _[LabelSelector](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#labelselector-v1-meta)_ | Labels that the operator puts on the ClusterTrustBundle of the policy. Callers select the bundle by these<br />labels. TrustSync uses them to find the callers that already trust the post-quantum CA. |  | Optional: \{\} <br /> |
-| `rotateSessionTicketsOnEnforce` _boolean_ | Rotates the session ticket keys when enforcement starts, for EnvoySds only. The default is true. | true | Optional: \{\} <br /> |
+| `podCertificateSignerName` _string_ | Signer of pod certificates. The Epitaxy signer only issues for the default, epitaxy.isochore.github.io/workload. | epitaxy.isochore.github.io/workload | Optional: \{\} <br /> |
+| `trustBundleSelector` _[LabelSelector](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#labelselector-v1-meta)_ | Labels of the bundles of other publishers, for example SPIRE. TrustSync accepts a caller of such a bundle when<br />it contains the post-quantum CA. The operator also copies matchLabels to the ClusterTrustBundle of the policy.<br />Callers must select that bundle by the label epitaxy.isochore.github.io/policy-namespace, which only the operator sets. |  | Optional: \{\} <br /> |
+| `rotateSessionTicketsOnEnforce` _boolean_ | Manages the session ticket keys from the start of enforcement, for EnvoySds only. All proxies share one<br />key ring, and a new key comes every 24 hours. The default is true. | true | Optional: \{\} <br /> |
 | `stekDrainDuration` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#duration-v1-meta)_ | Time over which the proxies drop the old session ticket keys. The default is 20m. | 20m | Optional: \{\} <br /> |
 
 
@@ -182,7 +226,7 @@ Short name: cmp.
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `valence.io/v1alpha1` | | |
+| `apiVersion` _string_ | `epitaxy.isochore.github.io/v1alpha1` | | |
 | `kind` _string_ | `CryptoMigrationPolicy` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[CryptoMigrationPolicySpec](#cryptomigrationpolicyspec)_ | The workload, the target cryptography and the rollout settings. |  |  |
@@ -203,7 +247,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `workloadSelector` _[LabelSelector](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#labelselector-v1-meta)_ | Selects the Deployment for ReplicaCanary and UpstreamBackendWeighted. It must match exactly one<br />Deployment in the namespace of the policy. |  | Optional: \{\} <br /> |
-| `targetRefs` _LocalPolicyTargetReferenceWithSectionName array_ | The Gateway and listener (sectionName) for DownstreamListenerWeighted. |  | Optional: \{\} <br /> |
+| `targetRefs` _LocalPolicyTargetReferenceWithSectionName array_ | The listeners (sectionName) for DownstreamListenerWeighted, all of one Gateway in the namespace of<br />the policy. A Gateway has at most one policy. |  | MaxItems: 64 <br />Optional: \{\} <br /> |
 | `targetProfile` _[TargetCryptoProfileSpec](#targetcryptoprofilespec)_ | The cryptography that the workload must reach.<br />Required, because the default certificateStrategy needs targetSignatureAlgorithm. |  |  |
 | `credentialBindings` _[CredentialBindingsSpec](#credentialbindingsspec)_ | How the workload gets certificates and session ticket keys, and which issuers sign them. | \{  \} | Optional: \{\} <br /> |
 | `rolloutStrategy` _[CanaryRolloutSpec](#canaryrolloutspec)_ | The execution mode, the canary steps and the circuit breaker settings. | \{  \} | Optional: \{\} <br /> |
@@ -256,7 +300,7 @@ CryptoSunsetRule warns or denies algorithms from a date. Cluster scoped. Short n
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `valence.io/v1alpha1` | | |
+| `apiVersion` _string_ | `epitaxy.isochore.github.io/v1alpha1` | | |
 | `kind` _string_ | `CryptoSunsetRule` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[CryptoSunsetRuleSpec](#cryptosunsetrulespec)_ | The algorithms, the date and the action. |  |  |
@@ -412,6 +456,25 @@ _Appears in:_
 | `withoutHybridOffer` _integer_ | Part of the handshakes in which the caller offered no hybrid and no pure ML-KEM group. |  |  |
 
 
+#### PostureLastSeen
+
+
+
+PostureLastSeen has the time of the last handshake of each posture in a compact form for the engine.
+
+
+
+_Appears in:_
+- [WorkloadCryptoSummaryStatus](#workloadcryptosummarystatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `postures` _string_ | Identifies the sorted list of postures. |  |  |
+| `since` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | Start of step A. |  |  |
+| `stepSeconds` _integer_ | Length of a step. |  |  |
+| `steps` _string_ | One character for each posture: the step of its last handshake, from A. |  | MaxLength: 2048 <br /> |
+
+
 #### RatchetMark
 
 
@@ -493,7 +556,7 @@ _Appears in:_
 
 
 
-WorkloadCryptoSummary holds the observed cryptography of one workload. valence-cbom-engine writes it.
+WorkloadCryptoSummary holds the observed cryptography of one workload. epitaxy-cbom-engine writes it.
 Short name: wcs.
 
 
@@ -502,7 +565,7 @@ Short name: wcs.
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `valence.io/v1alpha1` | | |
+| `apiVersion` _string_ | `epitaxy.isochore.github.io/v1alpha1` | | |
 | `kind` _string_ | `WorkloadCryptoSummary` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[WorkloadCryptoSummarySpec](#workloadcryptosummaryspec)_ | The workload. |  |  |
@@ -538,8 +601,9 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `minObservedKemQuantumLevel` _integer_ | Lowest NIST quantum level of the key exchange of any connection. 0 means classical. |  |  |
-| `minObservedSignatureQuantumLevel` _integer_ | Lowest NIST quantum level of the certificate signature of any connection. |  |  |
+| `minObservedKemQuantumLevel` _integer_ | Lowest NIST quantum level of the key exchanges inside the cluster and of the accepted ones. For a verified caller, only its newest connection counts. 0 means classical or unknown. |  |  |
+| `minOutboundKemQuantumLevel` _integer_ | Lowest NIST quantum level of the key exchanges of connections that the workload opened to a<br />destination outside the cluster. Unset when the engine knows no such connection. |  | Minimum: 0 <br />Optional: \{\} <br /> |
+| `minObservedSignatureQuantumLevel` _integer_ | Lowest NIST quantum level of the certificates, the SSH host keys and the tokens of the workload.<br />0 means classical or unknown. |  |  |
 | `minObservedPathMssBytes` _integer_ | Smallest maximum segment size of the caller connections. |  |  |
 | `pskResumptionRatioBps` _integer_ | Share of resumed handshakes, in basis points. |  |  |
 | `pskKeResumptionRatioBps` _integer_ | Share of resumed handshakes without a new key exchange (psk_ke), in basis points. |  |  |
@@ -550,11 +614,14 @@ _Appears in:_
 | `quicServerHandshakes` _integer_ | QUIC handshakes that the workload served. |  | Minimum: 0 <br /> |
 | `quicRetries` _integer_ | QUIC Retry packets that the workload sent. |  | Minimum: 0 <br /> |
 | `handshakesByGroupClass` _[GroupClassCounts](#groupclasscounts)_ | Server handshakes by class of the negotiated group. |  | Optional: \{\} <br /> |
-| `handshakesWithoutHybridOffer` _integer_ | Server handshakes of callers that offered no hybrid and no pure ML-KEM group. Enforcement cuts<br />these callers off. Unset when the summary window has no server handshake. |  | Minimum: 0 <br />Optional: \{\} <br /> |
+| `handshakesWithoutHybridOffer` _integer_ | Server handshakes of callers that offered no hybrid and no pure ML-KEM group in the summary<br />window. Unset when the window has no server handshake. See callerEvidence for a longer time. |  | Minimum: 0 <br />Optional: \{\} <br /> |
 | `kernelGuard` _[KernelGuardStatus](#kernelguardstatus)_ | Kernel guard self-test results of the nodes that run pods of the workload. |  | Optional: \{\} <br /> |
 | `tunnels` _[TunnelCoverage](#tunnelcoverage) array_ | Tunnels that protect connections of the workload. |  | MaxItems: 2 <br /> |
 | `topBlockingLegacyCallers` _[LegacyCaller](#legacycaller) array_ | Callers that block enforcement, at most 10. |  | MaxItems: 10 <br /> |
+| `callerEvidence` _[CallerEvidence](#callerevidence)_ | Callers that enforcement would cut off. Unset before the first server handshake. |  | Optional: \{\} <br /> |
+| `topClassicalDestinations` _[ClassicalPeer](#classicalpeer) array_ | Destinations outside the cluster that got a classical key exchange, at most 10, the most used first. |  | MaxItems: 10 <br /> |
 | `pendingRatchetMarks` _[RatchetMark](#ratchetmark) array_ | Highest levels of authenticated edges that latestCbomOciUri does not hold yet. A new engine leader<br />restores them, so a crash between two publications does not lose a mark. |  | MaxItems: 16 <br /> |
+| `postureLastSeen` _[PostureLastSeen](#posturelastseen)_ | Age of the postures in the CBOM. A new engine leader restores it, so a posture ends 24 hours after<br />its last handshake. |  | Optional: \{\} <br /> |
 | `latestCbomDigest` _string_ | Posture digest of the last published CBOM. |  | Pattern: `^sha256:[0-9a-f]\{64\}$` <br /> |
 | `latestCbomOciUri` _string_ | OCI reference of the last published CBOM. |  |  |
 | `observedAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | Time of the observation. |  |  |

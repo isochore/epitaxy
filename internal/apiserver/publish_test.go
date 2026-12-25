@@ -23,7 +23,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/types"
 )
 
-// publisher is the executable form of the publication contract. It pushes artifacts the way valence-cbom-engine must.
+// publisher is the executable form of the publication contract. It pushes artifacts the way epitaxy-cbom-engine must.
 type publisher struct {
 	signer crypto.Signer // *ecdsa.PrivateKey (P-256) or *mldsa.PrivateKey
 	opts   []remote.Option
@@ -205,8 +205,8 @@ func testDocument(namespace, kind, workload, posture string) []byte {
 				"type": "application", "bom-ref": "workload/" + namespace + "/" + kind + "/" + workload,
 				"group": namespace, "name": workload,
 				"properties": []any{
-					map[string]string{"name": "valence:workload:kind", "value": kind},
-					map[string]string{"name": "valence:posture:digest", "value": posture},
+					map[string]string{"name": "epitaxy:workload:kind", "value": kind},
+					map[string]string{"name": "epitaxy:posture:digest", "value": posture},
 				},
 			},
 		},

@@ -1,4 +1,4 @@
-# Contributing to Valence
+# Contributing to Epitaxy
 
 ## Before you start
 
@@ -21,14 +21,16 @@ The [development guide](docs/contributing/development.md) tells you how to set u
 Run these commands before you open a pull request:
 
 ```sh
-make generate         # regenerate deepcopy code, CRDs and protobuf code
+make generate         # regenerate code, CRDs, RBAC and reference pages
 make verify-generate  # fail when generated files are stale
-make lint             # golangci-lint, buf lint, rustfmt and clippy
+make lint             # golangci-lint, buf lint, rustfmt, clippy and actionlint
 make test             # Go, envtest and Rust unit tests, and the ABI header check
 make vuln             # govulncheck and cargo-audit
 ```
 
-CI runs `verify-generate`, `lint`, `test` and `vuln` on each pull request.
+CI runs `verify-generate`, `lint`, `test` and `vuln` on each pull request and on each push to `main`.
+It also runs `verify-tidy`, `test-chart`, and the eBPF, interoperability, fault and short container suites.
+The slow suites in `.github/workflows/e2e.yaml` run every night.
 
 ## Commit messages
 

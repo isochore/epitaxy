@@ -1,0 +1,18 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+.diagram {
+  overflow-x: auto;
+}
+
+.diagram svg {
+  /* A wide diagram scrolls, so its text stays readable. */
+  min-width: calc(0.6 * var(--diagram-width));
+
+  /* The diagrams take the colors of the light or the dark theme. */
+  --mermaid-background: var(--sl-color-bg);
+  --mermaid-mainBkg: var(--sl-color-gray-6);
+  --mermaid-primaryBorderColor: var(--sl-color-accent);
+  --mermaid-primaryTextColor: var(--sl-color-white);
+  --mermaid-lineColor: var(--sl-color-gray-3);
+  --mermaid-clusterBkg: var(--sl-color-bg);
+  --mermaid-clusterBorder: var(--sl-color-gray-4);
+}

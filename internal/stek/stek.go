@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package stek manages the epoch-tagged session ticket key ring.
-// The ring lives in Secret valence-stek-<namespace>-<policy> in
-// valence-system and travels to the agents inside the StageDirective.
+// The ring lives in Secret epitaxy-stek-<namespace>.<policy> in
+// epitaxy-system and travels to the agents inside the StageDirective.
 package stek
 
 import (
@@ -23,7 +23,7 @@ import (
 	corev1ac "k8s.io/client-go/applyconfigurations/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	agilityv1 "github.com/isoyuki/valence/proto/valence/agility/v1"
+	agilityv1 "github.com/isochore/epitaxy/proto/epitaxy/agility/v1"
 )
 
 // KeySize is the length of an Envoy TlsSessionTicketKeys key.
@@ -84,9 +84,9 @@ func Prune(ring *agilityv1.EpochStekRing, now time.Time) *agilityv1.EpochStekRin
 	return out
 }
 
-// SecretName returns the name of the ring Secret.
+// SecretName returns the name of the ring Secret. A namespace cannot contain a dot, so two policies never share a name.
 func SecretName(namespace, policy string) (string, error) {
-	name := "valence-stek-" + namespace + "-" + policy
+	name := "epitaxy-stek-" + namespace + "." + policy
 	if errs := validation.IsDNS1123Subdomain(name); len(errs) > 0 {
 		return "", fmt.Errorf("STEK Secret name %q: %v", name, errs)
 	}
@@ -115,13 +115,13 @@ func Load(ctx context.Context, c client.Reader, namespace, name string) (*agilit
 }
 
 // Store writes the ring with server-side apply.
-func Store(ctx context.Context, c client.Client, namespace, name string, ring *agilityv1.EpochStekRing, labels map[string]string) error {
+func Store(ctx context.Context, c client.Client, namespace, name string, ring *agilityv1.EpochStekRing) error {
 	b, err := protojson.Marshal(ring)
 	if err != nil {
 		return fmt.Errorf("encode STEK ring: %w", err)
 	}
-	s := corev1ac.Secret(name, namespace).WithLabels(labels).WithType(corev1.SecretTypeOpaque).WithData(map[string][]byte{dataKey: b})
-	if err := c.Apply(ctx, s, client.FieldOwner("valence-operator"), client.ForceOwnership); err != nil {
+	s := corev1ac.Secret(name, namespace).WithType(corev1.SecretTypeOpaque).WithData(map[string][]byte{dataKey: b})
+	if err := c.Apply(ctx, s, client.FieldOwner("epitaxy-operator"), client.ForceOwnership); err != nil {
 		return fmt.Errorf("store STEK Secret %s/%s: %w", namespace, name, err)
 	}
 	return nil

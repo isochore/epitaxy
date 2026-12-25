@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! valence-cbom-engine: telemetry ingest, the posture model, CycloneDX 1.7
+//! epitaxy-cbom-engine: telemetry ingest, the posture model, CycloneDX 1.7
 //! synthesis, `WorkloadCryptoSummary` status, signed OCI publication and the cohort feed.
 
 pub mod cbom;
@@ -22,6 +22,12 @@ pub fn rfc3339(secs: i64) -> String {
         time::OffsetDateTime::from_unix_timestamp(secs).unwrap_or(time::OffsetDateTime::UNIX_EPOCH);
     t.format(&time::format_description::well_known::Rfc3339)
         .unwrap_or_default()
+}
+
+/// Unix seconds of an RFC 3339 time.
+pub fn parse_rfc3339(s: &str) -> Option<u64> {
+    let t = time::OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339).ok()?;
+    u64::try_from(t.unix_timestamp()).ok()
 }
 
 /// Parses durations of the form `500ms`, `60s`, `10m` or `24h`.

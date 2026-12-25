@@ -6,13 +6,14 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"
 
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 
-	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
-	"github.com/isoyuki/valence/internal/breaker"
-	agilityv1 "github.com/isoyuki/valence/proto/valence/agility/v1"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/breaker"
+	agilityv1 "github.com/isochore/epitaxy/proto/epitaxy/agility/v1"
 )
 
 // policyState is the in-memory state of one policy. It holds only values that the
@@ -64,7 +65,7 @@ func (rt *policyState) generation() uint64 {
 }
 
 // sync aligns the runtime with the persisted status before a reconcile reads it.
-func (rt *policyState) sync(p *v1alpha1.CryptoMigrationPolicy) {
+func (rt *policyState) sync(p *v1alpha1.CryptoMigrationPolicy, now time.Time) {
 	rs := p.Spec.RolloutStrategy
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
@@ -79,7 +80,7 @@ func (rt *policyState) sync(p *v1alpha1.CryptoMigrationPolicy) {
 		MaxAbsolute: float64(rs.MaxAbsoluteFailureBps) / 10000,
 		EWMAMaxAge:  rs.BaselineEwmaMaxAge.Duration,
 	}
-	rt.armed = p.Status.Breaker.State == Closed && breakerArmed(p.Status.CurrentStage)
+	rt.armed = p.Status.Breaker.State == Closed && breakerArmed(p.Status.CurrentStage) && !holdsRollback(p, now)
 	if rt.trip != nil && rt.trip.Generation < p.Status.RolloutGeneration {
 		rt.trip = nil
 	}
@@ -117,6 +118,13 @@ func (r *Reconciler) deliver(ctx context.Context, key types.NamespacedName, rt *
 	log := r.Log.WithValues("policy", key)
 	return func(s *agilityv1.CohortSlice) {
 		rt.mu.Lock()
+		// Only sync advances the generation. The feed names a policy without its UID, so a late slice of a
+		// deleted policy with the same name can have a higher one. The window would then refuse all
+		// slices of this policy.
+		if s.GetRolloutGeneration() > rt.window.Generation {
+			rt.mu.Unlock()
+			return
+		}
 		err := rt.window.Add(s)
 		var tripped bool
 		if err == nil {
@@ -124,7 +132,7 @@ func (r *Reconciler) deliver(ctx context.Context, key types.NamespacedName, rt *
 			v, reason := rt.br.Evaluate(r.Clock.Now(), base, canary)
 			hy := rt.window.Groups()
 			rt.evidence = Evidence{
-				Generation: int64(rt.window.Generation), Verdict: v, CanaryHandshakes: canary.Handshakes,
+				Generation: int64(rt.window.Generation), Verdict: v, Reason: reason, CanaryHandshakes: canary.Handshakes,
 				ProxyCanaryHandshakes: hy.ProxyCanary, HybridOffered: hy.Offered, HybridNegotiated: hy.Negotiated, ProxyHybrid: hy.ProxyHybrid,
 				At: rt.window.Latest,
 			}

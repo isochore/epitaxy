@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-apiVersion: valence.io/v1alpha1
+apiVersion: epitaxy.isochore.github.io/v1alpha1
 kind: CryptoSunsetRule
 metadata: {name: {{.Name}}}
 spec:

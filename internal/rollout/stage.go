@@ -11,10 +11,10 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/isoyuki/valence/api/registry"
-	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
-	"github.com/isoyuki/valence/internal/breaker"
-	agilityv1 "github.com/isoyuki/valence/proto/valence/agility/v1"
+	"github.com/isochore/epitaxy/api/registry"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/breaker"
+	agilityv1 "github.com/isochore/epitaxy/proto/epitaxy/agility/v1"
 )
 
 const (
@@ -41,25 +41,33 @@ const (
 	Replica    = "ReplicaCanary"
 
 	EnvoySds = "EnvoySds"
-	CSI      = "ValenceCsiEphemeral"
+	CSI      = "EpitaxyCsiEphemeral"
 	PCR      = "ControlPlanePodCertificateRequest"
+	// ExistingCertificate leaves the certificate and its renewal to the user.
+	ExistingCertificate = "ExistingCertificate"
+
+	// CSIDriver is the driver of the credential agent.
+	CSIDriver = "csi.epitaxy.isochore.github.io"
 
 	classicalStrategy = "ClassicalCertWithHybridKEM"
 )
 
 const (
-	AnnotationAcknowledgeTrip = "valence.io/acknowledge-trip"
-	AnnotationRestartedAt     = "valence.io/restartedAt"
-	AnnotationTrustSynced     = "valence.io/trust-synced"
+	AnnotationAcknowledgeTrip = "epitaxy.isochore.github.io/acknowledge-trip"
+	AnnotationRestartedAt     = "epitaxy.isochore.github.io/restartedAt"
+	AnnotationTrustSynced     = "epitaxy.isochore.github.io/trust-synced"
 	// AnnotationAcceptClassical accepts callers without a hybrid group. The value is status.stageGeneration.
-	AnnotationAcceptClassical = "valence.io/accept-classical-callers"
+	AnnotationAcceptClassical = "epitaxy.isochore.github.io/accept-classical-callers"
 	// AnnotationInjected carries the rollout generation at which the pod webhook changed the pod.
-	AnnotationInjected = "valence.io/injected"
+	AnnotationInjected = "epitaxy.isochore.github.io/injected"
 	// AnnotationReplicaMove is "<from>/<total>" on a canary Deployment: the replicas of the target before the
 	// last move of replicas, and the sum of both Deployments.
-	AnnotationReplicaMove = "valence.io/replica-move"
-	LabelCohort           = "valence.io/cohort"
-	LabelCanaryOf         = "valence.io/canary-of"
+	AnnotationReplicaMove = "epitaxy.isochore.github.io/replica-move"
+	LabelCohort           = "epitaxy.isochore.github.io/cohort"
+	LabelCanaryOf         = "epitaxy.isochore.github.io/canary-of"
+	// LabelPolicyNamespace is the namespace of the policy on each ClusterTrustBundle of SignerName. All tenants
+	// share this signer, so only this label separates the CAs that a pod trusts. The CRD reserves the key.
+	LabelPolicyNamespace = "epitaxy.isochore.github.io/policy-namespace"
 )
 
 // Condition types other than the PreFlight<Name> checks.
@@ -74,6 +82,8 @@ const (
 	CondSessionTickets      = "SessionTicketsNotManaged"
 	CondClassicalCallers    = "ClassicalCallers"
 	CondPodsGuarded         = "PodsGuarded"
+	// CondRollbackHeld is True while the breaker sees failures that do not roll back. See holdsRollback.
+	CondRollbackHeld = "RollbackHeld"
 )
 
 // Progressing reasons.
@@ -112,6 +122,18 @@ func isCanary(stage string) bool { return stage == HybridCanary || stage == Pure
 // PreFlight keep the breaker idle: no canary traffic exists yet.
 func breakerArmed(stage string) bool {
 	return isCanary(stage) || slices.Contains(enforcedStages, stage)
+}
+
+// holdsRollback reports whether a trip leaves the data plane as it is. A rollback from these stages
+// restores the groups before the migration, which can be classical. Any client can cause failures, so
+// an automatic rollback would be a remote downgrade of a finished migration.
+func holdsRollback(p *v1alpha1.CryptoMigrationPolicy, now time.Time) bool {
+	st := &p.Status
+	if st.CurrentStage != HybridEnforced && st.CurrentStage != TrustSync {
+		return false
+	}
+	c := meta.FindStatusCondition(st.Conditions, CondProgressing)
+	return PastSunset(p, now) || (c != nil && c.Reason == ReasonComplete)
 }
 
 func terminal(p *v1alpha1.CryptoMigrationPolicy) string {
@@ -153,10 +175,12 @@ type Plan struct {
 	ReplicaPercent int32
 	// LabelRollback removes the Service selector labels from canary pods before they scale to 0.
 	LabelRollback bool
-	// RestartKey is the valence.io/restartedAt value of the target pod template. Empty keeps the current value.
+	// RestartKey is the epitaxy.isochore.github.io/restartedAt value of the target pod template. Empty keeps the current value.
 	RestartKey string
 	AckTrip    uint64
-	Elide      bool
+	// Fuse arms the local fuse of the agents.
+	Fuse  bool
+	Elide bool
 }
 
 // PlanFor derives the plan from the policy status. It is a pure function of the
@@ -214,7 +238,13 @@ func PlanFor(p *v1alpha1.CryptoMigrationPolicy, now time.Time, gates map[string]
 			pl.RestartKey = st.StageEnteredAt.UTC().Format(time.RFC3339)
 		}
 	}
-	if st.Breaker.State == Closed {
+	pl.Fuse = !holdsRollback(p, now)
+	switch {
+	case !pl.Fuse:
+		// No person acknowledges a trip that does not roll back. A node whose fuse tripped before would
+		// refuse each later directive, also new session ticket keys.
+		pl.AckTrip = uint64(st.RolloutGeneration)
+	case st.Breaker.State == Closed:
 		pl.AckTrip = uint64(st.Breaker.AcknowledgedGeneration)
 	}
 	pl.Elide = gates["TrustAnchorIDs"] && elides(p) &&
@@ -277,8 +307,10 @@ type Observation struct {
 
 // Evidence is the breaker verdict on the window of one generation.
 type Evidence struct {
-	Generation            int64
-	Verdict               breaker.Verdict
+	Generation int64
+	Verdict    breaker.Verdict
+	// Reason names the bound that decided Verdict.
+	Reason                string
 	CanaryHandshakes      uint64
 	ProxyCanaryHandshakes uint64
 	// HybridOffered and HybridNegotiated count canary handshakes whose caller offered a hybrid group,
@@ -311,7 +343,7 @@ func evidenced(p *v1alpha1.CryptoMigrationPolicy, st *v1alpha1.CryptoMigrationPo
 		return false, reason, msg
 	}
 	if int(st.StepIndex) == len(p.Spec.RolloutStrategy.CanaryStepsPercent) {
-		if ok, msg := enforceable(p, st, o.Callers); !ok {
+		if ok, msg := enforceable(p, st, o.Callers, o.Now); !ok {
 			return false, ReasonClassicalCallers, msg
 		}
 	}
@@ -397,7 +429,14 @@ func Advance(p *v1alpha1.CryptoMigrationPolicy, st *v1alpha1.CryptoMigrationPoli
 		return tr
 	}
 
-	if o.Trip != nil && breakerArmed(st.CurrentStage) {
+	held := holdsRollback(p, o.Now)
+	if e := o.Evidence; held && e.Verdict == breaker.Trip && e.Generation == st.RolloutGeneration && o.Now.Sub(e.At) <= rs.BreakerWindow.Duration {
+		meta.SetStatusCondition(&st.Conditions, cond(p, o.Now, CondRollbackHeld, metav1.ConditionTrue, e.Reason,
+			"more handshakes fail than the policy permits; the data plane does not change, because a rollback would restore the groups before the migration"))
+		return tr
+	}
+	meta.RemoveStatusCondition(&st.Conditions, CondRollbackHeld)
+	if o.Trip != nil && !held && breakerArmed(st.CurrentStage) {
 		tr.TripStage = st.CurrentStage
 		st.Breaker = v1alpha1.BreakerStatus{State: Tripped, TrippedGeneration: o.Trip.Generation, Reason: o.Trip.Reason, TrippedAt: &metav1.Time{Time: o.Now}}
 		setProgressing(p, st, o.Now, metav1.ConditionFalse, ReasonBreakerOpen, "the breaker tripped; acknowledge with "+AnnotationAcknowledgeTrip)

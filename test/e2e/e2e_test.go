@@ -15,25 +15,30 @@ import (
 	"time"
 )
 
-// Parallel scenarios use their own namespaces. The others change the installation, so they run one
+// Parallel scenarios use their own namespaces. The others change what all pods share, so they run one
 // after the other when the parallel ones are done, and uninstall is the last.
 var (
 	parallel = map[string]func(*testing.T, *cluster){
 		"inventory":        inventory,
 		"downstream":       downstream,
+		"kept-listeners":   keptListeners,
+		"kept-pods":        keptPods,
 		"upstream":         upstream,
 		"replica":          replica,
 		"pod-certificates": podCertificates,
 		"failing-canary":   failingCanary,
 		"sunset":           sunset,
-		"ambient":          ambient,
 	}
 	serial = []struct {
 		name string
 		run  func(*testing.T, *cluster)
 	}{
+		// Istio changes the pod network of every node.
+		{"ambient", ambient},
 		{"lockout", lockout},
+		{"operator-outage", operatorOutage},
 		{"failover", failover},
+		{"namespaces", namespaces},
 		{"upgrade", upgrade},
 		// After the upgrade, every component has made new connections.
 		{"self-cbom", selfCBOM},

@@ -5,24 +5,26 @@
 Each section is the `--help` text of one binary. The Helm chart sets the flags that depend on the installation;
 add others with the `extraArgs` value of the component. See [Helm values](helm-values.md).
 
-`valence-operator create-signing-key` and `valence-operator check-uninstall` are subcommands without flags,
-which the Helm chart runs as hook Jobs.
+`epitaxy-operator create-signing-key`, `epitaxy-operator create-engine-certificate`,
+`epitaxy-operator check-uninstall` and `epitaxy-operator wait-cleanup` are subcommands without flags, which the Helm chart runs as hook Jobs.
 
 The Rust binaries read the log filter from the `RUST_LOG` environment variable (default `info`).
 All binaries export metrics as OTLP over gRPC when `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
 
-## valence-operator
+## epitaxy-operator
 
 ```text
-Usage of valence-operator:
+Usage of epitaxy-operator:
   -canary-bind-address string
     	address of the canary API group endpoint of the serving certificate rotation (default ":9444")
   -cbom-engine-address string
-    	CohortFeed address; empty disables the cluster breaker feed (default "valence-cbom-engine.valence-system.svc:8443")
+    	CohortFeed address; empty disables the cluster breaker feed (default "epitaxy-cbom-engine.epitaxy-system.svc:8443")
   -cbom-engine-token-file string
-    	projected token with audience valence-cbom-engine (default "/var/run/secrets/valence/cbom-engine/token")
+    	projected token with audience epitaxy-cbom-engine (default "/var/run/secrets/epitaxy/cbom-engine/token")
   -cluster-domain string
     	cluster DNS domain of Service names (default "cluster.local")
+  -envoy-gateway-namespace string
+    	namespace of the Envoy Gateway controller and its proxies; it is protected too (default "envoy-gateway-system")
   -feature-gates value
     	comma-separated Name=true|false pairs of alpha gates
   -grpc-bind-address string
@@ -30,15 +32,17 @@ Usage of valence-operator:
   -health-probe-bind-address string
     	health probe address (default ":8081")
   -internal-ca-issuer string
-    	cert-manager Issuer of the Valence internal CA in valence-system (default "valence-internal-ca")
+    	cert-manager Issuer of the Epitaxy internal CA in epitaxy-system (default "epitaxy-internal-ca")
   -internal-ca-secret string
-    	Secret in valence-system of the internal CA issuer; a new CA in it starts a rotation (default "valence-internal-ca")
+    	Secret in epitaxy-system of the internal CA issuer; a new CA in it starts a rotation (default "epitaxy-internal-ca")
   -kubeconfig string
     	Paths to a kubeconfig. Only required if out-of-cluster.
   -leader-elect
-    	elect a leader with Lease valence-operator in valence-system (default true)
+    	elect a leader with Lease epitaxy-operator in epitaxy-system (default true)
   -metrics-bind-address string
     	Prometheus metrics address (default ":9090")
+  -namespaces string
+    	comma-separated namespaces that the operator may change; empty permits all namespaces that are not protected
   -preflight-max-retrans-ratio float
     	maximum retransmitted segments per handshake for PreFlight check PathMss (default 0.02)
   -preflight-min-mss int
@@ -46,15 +50,13 @@ Usage of valence-operator:
   -protected-namespaces string
     	comma-separated namespaces to protect in addition to the default list
   -serving-ca-overlap duration
-    	time that the old and the new CA stay together in the caBundle values after a rotation (default 1h0m0s)
+    	time that the old and the new CA stay together in Secret epitaxy-serving-ca after a rotation (default 1h0m0s)
   -serving-cert-duration duration
-    	lifetime of the webhook and valence-apiserver serving certificates (default 24h0m0s)
+    	lifetime of the webhook and epitaxy-apiserver serving certificates (default 24h0m0s)
   -stek-rotation-interval duration
     	session ticket key rotation interval (default 24h0m0s)
-  -sunset-failure-policy string
-    	failurePolicy of webhook sunset.valence.io: Ignore or Fail (default "Ignore")
   -tls-cert-dir string
-    	directory with tls.crt, tls.key and ca.crt from the internal CA (default "/var/run/valence/tls")
+    	directory with tls.crt, tls.key and ca.crt from the internal CA (default "/var/run/epitaxy/tls")
   -trust-domain string
     	SPIFFE trust domain of workload URI names (default "cluster.local")
   -webhook-port int
@@ -71,34 +73,34 @@ Usage of valence-operator:
     	Zap time encoding (one of 'epoch', 'millis', 'nano', 'iso8601', 'rfc3339' or 'rfc3339nano'). Defaults to 'epoch'.
 ```
 
-## valence-apiserver
+## epitaxy-apiserver
 
 ```text
-Usage of valence-apiserver:
+Usage of epitaxy-apiserver:
       --authentication-kubeconfig string                        kubeconfig file pointing at the 'core' kubernetes server with enough rights to create tokenreviews.authentication.k8s.io.
-      --authentication-skip-lookup                              If false, the authentication-kubeconfig will be used to lookup missing authentication configuration from the cluster.
+      --authentication-skip-lookup[=true|false]                 If false, the authentication-kubeconfig will be used to lookup missing authentication configuration from the cluster.
       --authentication-token-webhook-cache-ttl duration         The duration to cache responses from the webhook token authenticator. (default 10s)
-      --authentication-tolerate-lookup-failure                  If true, failures to look up missing authentication configuration from the cluster are not considered fatal. Note that this can result in authentication that treats all requests as anonymous.
+      --authentication-tolerate-lookup-failure[=true|false]     If true, failures to look up missing authentication configuration from the cluster are not considered fatal. Note that this can result in authentication that treats all requests as anonymous.
       --authorization-always-allow-paths strings                A list of HTTP paths to skip during authorization, i.e. these are authorized without contacting the 'core' kubernetes server. (default [/healthz,/readyz,/livez])
       --authorization-kubeconfig string                         kubeconfig file pointing at the 'core' kubernetes server with enough rights to create subjectaccessreviews.authorization.k8s.io.
       --authorization-webhook-cache-authorized-ttl duration     The duration to cache 'authorized' responses from the webhook authorizer. (default 10s)
       --authorization-webhook-cache-unauthorized-ttl duration   The duration to cache 'unauthorized' responses from the webhook authorizer. (default 10s)
       --bind-address ip                                         The IP address on which to listen for the --secure-port port. The associated interface(s) must be reachable by the rest of the cluster, and by CLI/web clients. If blank or an unspecified address (0.0.0.0 or ::), all interfaces and IP address families will be used. (default 0.0.0.0)
-      --cbom-signing-key-file string                            PEM file with the public keys that verify CBOM attestations (key cosign.pub of ConfigMap valence-cbom-signing-pub). (default "/etc/valence/cbom-signing-pub/cosign.pub")
+      --cbom-signing-key-file string                            PEM file with the public keys that verify CBOM attestations (key cosign.pub of ConfigMap epitaxy-cbom-signing-pub). (default "/etc/epitaxy/cbom-signing-pub/cosign.pub")
       --cert-dir string                                         The directory where the TLS certs are located. If --tls-cert-file and --tls-private-key-file are provided, this flag will be ignored. (default "apiserver.local.config/certificates")
       --client-ca-file string                                   If set, any request presenting a client certificate signed by one of the authorities in the client-ca-file is authenticated with an identity corresponding to the CommonName of the client certificate.
-      --disable-http2-serving                                   If true, HTTP2 serving will be disabled [default=false]
+      --disable-http2-serving[=true|false]                      If true, HTTP2 serving will be disabled [default=false]
       --http2-max-streams-per-connection int                    The limit that the server gives to clients for the maximum number of streams in an HTTP/2 connection. Zero means to use golang's default.
       --kubeconfig string                                       Kubeconfig file for reading WorkloadCryptoSummaries. Empty means the in-cluster configuration.
       --log-flush-frequency duration                            Maximum number of seconds between log flushes (default 5s)
       --log-json-info-buffer-size quantity                      [Alpha] In JSON format with split output streams, the info messages can be buffered for a while to increase performance. The default value of zero bytes disables buffering. The size can be specified as number of bytes (512), multiples of 1000 (1K), multiples of 1024 (2Ki), or powers of those (3M, 4G, 5Mi, 6Gi). Enable the LoggingAlphaOptions feature gate to use this.
-      --log-json-split-stream                                   [Alpha] In JSON format, write error messages to stderr and info messages to stdout. The default is to write a single stream to stdout. Enable the LoggingAlphaOptions feature gate to use this.
+      --log-json-split-stream[=true|false]                      [Alpha] In JSON format, write error messages to stderr and info messages to stdout. The default is to write a single stream to stdout. Enable the LoggingAlphaOptions feature gate to use this.
       --log-text-info-buffer-size quantity                      [Alpha] In text format with split output streams, the info messages can be buffered for a while to increase performance. The default value of zero bytes disables buffering. The size can be specified as number of bytes (512), multiples of 1000 (1K), multiples of 1024 (2Ki), or powers of those (3M, 4G, 5Mi, 6Gi). Enable the LoggingAlphaOptions feature gate to use this.
-      --log-text-split-stream                                   [Alpha] In text format, write error messages to stderr and info messages to stdout. The default is to write a single stream to stdout. Enable the LoggingAlphaOptions feature gate to use this.
+      --log-text-split-stream[=true|false]                      [Alpha] In text format, write error messages to stderr and info messages to stdout. The default is to write a single stream to stdout. Enable the LoggingAlphaOptions feature gate to use this.
       --logging-format string                                   Sets the log format. Permitted formats: "json" (gated by LoggingBetaOptions), "text". (default "json")
       --metrics-bind-address string                             Address of the plain HTTP Prometheus endpoint /metrics. (default ":9090")
-      --permit-address-sharing                                  If true, SO_REUSEADDR will be used when binding the port. This allows binding to wildcard IPs like 0.0.0.0 and specific IPs in parallel, and it avoids waiting for the kernel to release sockets in TIME_WAIT state. [default=false]
-      --permit-port-sharing                                     If true, SO_REUSEPORT will be used when binding the port, which allows more than one instance to bind on the same address and port. [default=false]
+      --permit-address-sharing[=true|false]                     If true, SO_REUSEADDR will be used when binding the port. This allows binding to wildcard IPs like 0.0.0.0 and specific IPs in parallel, and it avoids waiting for the kernel to release sockets in TIME_WAIT state. [default=false]
+      --permit-port-sharing[=true|false]                        If true, SO_REUSEPORT will be used when binding the port, which allows more than one instance to bind on the same address and port. [default=false]
       --registry-auth-file string                               Docker config.json file with registry pull credentials. Empty or missing means anonymous pull.
       --requestheader-allowed-names strings                     List of client certificate common names to allow to provide usernames in headers specified by --requestheader-username-headers. If empty, any client certificate validated by the authorities in --requestheader-client-ca-file is allowed.
       --requestheader-client-ca-file string                     Root certificate bundle to use to verify client certificates on incoming requests before trusting usernames in headers specified by --requestheader-username-headers. WARNING: generally do not depend on authorization being already done for incoming requests.
@@ -119,30 +121,30 @@ Usage of valence-apiserver:
       --vmodule pattern=N,...                                   comma-separated list of pattern=N settings for file-filtered logging (only works for text log format)
 ```
 
-## valence-cbom-engine
+## epitaxy-cbom-engine
 
 ```text
-CycloneDX 1.7 live CBOM engine of Valence: telemetry ingest, posture model, signed OCI publication, WorkloadCryptoSummary status and the cohort feed
+CycloneDX 1.7 live CBOM engine of Epitaxy: telemetry ingest, posture model, signed OCI publication, WorkloadCryptoSummary status and the cohort feed
 
-Usage: valence-cbom-engine [OPTIONS] --pod-name <POD_NAME> --oci-repository <OCI_REPOSITORY>
+Usage: epitaxy-cbom-engine [OPTIONS] --pod-name <POD_NAME>
 
 Options:
       --namespace <NAMESPACE>
-          Namespace of the engine, its Lease and its Secrets [env: POD_NAMESPACE=] [default: valence-system]
+          Namespace of the engine, its Lease and its Secrets [env: POD_NAMESPACE=] [default: epitaxy-system]
       --pod-name <POD_NAME>
           Holder identity in the Lease [env: POD_NAME=]
       --lease-name <LEASE_NAME>
-          Name of the leader election Lease [default: valence-cbom-engine]
+          Name of the leader election Lease [default: epitaxy-cbom-engine]
       --cluster-name <CLUSTER_NAME>
           Path component of the OCI repositories: `<oci-repository>/<cluster>/<namespace>/<kind>-<name>` [default: default]
       --oci-repository <OCI_REPOSITORY>
-          `host[:port]/path` of the CBOM repositories
+          `host[:port]/path` of the CBOM repositories. Empty: the engine publishes no documents, and a new leader knows only the WorkloadCryptoSummary status [default: ""]
       --registry-ca-file <REGISTRY_CA_FILE>
           PEM CA certificates of the registry, in addition to the system roots
       --signing-secret <SIGNING_SECRET>
-          Secret with the CBOM signing key in `key.pem`: ECDSA P-256, or ML-DSA in PKCS#8. cosign 3.1.7 verifies only ECDSA; valence-apiserver verifies both [default: valence-cbom-signing]
+          Secret with the CBOM signing key in `key.pem`: ECDSA P-256, or ML-DSA in PKCS#8. cosign 3.1.7 verifies only ECDSA; epitaxy-apiserver verifies both [default: epitaxy-cbom-signing]
       --registry-secret <REGISTRY_SECRET>
-          Secret of type kubernetes.io/dockerconfigjson with the registry push credentials [default: valence-cbom-registry]
+          Secret of type kubernetes.io/dockerconfigjson with the registry push credentials [default: epitaxy-cbom-registry]
       --cbom-debounce <CBOM_DEBOUNCE>
           Publish a changed posture after it is stable for this time [default: 60s]
       --cbom-max-delay <CBOM_MAX_DELAY>
@@ -153,10 +155,12 @@ Options:
           Time between status writes of one WorkloadCryptoSummary that did not change its CBOM [default: 60s]
       --summary-window <SUMMARY_WINDOW>
           Time span that the WorkloadCryptoSummary observations cover [default: 10m]
+      --evidence-period <EVIDENCE_PERIOD>
+          How long a caller without a hybrid offer counts after its last connection. A policy with mode ProxyReject or SocketReset waits for this time without such a caller [default: 24h]
       --summary-qps <SUMMARY_QPS>
           Maximum WorkloadCryptoSummary writes per second [default: 10]
       --api-discovery-interval <API_DISCOVERY_INTERVAL>
-          How often the engine looks for optional APIs (cert-manager, Cilium) that are not served yet [default: 30s]
+          How often the engine looks for optional APIs (policies, cert-manager, Cilium) that are not served yet [default: 30s]
       --max-workloads <MAX_WORKLOADS>
           Maximum number of workloads in the model [default: 10000]
       --max-edges <MAX_EDGES>
@@ -165,12 +169,14 @@ Options:
           Further OIDC issuers whose JWKS algorithms the engine records
       --trust-domain <TRUST_DOMAIN>
           SPIFFE trust domain of pod identities [default: cluster.local]
+      --envoy-gateway-namespace <ENVOY_GATEWAY_NAMESPACE>
+          Namespace of the Envoy Gateway controller and its proxies [default: envoy-gateway-system]
       --token-file <TOKEN_FILE>
           The engine's own projected token, for its `alg` header [default: /var/run/secrets/kubernetes.io/serviceaccount/token]
       --probe-service-account <PROBE_SERVICE_ACCOUNT>
-          `<namespace>/<name>` of the ServiceAccount of valence-probe, which may send telemetry [default: valence-system/valence-probe]
+          `<namespace>/<name>` of the ServiceAccount of epitaxy-probe, which may send telemetry [default: epitaxy-system/epitaxy-probe]
       --operator-service-account <OPERATOR_SERVICE_ACCOUNT>
-          `<namespace>/<name>` of the ServiceAccount of valence-operator, which may read the cohort feed [default: valence-system/valence-operator]
+          `<namespace>/<name>` of the ServiceAccount of epitaxy-operator, which may read the cohort feed [default: epitaxy-system/epitaxy-operator]
       --grpc-address <GRPC_ADDRESS>
           Address of the gRPC server for telemetry and the cohort feed [default: 0.0.0.0:8443]
       --otlp-address <OTLP_ADDRESS>
@@ -178,23 +184,23 @@ Options:
       --metrics-address <METRICS_ADDRESS>
           Address of `/metrics`, `/healthz` and `/readyz` [default: 0.0.0.0:9090]
       --tls-cert-file <TLS_CERT_FILE>
-          Serving certificate of ports 8443 and 4317 from the Valence internal CA [default: /etc/valence/tls/tls.crt]
+          Serving certificate of ports 8443 and 4317 from the Epitaxy internal CA [default: /etc/epitaxy/tls/tls.crt]
       --tls-key-file <TLS_KEY_FILE>
-          Key of the serving certificate [default: /etc/valence/tls/tls.key]
+          Key of the serving certificate [default: /etc/epitaxy/tls/tls.key]
       --ca-file <CA_FILE>
-          The internal CA, which issues the Envoy telemetry client certificates [default: /etc/valence/ca/ca.crt]
+          The internal CA, which issues the Envoy telemetry client certificates [default: /etc/epitaxy/ca/ca.crt]
   -h, --help
           Print help
   -V, --version
           Print version
 ```
 
-## valence-credential-agent
+## epitaxy-credential-agent
 
 ```text
-Node agent of Valence: the csi.valence.io driver, per-pod Envoy SDS, the local fuse and the generation fence
+Node agent of Epitaxy: the csi.epitaxy.isochore.github.io driver, per-pod Envoy SDS, the local fuse and the generation fence
 
-Usage: valence-credential-agent [OPTIONS] --node-name <NODE_NAME>
+Usage: epitaxy-credential-agent [OPTIONS] --node-name <NODE_NAME>
 
 Options:
       --node-name <NODE_NAME>
@@ -202,23 +208,23 @@ Options:
       --kubelet-dir <KUBELET_DIR>
           Root directory of the kubelet [default: /var/lib/kubelet]
       --state-dir <STATE_DIR>
-          Directory for the state that the agent keeps across restarts [default: /var/lib/valence/agent]
+          Directory for the state that the agent keeps across restarts [default: /var/lib/epitaxy/agent]
       --operator-address <OPERATOR_ADDRESS>
-          `host:port` or `unix:<path>` of the operator leader [default: valence-operator.valence-system.svc:8443]
+          `host:port` or `unix:<path>` of the operator leader [default: epitaxy-operator.epitaxy-system.svc:8443]
       --operator-server-name <OPERATOR_SERVER_NAME>
-          Name that the certificate of the operator must have [default: valence-operator.valence-system.svc]
+          Name that the certificate of the operator must have [default: epitaxy-operator.epitaxy-system.svc]
       --operator-token-file <OPERATOR_TOKEN_FILE>
-          Projected ServiceAccount token with audience valence-operator [default: /var/run/secrets/valence/operator/token]
+          Projected ServiceAccount token with audience epitaxy-operator [default: /var/run/secrets/epitaxy/operator/token]
       --ca-file <CA_FILE>
-          Valence internal CA bundle [default: /etc/valence/ca/ca.crt]
+          Epitaxy internal CA bundle [default: /etc/epitaxy/ca/ca.crt]
       --tls-cert-file <TLS_CERT_FILE>
-          Serving certificate and key of the NodeLocal socket [default: /etc/valence/tls/tls.crt]
+          Serving certificate and key of the NodeLocal socket [default: /etc/epitaxy/tls/tls.crt]
       --tls-key-file <TLS_KEY_FILE>
-          Key of the serving certificate of the NodeLocal socket [default: /etc/valence/tls/tls.key]
+          Key of the serving certificate of the NodeLocal socket [default: /etc/epitaxy/tls/tls.key]
       --node-local-socket <NODE_LOCAL_SOCKET>
-          Unix socket on which the probe reports handshake outcomes [default: /var/run/valence/agent.sock]
+          Unix socket on which the probe reports handshake outcomes [default: /var/run/epitaxy/agent.sock]
       --probe-service-account <PROBE_SERVICE_ACCOUNT>
-          `<namespace>/<name>` of the ServiceAccount of valence-probe [default: valence-system/valence-probe]
+          `<namespace>/<name>` of the ServiceAccount of epitaxy-probe [default: epitaxy-system/epitaxy-probe]
       --metrics-address <METRICS_ADDRESS>
           Address of `/metrics` and `/healthz` [default: 0.0.0.0:9090]
       --issue-timeout-seconds <ISSUE_TIMEOUT_SECONDS>
@@ -229,12 +235,12 @@ Options:
           Print version
 ```
 
-## valence-probe
+## epitaxy-probe
 
 ```text
-Node sensor of Valence: TLS, QUIC and SSH handshakes of every socket on the node
+Node sensor of Epitaxy: TLS, QUIC and SSH handshakes of every socket on the node
 
-Usage: valence-probe [OPTIONS] --node-name <NODE_NAME>
+Usage: epitaxy-probe [OPTIONS] --node-name <NODE_NAME>
 
 Options:
       --node-name <NODE_NAME>
@@ -243,28 +249,32 @@ Options:
           The host cgroup v2 root: the attach point and the tree that attribution walks [default: /host/sys/fs/cgroup]
       --deep-discovery
           Find certificates in the volumes and the TLS libraries of pods, in place of the connection sensor. It runs in a second DaemonSet with hostPID, CAP_SYS_PTRACE and CAP_PERFMON
+      --detach
+          Detach the programs that an earlier probe left on the node, in place of the connection sensor. The metrics port opens when this is done. The chart runs it after an uninstall
       --bpffs <BPFFS>
-          bpffs directory for the pinned links and maps [default: /sys/fs/bpf/valence]
+          bpffs directory for the pinned links and maps [default: /sys/fs/bpf/epitaxy]
       --engine-address <ENGINE_ADDRESS>
-          `host:port` of the engine leader Service [default: valence-cbom-engine.valence-system.svc:8443]
+          `host:port` of the engine leader Service [default: epitaxy-cbom-engine.epitaxy-system.svc:8443]
       --engine-server-name <ENGINE_SERVER_NAME>
-          Name that the certificate of the engine must have [default: valence-cbom-engine.valence-system.svc]
+          Name that the certificate of the engine must have [default: epitaxy-cbom-engine.epitaxy-system.svc]
       --engine-token-file <ENGINE_TOKEN_FILE>
-          Projected ServiceAccount token with audience valence-cbom-engine [default: /var/run/secrets/valence/engine/token]
+          Projected ServiceAccount token with audience epitaxy-cbom-engine [default: /var/run/secrets/epitaxy/engine/token]
       --agent-socket <AGENT_SOCKET>
-          The NodeLocal socket of the credential agent [default: /var/run/valence/agent.sock]
+          The NodeLocal socket of the credential agent. Empty for a node without an agent [default: /var/run/epitaxy/agent.sock]
       --agent-server-name <AGENT_SERVER_NAME>
-          Name that the certificate of the credential agent must have [default: valence-credential-agent.valence-system.svc]
+          Name that the certificate of the credential agent must have [default: epitaxy-credential-agent.epitaxy-system.svc]
       --agent-token-file <AGENT_TOKEN_FILE>
-          Projected ServiceAccount token with audience valence-credential-agent [default: /var/run/secrets/valence/agent/token]
+          Projected ServiceAccount token with audience epitaxy-credential-agent [default: /var/run/secrets/epitaxy/agent/token]
       --ca-file <CA_FILE>
-          The Valence internal CA bundle [default: /etc/valence/ca/ca.crt]
+          The Epitaxy internal CA bundle [default: /etc/epitaxy/ca/ca.crt]
       --metrics-address <METRICS_ADDRESS>
           Address of `/metrics`, `/healthz` and `/readyz` [default: 0.0.0.0:9090]
       --max-tracked-prefixes <MAX_TRACKED_PREFIXES>
           Prefixes per policy and cohort in the quota table. Further prefixes share one bucket [default: 4096]
       --protected-namespaces <PROTECTED_NAMESPACES>
           Namespaces in addition to the built-in list whose pods never get a guard floor
+      --envoy-gateway-namespace <ENVOY_GATEWAY_NAMESPACE>
+          Namespace of the Envoy Gateway controller and its proxies. It is protected too [default: envoy-gateway-system]
   -h, --help
           Print help
   -V, --version

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 name: Feature request
-description: Propose a change to Valence.
+description: Propose a change to Epitaxy.
 labels: [kind/feature]
 body:
 - type: textarea

@@ -34,8 +34,8 @@ use libbpf_rs::{
 use crate::certfiles::{FileId, Root, file_id};
 use crate::elf::Elf;
 use crate::inventory::Kind;
-use crate::skel_uprobe::types::{vl_cert, vl_cert_counter, vl_cert_kind, vl_proc};
-use crate::skel_uprobe::{ValenceUprobeSkel, ValenceUprobeSkelBuilder};
+use crate::skel_uprobe::types::{ep_cert, ep_cert_counter, ep_cert_kind, ep_proc};
+use crate::skel_uprobe::{EpitaxyUprobeSkel, EpitaxyUprobeSkelBuilder};
 use crate::{Context, Error, Result};
 
 /// Entries of the kernel map `procs`.
@@ -49,6 +49,9 @@ const MAPS_MAX: Duration = Duration::from_secs(300);
 /// Binaries that one round reads for the first time. The others wait for the next round, so a
 /// pod that starts many large binaries does not stop the loop.
 const MAX_NEW_BINARIES: usize = 8;
+/// Paths of libcrypto of one process. With its executable they are fewer than
+/// [`MAX_NEW_BINARIES`], so one process does not use a whole round.
+const MAX_CRYPTO_PATHS: usize = 4;
 /// Verifiers of one rustls executable.
 const MAX_FUNCTIONS: usize = 16;
 const GO_OWN: &str = "crypto/tls.selectSignatureScheme";
@@ -238,11 +241,11 @@ fn parse(b: &[u8]) -> Option<Record> {
     let word = |at: usize| Some(u64::from_ne_bytes(b.get(at..at + 8)?.try_into().ok()?));
     let (cgroup_id, task) = (word(0)?, word(8)?);
     let len = u32::from_ne_bytes(b.get(16..20)?.try_into().ok()?) as usize;
-    let kind = match vl_cert_kind(u32::from(*b.get(20)?)) {
-        vl_cert_kind::VL_CERT_OWN => Kind::Own,
-        vl_cert_kind::VL_CERT_PEER => Kind::Peer,
-        vl_cert_kind::VL_CERT_PENDING => Kind::Pending,
-        vl_cert_kind::VL_CERT_SERVER => return Some(Record::Server { cgroup_id, task }),
+    let kind = match ep_cert_kind(u32::from(*b.get(20)?)) {
+        ep_cert_kind::EP_CERT_OWN => Kind::Own,
+        ep_cert_kind::EP_CERT_PEER => Kind::Peer,
+        ep_cert_kind::EP_CERT_PENDING => Kind::Pending,
+        ep_cert_kind::EP_CERT_SERVER => return Some(Record::Server { cgroup_id, task }),
         _ => return None,
     };
     Some(Record::Certificate {
@@ -254,8 +257,8 @@ fn parse(b: &[u8]) -> Option<Record> {
     })
 }
 
-const HEADER: usize = size_of::<vl_cert>();
-const _: () = assert!(HEADER == 24 && size_of::<vl_proc>() == 16);
+const HEADER: usize = size_of::<ep_cert>();
+const _: () = assert!(HEADER == 24 && size_of::<ep_proc>() == 16);
 
 #[derive(Default)]
 struct Binary {
@@ -278,7 +281,7 @@ pub struct Uprobes {
     procs: HashMap<i32, Proc>,
     ring: RingBuffer<'static>,
     records: Receiver<Option<Record>>,
-    skel: ValenceUprobeSkel<'static>,
+    skel: EpitaxyUprobeSkel<'static>,
     new_binaries: usize,
     /// The kernel has uprobe_multi links (Linux 6.6). The older way, `perf_event_open`, needs
     /// CAP_SYS_ADMIN in the current stable releases, and deep discovery never has it.
@@ -298,7 +301,7 @@ impl Uprobes {
             .ino();
         // As for the sensor, the object lives until the process exits.
         let storage = Box::leak(Box::new(MaybeUninit::uninit()));
-        let mut open = ValenceUprobeSkelBuilder::default()
+        let mut open = EpitaxyUprobeSkelBuilder::default()
             .open(storage)
             .ctx(|| "open the uprobe BPF object".into())?;
         let rodata = open
@@ -306,12 +309,12 @@ impl Uprobes {
             .rodata_data
             .as_deref_mut()
             .ok_or(Error::MissingFeature("BPF global data"))?;
-        rodata.vl_pidns = pidns as u32;
+        rodata.ep_pidns = pidns as u32;
         for mut p in open.open_object_mut().progs_mut() {
             p.set_attach_type(ProgramAttachType::TraceUprobeMulti);
         }
         let skel = open.load().map_err(crate::kernel::load_error)?;
-        let supported = crate::kernel::uprobe_multi_supported(&skel.progs.valence_go_own);
+        let supported = crate::kernel::uprobe_multi_supported(&skel.progs.epitaxy_go_own);
         if !supported {
             tracing::warn!("the uprobes need Linux 6.6; deep discovery scans only the volumes");
         }
@@ -356,7 +359,7 @@ impl Uprobes {
 
     /// The kernel counters, by name.
     pub fn counters(&self) -> Result<[(&'static str, u64); 4]> {
-        let sum = |c: vl_cert_counter| -> Result<u64> {
+        let sum = |c: ep_cert_counter| -> Result<u64> {
             let v = self
                 .skel
                 .maps
@@ -369,15 +372,15 @@ impl Uprobes {
                 .sum())
         };
         Ok([
-            ("uprobe_ring", sum(vl_cert_counter::VL_CERT_CNT_RB_DROP)?),
-            ("uprobe_invalid", sum(vl_cert_counter::VL_CERT_CNT_INVALID)?),
+            ("uprobe_ring", sum(ep_cert_counter::EP_CERT_CNT_RB_DROP)?),
+            ("uprobe_invalid", sum(ep_cert_counter::EP_CERT_CNT_INVALID)?),
             (
                 "uprobe_too_long",
-                sum(vl_cert_counter::VL_CERT_CNT_TOO_LONG)?,
+                sum(ep_cert_counter::EP_CERT_CNT_TOO_LONG)?,
             ),
             (
                 "uprobe_rate",
-                sum(vl_cert_counter::VL_CERT_CNT_RATE_LIMITED)?,
+                sum(ep_cert_counter::EP_CERT_CNT_RATE_LIMITED)?,
             ),
         ])
     }
@@ -422,7 +425,7 @@ impl Uprobes {
                     continue;
                 }
             }
-            let files = self.inspect(pid);
+            let (files, complete) = self.inspect(pid);
             // The new users come first, so a file that stays keeps its uprobes.
             for f in &files {
                 if let Some(b) = self.binaries.get_mut(f) {
@@ -432,7 +435,7 @@ impl Uprobes {
             let p = Proc {
                 identity,
                 files,
-                maps_at: now + every,
+                maps_at: if complete { now + every } else { now },
                 maps_every: every,
             };
             if let Some(old) = self.procs.insert(pid, p) {
@@ -458,9 +461,10 @@ impl Uprobes {
         self.binaries.retain(|_, b| b.users > 0);
     }
 
-    /// Finds the libraries of a process, tells the kernel programs and attaches them.
-    fn inspect(&mut self, pid: i32) -> HashSet<FileId> {
-        let mut files = HashSet::new();
+    /// Finds the libraries of a process, tells the kernel programs and attaches them. The result
+    /// is not complete when [`MAX_NEW_BINARIES`] left out a file.
+    fn inspect(&mut self, pid: i32) -> (HashSet<FileId>, bool) {
+        let (mut files, mut complete) = (HashSet::new(), true);
         let mut candidates: Vec<(File, Classify)> = Vec::new();
         // The link leads to the executable that runs, whatever its path has now.
         if let Ok(f) = File::open(format!("/proc/{pid}/exe")) {
@@ -484,6 +488,10 @@ impl Uprobes {
             let Ok(meta) = file.metadata() else { continue };
             let id = file_id(&meta);
             if !self.binaries.contains_key(&id) {
+                if self.new_binaries >= MAX_NEW_BINARIES {
+                    complete = false;
+                    continue;
+                }
                 self.new_binaries += 1;
                 let findings = classify(&file).unwrap_or_else(|e| {
                     tracing::debug!(pid, error = %e, "read a binary of a pod");
@@ -511,7 +519,7 @@ impl Uprobes {
                 }
             }
         }
-        files
+        (files, complete)
     }
 
     fn attach(&self, pid: i32, file: &File, findings: Vec<Finding>) -> Binary {
@@ -569,13 +577,13 @@ impl Uprobes {
     fn program(&self, hook: Hook) -> &ProgramMut<'static> {
         let p = &self.skel.progs;
         match hook {
-            Hook::OpensslD2i => &p.valence_ossl_d2i,
-            Hook::OpensslPurpose => &p.valence_ossl_purpose,
-            Hook::OpensslI2d => &p.valence_ossl_i2d,
-            Hook::OpensslI2dReturn => &p.valence_ossl_i2d_ret,
-            Hook::GoOwn => &p.valence_go_own,
-            Hook::GoPeer => &p.valence_go_peer,
-            Hook::RustlsPeer => &p.valence_rustls_peer,
+            Hook::OpensslD2i => &p.epitaxy_ossl_d2i,
+            Hook::OpensslPurpose => &p.epitaxy_ossl_purpose,
+            Hook::OpensslI2d => &p.epitaxy_ossl_i2d,
+            Hook::OpensslI2dReturn => &p.epitaxy_ossl_i2d_ret,
+            Hook::GoOwn => &p.epitaxy_go_own,
+            Hook::GoPeer => &p.epitaxy_go_peer,
+            Hook::RustlsPeer => &p.epitaxy_rustls_peer,
         }
     }
 }
@@ -635,7 +643,10 @@ fn parse_maps(text: &str) -> Mapped {
                     (x, y) => (x.min(a), y.max(b)),
                 };
             }
-        } else if name.starts_with("libcrypto") && !m.crypto.iter().any(|p| p == Path::new(path)) {
+        } else if name.starts_with("libcrypto")
+            && m.crypto.len() < MAX_CRYPTO_PATHS
+            && !m.crypto.iter().any(|p| p == Path::new(path))
+        {
             m.crypto.push(path.into());
         }
     }
@@ -663,10 +674,21 @@ mod tests {
     }
 
     #[test]
+    fn a_process_has_a_limited_number_of_libraries() {
+        let mut maps: String = (0..20_000)
+            .map(|i| format!("1000-2000 r-xp 00000000 fd:01 {i} /tmp/{i}/libcrypto.so\n"))
+            .collect();
+        maps += "5000-6000 r-xp 00000000 fd:01 14 /usr/lib/libssl.so.3\n";
+        let m = parse_maps(&maps);
+        assert_eq!(m.crypto.len(), MAX_CRYPTO_PATHS);
+        assert_eq!(m.ssl, (0x5000, 0x6000));
+    }
+
+    #[test]
     fn records_are_checked() {
         let mut b = vec![0u8; HEADER + 8];
         b[16] = 8;
-        b[20] = vl_cert_kind::VL_CERT_OWN.0 as u8;
+        b[20] = ep_cert_kind::EP_CERT_OWN.0 as u8;
         assert!(matches!(parse(&b), Some(Record::Certificate { der, .. }) if der.len() == 8));
         b[16] = 9;
         assert!(parse(&b).is_none(), "longer than the record");

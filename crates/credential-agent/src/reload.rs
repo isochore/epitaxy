@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! PreFlight check `CredentialReload`: rotate the classical slot of a
-//! `ValenceCsiEphemeral` volume and watch for the first open of the new `tls.crt`.
+//! PreFlight check `CredentialReload`: rotate the classical slot of an
+//! `EpitaxyCsiEphemeral` volume and watch for the first open of the new `tls.crt`.
 
 use std::time::{Duration, SystemTime};
 
@@ -40,7 +40,12 @@ pub async fn watch(agent: &Agent, v: &Volume, window: Duration) -> Result<Report
 
     let fan = Fanotify::init(
         InitFlags::FAN_CLASS_NOTIF | InitFlags::FAN_CLOEXEC | InitFlags::FAN_NONBLOCK,
-        EventFFlags::O_RDONLY | EventFFlags::O_CLOEXEC | EventFFlags::O_LARGEFILE,
+        // The kernel opens the file of each event during the read. A pod can hold a lease on it, and
+        // without O_NONBLOCK the read would wait for the lease.
+        EventFFlags::O_RDONLY
+            | EventFFlags::O_CLOEXEC
+            | EventFFlags::O_LARGEFILE
+            | EventFFlags::O_NONBLOCK,
     )
     .map_err(|e| format!("fanotify_init: {e}"))?;
     fan.mark(
@@ -54,11 +59,9 @@ pub async fn watch(agent: &Agent, v: &Volume, window: Duration) -> Result<Report
         .rotate(v, proto::agility::v1::CredentialSlot::Classical)
         .await?;
     let rotated_at = SystemTime::now();
-    let cur = crate::files::current(&v.spec.target).ok_or("volume has no payload")?;
     let wanted: Vec<(u64, u64)> = ["tls.crt", "classical/tls.crt"]
         .iter()
-        .filter_map(|p| std::fs::metadata(cur.join(p)).ok())
-        .map(|m| (m.dev(), m.ino()))
+        .filter_map(|p| crate::files::identity(&v.spec.target, p).ok())
         .collect();
     let own = std::process::id() as i32;
     // SAFETY: `Fanotify` owns its descriptor, and nothing closes or replaces it while `AsyncFd`

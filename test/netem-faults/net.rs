@@ -22,7 +22,7 @@ use probe::cluster::Pod;
 use proto::agility::v1::{FlowCryptoSummary, Role};
 use rig::{Rig, T, brief, check, handshakes, pod, sh, sum, until};
 
-const NAME: &str = "wt-suites-faults";
+const NAME: &str = "epitaxy-faults";
 const ADDR_S: &str = "10.234.2.2";
 const CLIENT: &str = "11111111-2222-4333-8444-0000000000ff";
 /// Limits of check PathMss: the defaults of `--preflight-min-mss` and
@@ -112,11 +112,14 @@ fn path_mtu(mtu: u32) -> T {
     ))
 }
 
-fn drop_icmp_errors() -> T {
+/// The router drops large packets and does not say so. The errors stop first: a connection of the
+/// case before can still send again, and one error would teach the client the path MTU.
+fn black_hole() -> T {
     router(
         "nft 'add table inet f; add chain inet f o { type filter hook output priority 0; }; \
          add rule inet f o icmp type destination-unreachable drop'",
-    )
+    )?;
+    path_mtu(PATH_MTU)
 }
 
 fn netem(args: &str) -> T {
@@ -169,7 +172,7 @@ impl Node {
              -CA m-ca.pem -CAkey ca-k.pem -addext subjectAltName=DNS:server.test -addext basicConstraints=critical,CA:FALSE && \
              cat m-ca.pem >>m.pem; }} 2>/dev/null"
         ))?;
-        let peer = std::env::var("VALENCE_GOPEER").map_err(|_| "VALENCE_GOPEER is not set")?;
+        let peer = std::env::var("EPITAXY_GOPEER").map_err(|_| "EPITAXY_GOPEER is not set")?;
         for (i, c) in CASES.iter().enumerate() {
             let (crt, key) = if c.mldsa {
                 (format!("{d}/m.pem"), format!("{d}/m.key"))
@@ -234,6 +237,8 @@ impl Node {
                 owner: None,
                 secrets: vec![],
                 sa_token: false,
+                mirror: false,
+                started: 0,
             });
         }
         for f in self.server_flows(s) {
@@ -289,8 +294,7 @@ fn pmtu_icmp(n: &Node, s: &Server) -> T {
 /// Classical callers work and the hybrid ClientHello disappears. A server sees no ClientHello and
 /// so no handshake, but the evidence must stop a rollout.
 fn black_hole_client_hello(n: &Node, s: &Server) -> T {
-    path_mtu(PATH_MTU)?;
-    drop_icmp_errors()?;
+    black_hole()?;
     let (ok, fail) = n.clients(s, 20, &["-classical"])?;
     check!((ok, fail) == (20, 0), "classical: {ok} ok, {fail} failed");
     let e = n.wait_evidence(s, |e| e.handshakes >= 20)?;
@@ -314,8 +318,7 @@ fn black_hole_client_hello(n: &Node, s: &Server) -> T {
 
 /// The large server flight disappears after a small ClientHello.
 fn black_hole_server_flight(n: &Node, s: &Server) -> T {
-    path_mtu(PATH_MTU)?;
-    drop_icmp_errors()?;
+    black_hole()?;
     let (ok, fail) = n.clients(s, 1, &["-classical"])?;
     check!((ok, fail) == (0, 1), "{ok} ok, {fail} failed");
     let e = n.wait_evidence(s, |e| e.handshakes >= 1)?;
@@ -344,18 +347,9 @@ fn netem_tls(n: &Node, s: &Server) -> T {
         fail += f;
     }
     check!(fail == 0, "{fail} of {} handshakes failed", ok + fail);
-    // A ClientHello that completes the TCP handshake reaches only the listener. The probe counts
-    // it, once per copy.
-    let missed = || -> u64 {
-        let b = n.rig.batches();
-        b.iter()
-            .filter_map(|b| b.counters)
-            .map(|c| c.missed_on_listener)
-            .sum()
-    };
     let seen = |f: &[FlowCryptoSummary]| sum(f, |f| handshakes(f) + f.outcome_unknown_count);
     until("every connection", rig::WAIT, || {
-        (seen(&n.server_flows(s)) + missed() >= ok).then_some(())
+        (seen(&n.server_flows(s)) >= ok).then_some(())
     })?;
     let f = n.server_flows(s);
     let good = sum(&f, |f| f.handshake_success_count);
@@ -370,9 +364,8 @@ fn netem_tls(n: &Node, s: &Server) -> T {
         brief(&f)
     );
     println!(
-        "     {ok} handshakes completed; the server probe reports {good} ok, {} unknown and {} missed",
-        seen(&f) - good,
-        missed()
+        "     {ok} handshakes completed; the server probe reports {good} ok and {} unknown",
+        seen(&f) - good
     );
     Ok(())
 }

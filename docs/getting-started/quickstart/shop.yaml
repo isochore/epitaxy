@@ -27,7 +27,7 @@ spec:
     spec:
       containers:
       - name: server
-        image: localhost:5001/valence-e2e-peer:quickstart
+        image: localhost:5001/epitaxy-e2e-peer:quickstart
         args: [serve, -certs=/tls, "-groups=x25519,secp256r1"]
         readinessProbe: {tcpSocket: {port: 8443}, periodSeconds: 2}
         volumeMounts:
@@ -53,7 +53,7 @@ spec:
       serviceAccountName: callers
       containers:
       - name: client
-        image: localhost:5001/valence-e2e-peer:quickstart
+        image: localhost:5001/epitaxy-e2e-peer:quickstart
         args: [get, -addr=shop.shop.svc:8443, -rate=15, -ca=/trust]
         volumeMounts:
         - {name: trust, mountPath: /trust, readOnly: true}
@@ -62,9 +62,9 @@ spec:
         projected:
           sources:
           - configMap: {name: classical-ca, items: [{key: ca.crt, path: classical.crt}]}
-          # The post-quantum trust anchors that Valence publishes for a policy with this label.
+          # The post-quantum trust anchors that Epitaxy publishes for the policies of this namespace.
           - clusterTrustBundle:
-              signerName: valence.io/workload
-              labelSelector: {matchLabels: {valence.io/trust: shop}}
+              signerName: epitaxy.isochore.github.io/workload
+              labelSelector: {matchLabels: {epitaxy.isochore.github.io/policy-namespace: shop}}
               path: pqc.crt
               optional: true

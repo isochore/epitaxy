@@ -21,9 +21,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/isoyuki/valence/internal/composite"
-	"github.com/isoyuki/valence/internal/tai"
-	"github.com/isoyuki/valence/test/reference-peers/pki"
+	"github.com/isochore/epitaxy/internal/composite"
+	"github.com/isochore/epitaxy/internal/tai"
+	"github.com/isochore/epitaxy/test/reference-peers/pki"
 )
 
 func kubectl(t *testing.T, stdin string, args ...string) string {
@@ -85,7 +85,7 @@ spec:
   request: %s
   duration: 24h
   usages: [%s]
-  issuerRef: {group: reference-ca.valence.io, kind: ReferenceClusterIssuer, name: %s}
+  issuerRef: {group: reference-ca.epitaxy.isochore.github.io, kind: ReferenceClusterIssuer, name: %s}
 `, name, ns, base64.StdEncoding.EncodeToString(csrPEM), usages, issuer))
 	path := `{.status.conditions[?(@.type=="Ready")].reason}`
 	eventually(t, 2*time.Minute, "CertificateRequest "+name, func() bool {
@@ -129,8 +129,8 @@ func trustBundle(t *testing.T, feature, bundle string) {
 	t.Helper()
 	b, _ := json.Marshal(map[string]any{
 		"apiVersion": "certificates.k8s.io/v1", "kind": "ClusterTrustBundle",
-		"metadata": map[string]any{"name": "valence.io:trust:" + feature, "labels": map[string]string{"reference.valence.io/feature": feature}},
-		"spec":     map[string]any{"signerName": "valence.io/trust", "trustBundle": bundle},
+		"metadata": map[string]any{"name": "epitaxy.isochore.github.io:trust:" + feature, "labels": map[string]string{"reference.epitaxy.isochore.github.io/feature": feature}},
+		"spec":     map[string]any{"signerName": "epitaxy.isochore.github.io/trust", "trustBundle": bundle},
 	})
 	apply(t, string(b))
 }
@@ -176,15 +176,15 @@ spec:
   - name: client
     image: reference-peer:dev
     imagePullPolicy: Never
-    args: [connect, --tls, %[1]s, --addr, "web.%[1]s.svc:8443", --server-name, web.%[1]s.svc, --trust-bundle, /var/run/valence/trust/bundle.pem, --repeat, "100000", --interval-ms, "2000"]
-    volumeMounts: [{name: trust, mountPath: /var/run/valence/trust, readOnly: true}]
+    args: [connect, --tls, %[1]s, --addr, "web.%[1]s.svc:8443", --server-name, web.%[1]s.svc, --trust-bundle, /var/run/epitaxy/trust/bundle.pem, --repeat, "100000", --interval-ms, "2000"]
+    volumeMounts: [{name: trust, mountPath: /var/run/epitaxy/trust, readOnly: true}]
   volumes:
   - name: trust
     projected:
       sources:
       - clusterTrustBundle:
-          signerName: valence.io/trust
-          labelSelector: {matchLabels: {reference.valence.io/feature: %[1]s}}
+          signerName: epitaxy.isochore.github.io/trust
+          labelSelector: {matchLabels: {reference.epitaxy.isochore.github.io/feature: %[1]s}}
           path: bundle.pem
 `, feature))
 	kubectl(t, "", "-n", feature, "rollout", "status", "deployment/web", "--timeout=120s")
@@ -242,7 +242,7 @@ func clientNeverRestarted(t *testing.T, feature, uid string) {
 
 func issuer(t *testing.T, name, spec string) {
 	t.Helper()
-	apply(t, fmt.Sprintf("apiVersion: reference-ca.valence.io/v1alpha1\nkind: ReferenceClusterIssuer\nmetadata: {name: %s}\nspec: %s\n", name, spec))
+	apply(t, fmt.Sprintf("apiVersion: reference-ca.epitaxy.isochore.github.io/v1alpha1\nkind: ReferenceClusterIssuer\nmetadata: {name: %s}\nspec: %s\n", name, spec))
 	eventually(t, time.Minute, "issuer "+name, func() bool {
 		return kubectl(t, "", "get", "referenceclusterissuer", name, "-o", `jsonpath={.status.conditions[?(@.type=="Ready")].status}`) == "True"
 	})
@@ -266,16 +266,16 @@ func TestKind(t *testing.T) {
 // ML-DSA, so it rejects the request. The test shows that, then issues in a namespace
 // with the cert-manager.io/disable-validation label.
 func testComposite(t *testing.T) {
-	bin := os.Getenv("VALENCE_AGENT_CSR")
+	bin := os.Getenv("EPITAXY_AGENT_CSR")
 	if bin == "" {
-		t.Fatal("VALENCE_AGENT_CSR is not set")
+		t.Fatal("EPITAXY_AGENT_CSR is not set")
 	}
 	csr, err := exec.Command(bin, "id-MLDSA65-ECDSA-P256-SHA512").Output()
 	if err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("kubectl", "apply", "-f", "-")
-	cmd.Stdin = strings.NewReader(fmt.Sprintf("apiVersion: cert-manager.io/v1\nkind: CertificateRequest\nmetadata: {name: rejected, namespace: composite}\nspec:\n  request: %s\n  issuerRef: {group: reference-ca.valence.io, kind: ReferenceClusterIssuer, name: composite}\n",
+	cmd.Stdin = strings.NewReader(fmt.Sprintf("apiVersion: cert-manager.io/v1\nkind: CertificateRequest\nmetadata: {name: rejected, namespace: composite}\nspec:\n  request: %s\n  issuerRef: {group: reference-ca.epitaxy.isochore.github.io, kind: ReferenceClusterIssuer, name: composite}\n",
 		base64.StdEncoding.EncodeToString(csr)))
 	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "algorithm unimplemented") {
 		t.Errorf("the cert-manager webhook accepted a composite CSR: %v %s", err, out)
@@ -346,7 +346,7 @@ func testTAI(t *testing.T) {
 	}
 	n := waitLine(t, "tai", "elided path with intermediate 1", 0, elided)
 
-	apply(t, "apiVersion: reference-ca.valence.io/v1alpha1\nkind: ReferenceClusterIssuer\nmetadata: {name: tai}\nspec: {mode: X509, algorithm: ML-DSA-65, trustAnchorID: \"32473.21\", intermediateGeneration: 2}\n")
+	apply(t, "apiVersion: reference-ca.epitaxy.isochore.github.io/v1alpha1\nkind: ReferenceClusterIssuer\nmetadata: {name: tai}\nspec: {mode: X509, algorithm: ML-DSA-65, trustAnchorID: \"32473.21\", intermediateGeneration: 2}\n")
 	eventually(t, time.Minute, "intermediate 2", func() bool { return issuerField(t, "tai", "currentIntermediate") == "32473.21.2.2" })
 	creds := taiCredentials(t, "server-2", dns)
 	secret, _ := json.Marshal(map[string]any{"apiVersion": "v1", "kind": "Secret", "metadata": map[string]any{"name": "server", "namespace": "tai"}, "stringData": creds})
@@ -374,7 +374,7 @@ func testMTC(t *testing.T) {
 	cert, ca, _ := request(t, "mtc", "server", "mtc", csr, "digital signature, server auth", false)
 	var creds string
 	eventually(t, time.Minute, "landmark-relative credentials", func() bool {
-		creds = kubectl(t, "", "-n", "mtc", "get", "certificaterequest", "server", "-o", `jsonpath={.metadata.annotations.reference-ca\.valence\.io/credentials}`)
+		creds = kubectl(t, "", "-n", "mtc", "get", "certificaterequest", "server", "-o", `jsonpath={.metadata.annotations.reference-ca\.epitaxy\.isochore\.github\.io/credentials}`)
 		return creds != ""
 	})
 	trustBundle(t, "mtc", string(ca))

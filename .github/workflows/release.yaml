@@ -8,7 +8,7 @@ on:
 permissions: {}
 
 jobs:
-  # The end-to-end tests gate the release and record the CBOM of Valence itself.
+  # The end-to-end tests gate the release and record the CBOM of Epitaxy itself.
   e2e:
     uses: ./.github/workflows/e2e.yaml
     permissions:

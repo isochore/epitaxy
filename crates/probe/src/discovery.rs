@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Deep discovery: the loop of `valence-probe --deep-discovery`. It finds certificates that the
+//! Deep discovery: the loop of `epitaxy-probe --deep-discovery`. It finds certificates that the
 //! network does not show, in the volumes of pods ([`crate::certfiles`]) and in their TLS
 //! libraries ([`crate::uprobes`]).
 //!

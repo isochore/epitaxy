@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package admission holds the admission side of valence-operator: the pod
-// webhook, the sunset webhook, the
-// CryptoSunsetRule controller, the webhook configurations that the operator
-// renders itself, and the serving certificate rotation with the canary APIService.
+// Package admission holds the admission side of epitaxy-operator: the pod
+// webhook, the sunset webhook, the CryptoSunsetRule controller, and the serving
+// certificate rotation with the canary APIService.
 package admission
 
 import (
@@ -26,32 +25,32 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
-	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
-	"github.com/isoyuki/valence/internal/agentsync"
-	"github.com/isoyuki/valence/internal/featuregate"
-	"github.com/isoyuki/valence/internal/rollout"
-	"github.com/isoyuki/valence/internal/runtimegroups"
-	agilityv1 "github.com/isoyuki/valence/proto/valence/agility/v1"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/agentsync"
+	"github.com/isochore/epitaxy/internal/featuregate"
+	"github.com/isochore/epitaxy/internal/rollout"
+	"github.com/isochore/epitaxy/internal/runtimegroups"
+	agilityv1 "github.com/isochore/epitaxy/proto/epitaxy/agility/v1"
 )
 
 // Names and paths of the volumes that the pod webhook adds.
 const (
-	CSIDriver            = "csi.valence.io"
-	SDSMountPath         = "/var/run/valence/sds"
-	CredentialsMountPath = "/var/run/valence/credentials"
-	RuntimeMountPath     = "/var/run/valence/runtime"
+	CSIDriver            = rollout.CSIDriver
+	SDSMountPath         = "/var/run/epitaxy/sds"
+	CredentialsMountPath = "/var/run/epitaxy/credentials"
+	RuntimeMountPath     = "/var/run/epitaxy/runtime"
 
-	AnnotationOpenSSLInclude = "valence.io/openssl-conf-include"
+	AnnotationOpenSSLInclude = "epitaxy.isochore.github.io/openssl-conf-include"
 	// AnnotationOpenSSLConf holds the generated openssl.cnf. A downward API volume projects it.
-	AnnotationOpenSSLConf = "valence.io/openssl-conf"
-	AnnotationBypass      = "valence.io/emergency-bypass"
+	AnnotationOpenSSLConf = "epitaxy.isochore.github.io/openssl-conf"
+	AnnotationBypass      = "epitaxy.isochore.github.io/emergency-bypass"
 	defaultOpenSSLInclude = "/etc/ssl/openssl.cnf"
 
-	volCredentials = "valence-credentials"
-	volRuntime     = "valence-runtime"
+	volCredentials = "epitaxy-credentials"
+	volRuntime     = "epitaxy-runtime"
 )
 
-// Pods is the mutating webhook pods.valence.io.
+// Pods is the mutating webhook pods.epitaxy.isochore.github.io.
 type Pods struct {
 	// Reader is the manager cache, the same informers that the rollout reconciler reads.
 	Reader    client.Reader
@@ -119,7 +118,8 @@ func SelectingPolicy(ctx context.Context, r client.Reader, pod *corev1.Pod) (*v1
 	}
 	var found *v1alpha1.CryptoMigrationPolicy
 	for i := range list.Items {
-		if agentsync.Selects(&list.Items[i], pod) {
+		// The callers refuse the protected namespaces, and the one of Envoy Gateway is protected.
+		if agentsync.Selects(&list.Items[i], pod, "") {
 			if found != nil {
 				return nil, nil
 			}
@@ -159,12 +159,16 @@ func (h *Pods) Mutate(pod *corev1.Pod, p *v1alpha1.CryptoMigrationPolicy) {
 		addCSIVolume(pod, "sds", policy, SDSMountPath)
 	case rollout.CSI:
 		addCSIVolume(pod, "files", policy, CredentialsMountPath)
+	case rollout.ExistingCertificate:
+		if p.Spec.RolloutStrategy.ExecutionMode == rollout.Downstream {
+			addCSIVolume(pod, "telemetry", policy, SDSMountPath)
+		}
 	case rollout.PCR:
 		if !h.PodCertificates {
 			break
 		}
 		keyType, ok := h.keyType(p, pl, canary)
-		addPodCertificate(pod, p.Spec.CredentialBindings.PodCertificateSignerName, keyType)
+		addPodCertificate(pod, p.Namespace, p.Spec.CredentialBindings.PodCertificateSignerName, keyType)
 		if !ok {
 			// The canary would prove a classical certificate. Without the annotation, the rollout holds.
 			return
@@ -264,13 +268,15 @@ func addCSIVolume(pod *corev1.Pod, mode, policy, mountPath string) {
 	if hasVolume(pod, volCredentials) {
 		return
 	}
+	// Only the mounts are read-only: the kubelet does not relabel a read-only volume, and without the
+	// SELinux categories of the pod, other containers may read the key.
 	pod.Spec.Volumes = append(pod.Spec.Volumes, corev1.Volume{Name: volCredentials, VolumeSource: corev1.VolumeSource{CSI: &corev1.CSIVolumeSource{
-		Driver: CSIDriver, ReadOnly: ptr.To(mode == "files"), VolumeAttributes: map[string]string{"mode": mode, "policy": policy},
+		Driver: CSIDriver, VolumeAttributes: map[string]string{"mode": mode, "policy": policy},
 	}}})
 	mountAll(pod, mountPath, mode == "files")
 }
 
-func addPodCertificate(pod *corev1.Pod, signer, keyType string) {
+func addPodCertificate(pod *corev1.Pod, policyNamespace, signer, keyType string) {
 	for _, v := range pod.Spec.Volumes {
 		if v.Projected == nil {
 			continue
@@ -284,11 +290,16 @@ func addPodCertificate(pod *corev1.Pod, signer, keyType string) {
 	if hasVolume(pod, volCredentials) {
 		return
 	}
+	// The administrator of another signer controls all its bundles. The bundles of Epitaxy come from all tenants.
+	trust := &metav1.LabelSelector{}
+	if signer == rollout.SignerName {
+		trust.MatchLabels = map[string]string{rollout.LabelPolicyNamespace: policyNamespace}
+	}
 	pod.Spec.Volumes = append(pod.Spec.Volumes, corev1.Volume{Name: volCredentials, VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{
 		Sources: []corev1.VolumeProjection{
 			{PodCertificate: &corev1.PodCertificateProjection{SignerName: signer, KeyType: keyType, KeyPath: "tls.key", CertificateChainPath: "tls.crt"}},
-			// The signer-linked bundles of the signer; optional, so the pod starts before the first bundle exists.
-			{ClusterTrustBundle: &corev1.ClusterTrustBundleProjection{SignerName: &signer, LabelSelector: &metav1.LabelSelector{}, Path: "ca.crt", Optional: ptr.To(true)}},
+			// Optional, so the pod starts before the first bundle exists.
+			{ClusterTrustBundle: &corev1.ClusterTrustBundleProjection{SignerName: &signer, LabelSelector: trust, Path: "ca.crt", Optional: ptr.To(true)}},
 		},
 	}}})
 	mountAll(pod, CredentialsMountPath, true)

@@ -19,27 +19,27 @@ pub use crate::kernel::GUARD_SELF_TEST_TIMEOUT;
 /// The ABI types of `bpf/abi.h`, generated from the object BTF.
 pub mod abi {
     pub use crate::skel::types::{
-        valence_capture_chunk as CaptureChunk, valence_chunk_flag as ChunkFlag,
-        valence_close as Close, valence_conn as Conn, valence_conn_state as ConnState,
-        valence_conn_summary as ConnSummary, valence_counter as Counter, valence_dir as Dir,
-        valence_event_kind as EventKind, valence_flag as Flag, valence_outcome as Outcome,
-        valence_quic_dgram as QuicDatagram, valence_quic_key as QuicKey,
-        valence_quic_pkt as QuicPkt, valence_role as Role, valence_strict as Strict,
-        valence_transport as Transport, vl_abi,
+        ep_abi, epitaxy_capture_chunk as CaptureChunk, epitaxy_chunk_flag as ChunkFlag,
+        epitaxy_close as Close, epitaxy_conn as Conn, epitaxy_conn_state as ConnState,
+        epitaxy_conn_summary as ConnSummary, epitaxy_counter as Counter, epitaxy_dir as Dir,
+        epitaxy_event_kind as EventKind, epitaxy_flag as Flag, epitaxy_outcome as Outcome,
+        epitaxy_quic_dgram as QuicDatagram, epitaxy_quic_key as QuicKey,
+        epitaxy_quic_pkt as QuicPkt, epitaxy_role as Role, epitaxy_strict as Strict,
+        epitaxy_transport as Transport,
     };
 
-    /// `VALENCE_ABI_VERSION`. Pinned maps are reused only when it is unchanged.
-    pub const VERSION: u16 = vl_abi::VL_ABI_VERSION.0 as u16;
-    pub const COUNTERS: usize = Counter::VALENCE_CNT_MAX.0 as usize;
+    /// `EPITAXY_ABI_VERSION`. Pinned maps are reused only when it is unchanged.
+    pub const VERSION: u16 = ep_abi::EP_ABI_VERSION.0 as u16;
+    pub const COUNTERS: usize = Counter::EPITAXY_CNT_MAX.0 as usize;
 
-    const _: () = assert!(size_of::<crate::skel::types::valence_hdr>() == 8);
-    const _: () = assert!(size_of::<crate::skel::types::valence_dir_cursor>() == 36);
-    const _: () = assert!(size_of::<crate::skel::types::valence_sh_parser>() == 52);
+    const _: () = assert!(size_of::<crate::skel::types::epitaxy_hdr>() == 8);
+    const _: () = assert!(size_of::<crate::skel::types::epitaxy_dir_cursor>() == 36);
+    const _: () = assert!(size_of::<crate::skel::types::epitaxy_sh_parser>() == 52);
     const _: () = assert!(size_of::<Conn>() == 176);
     const _: () = assert!(size_of::<ConnSummary>() == 112);
     const _: () = assert!(size_of::<CaptureChunk>() == 2080);
     const _: () = assert!(size_of::<QuicKey>() == 32);
-    const _: () = assert!(size_of::<crate::skel::types::valence_quic_flow>() == 16);
+    const _: () = assert!(size_of::<crate::skel::types::epitaxy_quic_flow>() == 16);
     const _: () = assert!(size_of::<QuicDatagram>() == 1616);
     const _: () = assert!(size_of::<Strict>() == 8);
 
@@ -80,7 +80,7 @@ pub mod abi {
     }
 }
 
-use crate::skel::{ValenceSkel, ValenceSkelBuilder};
+use crate::skel::{EpitaxySkel, EpitaxySkelBuilder};
 use libbpf_rs::skel::{OpenSkel, SkelBuilder};
 use libbpf_rs::{Link, MapCore, MapFlags, query::LinkTypeInfo};
 use std::fs::{self, File};
@@ -106,7 +106,7 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             cgroup: "/host/sys/fs/cgroup".into(),
-            pin_root: "/sys/fs/bpf/valence".into(),
+            pin_root: "/sys/fs/bpf/epitaxy".into(),
             skip_own_cgroup: true,
         }
     }
@@ -199,13 +199,13 @@ pub struct VerifiedInsns {
 }
 
 const PROGRAMS: [&str; 3] = [
-    "valence_skb_ingress",
-    "valence_skb_egress",
-    "valence_sockops",
+    "epitaxy_skb_ingress",
+    "epitaxy_skb_egress",
+    "epitaxy_sockops",
 ];
 
 pub struct Probe {
-    skel: ValenceSkel<'static>,
+    skel: EpitaxySkel<'static>,
     links: Vec<Link>,
     pin_root: PathBuf,
 }
@@ -230,7 +230,7 @@ impl Probe {
         // The skeleton borrows its object storage for its whole life; a probe lives
         // until the process exits.
         let storage = Box::leak(Box::new(MaybeUninit::uninit()));
-        let mut open = ValenceSkelBuilder::default()
+        let mut open = EpitaxySkelBuilder::default()
             .open(storage)
             .ctx(|| "open BPF object".into())?;
         for mut map in open.open_object_mut().maps_mut() {
@@ -264,9 +264,9 @@ impl Probe {
     fn program(&self, name: &str) -> &libbpf_rs::ProgramMut<'static> {
         let progs = &self.skel.progs;
         match name {
-            "valence_skb_ingress" => &progs.valence_skb_ingress,
-            "valence_skb_egress" => &progs.valence_skb_egress,
-            _ => &progs.valence_sockops,
+            "epitaxy_skb_ingress" => &progs.epitaxy_skb_ingress,
+            "epitaxy_skb_egress" => &progs.epitaxy_skb_egress,
+            _ => &progs.epitaxy_sockops,
         }
     }
 
@@ -412,7 +412,7 @@ impl Probe {
         }
         let root = self.pin_root.clone();
         drop(self);
-        remove_dir_if_exists(&root)
+        detach(&root)
     }
 
     /// The pin root of this probe.
@@ -427,6 +427,16 @@ fn not_found_ok(e: libbpf_rs::Error) -> libbpf_rs::Result<()> {
     } else {
         Err(e)
     }
+}
+
+/// Removes the pins of a probe that does not run any more, which detaches its programs. It needs
+/// root and no capability. Other files in `pin_root` stay, because it can be a shared directory.
+pub fn detach(pin_root: &Path) -> Result<()> {
+    for dir in ["links", "maps"] {
+        remove_dir_if_exists(&pin_root.join(dir))?;
+    }
+    let _ = fs::remove_dir(pin_root);
+    Ok(())
 }
 
 pub(crate) fn remove_dir_if_exists(path: &Path) -> Result<()> {

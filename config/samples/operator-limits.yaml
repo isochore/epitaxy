@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: Apache-2.0
+# Limits of the operator that RBAC cannot express, because RBAC knows no name on create and no type
+# of a Secret. Without them, the operator could register an API server for any API group, read the token
+# of each ServiceAccount in epitaxy-system, change the Helm release that a rollback applies, and take the
+# traffic of the whole cluster to an address with the externalIPs of a Service.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: epitaxy-operator
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: ["apiregistration.k8s.io"]
+      apiVersions: ["*"]
+      resources: ["apiservices"]
+      operations: ["CREATE"]
+    - apiGroups: [""]
+      apiVersions: ["v1"]
+      resources: ["secrets", "services"]
+      operations: ["CREATE", "UPDATE"]
+    - apiGroups: ["certificates.k8s.io"]
+      apiVersions: ["*"]
+      resources: ["clustertrustbundles"]
+      operations: ["CREATE", "UPDATE", "DELETE"]
+  matchConditions:
+  - name: operator
+    expression: request.userInfo.username == 'system:serviceaccount:epitaxy-system:epitaxy-operator'
+  validations:
+  - expression: >-
+      request.resource.resource != 'apiservices'
+      || (object.metadata.name == 'v1alpha1.canary.agility.epitaxy.isochore.github.io'
+          && object.spec.group == 'canary.agility.epitaxy.isochore.github.io'
+          && has(object.spec.service) && object.spec.service.namespace == 'epitaxy-system' && object.spec.service.name == 'epitaxy-operator')
+    message: the operator can create only the canary APIService of the serving certificate rotation
+    reason: Forbidden
+  - expression: >-
+      request.resource.resource != 'secrets'
+      || !(object.type in ['kubernetes.io/service-account-token', 'helm.sh/release.v1'])
+    message: the operator cannot write ServiceAccount tokens and Helm releases
+    reason: Forbidden
+  - expression: >-
+      request.resource.resource != 'services'
+      || !has(object.spec.externalIPs)
+      || (oldObject != null && has(oldObject.spec.externalIPs) && object.spec.externalIPs == oldObject.spec.externalIPs)
+    message: the operator cannot set the externalIPs of a Service
+    reason: Forbidden
+  - expression: >-
+      request.resource.resource != 'clustertrustbundles'
+      || request.name.startsWith('epitaxy.isochore.github.io:workload:')
+    message: the operator can write only the ClusterTrustBundles of its own signer
+    reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: epitaxy-operator
+spec:
+  policyName: epitaxy-operator
+  validationActions: ["Deny"]

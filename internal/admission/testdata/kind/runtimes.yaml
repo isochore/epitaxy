@@ -31,7 +31,7 @@ spec:
     spec:
       containers:
       - name: server
-        image: valence-openssl-peer:wt-operator-admission
+        image: epitaxy-openssl-peer:admission-e2e
         imagePullPolicy: Never
 ---
 apiVersion: apps/v1
@@ -71,7 +71,7 @@ spec:
     spec:
       containers:
       - name: server
-        image: valence-tlspeer:wt-operator-admission
+        image: epitaxy-tlspeer:admission-e2e
         imagePullPolicy: Never
         args: ["serve"]
 ---
@@ -83,7 +83,7 @@ metadata:
 spec:
   containers:
   - name: server
-    image: valence-openssl-peer:wt-operator-admission
+    image: epitaxy-openssl-peer:admission-e2e
     imagePullPolicy: Never
 ---
 apiVersion: v1
@@ -111,6 +111,6 @@ metadata:
 spec:
   containers:
   - name: server
-    image: valence-tlspeer:wt-operator-admission
+    image: epitaxy-tlspeer:admission-e2e
     imagePullPolicy: Never
     args: ["serve"]

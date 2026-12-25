@@ -105,13 +105,15 @@ pub struct SyncConfig {
     pub address: String,
     pub server_name: String,
     pub tls: Arc<rustls::ClientConfig>,
-    /// Projected token with audience `valence-operator`.
+    /// Projected token with audience `epitaxy-operator`.
     pub token: TokenFile,
     pub version: String,
 }
 
 const TOKEN_CHECK: Duration = Duration::from_secs(30);
-const MAX_BACKOFF: Duration = Duration::from_secs(30);
+/// The Service also selects the replicas that do not lead, and they refuse the connection. A new
+/// proxy on the node waits for its certificate until the agent finds the leader.
+const MAX_BACKOFF: Duration = Duration::from_secs(5);
 
 /// Keeps one stream to the operator until `shutdown` turns true.
 pub async fn run(agent: Arc<Agent>, cfg: SyncConfig, mut shutdown: watch::Receiver<bool>) {

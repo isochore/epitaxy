@@ -1,9 +1,9 @@
 # Alpha certificates
 
-This guide lets you test three certificate formats that are not standards yet, or that no released TLS library supports.
-All of them make a post-quantum handshake smaller or safer. Use this guide to see their effect, and to prepare your own CA or TLS library.
+This guide lets you test three certificate formats whose use in TLS is still a draft.
+Two of them make a post-quantum handshake smaller, and one signs with two algorithms. Use this guide to see their effect, and to prepare your own CA or TLS library.
 
-> **Use a test cluster only.** The issuer of this guide keeps its keys in memory. Only the test peers of this repository can complete the handshakes. The formats can change with each draft, without compatibility.
+> **Use a test cluster only.** The issuer of this guide keeps its keys in memory. Only the test peers of this repository are tested. For composite certificates, they use private codepoints, so other TLS libraries cannot complete the handshake. The formats can change with each draft, without compatibility.
 
 ## The three features
 
@@ -13,7 +13,7 @@ All of them make a post-quantum handshake smaller or safer. Use this guide to se
 | `TrustAnchorIDs` | The client names the CA certificates that it has. The server leaves these out of the handshake | `draft-ietf-tls-trust-anchor-ids` | 5,570 bytes of certificates and not 11,095, for ML-DSA-65 with one intermediate |
 | `MerkleTreeCertificates` | A short proof of membership in a log replaces the signature of the CA | `draft-ietf-plants-merkle-tree-certs` | 2,167 bytes for a client that knows a recent state of the log, and 4,596 for the others |
 
-All three need pods with `deliveryMode: ValenceCsiEphemeral`. They do not work on Envoy.
+All three need pods with `deliveryMode: EpitaxyCsiEphemeral`. They do not work on Envoy.
 
 ## Requirements
 
@@ -25,7 +25,7 @@ All three need pods with `deliveryMode: ValenceCsiEphemeral`. They do not work o
 
 ```sh
 make reference-peers-images
-kind load docker-image reference-ca:dev reference-peer:dev --name valence-quickstart
+kind load docker-image reference-ca:dev reference-peer:dev --name epitaxy-quickstart
 kubectl apply -f test/reference-peers/deploy/reference-ca.yaml
 kubectl -n reference-ca rollout status deployment/reference-ca --timeout=2m
 ```
@@ -42,11 +42,11 @@ featureGates:
   MerkleTreeCertificates: true
 operator:
   externalIssuers:
-  - {group: reference-ca.valence.io, resources: [referenceclusterissuers]}
+  - {group: reference-ca.epitaxy.isochore.github.io, resources: [referenceclusterissuers]}
 ```
 
 ```sh
-helm upgrade valence charts/valence --namespace valence-system --reuse-values --wait --values alpha-values.yaml
+helm upgrade epitaxy charts/epitaxy --namespace epitaxy-system --reuse-values --wait --values alpha-values.yaml
 ```
 
 A policy that needs a gate which is off stops in `PreFlight` with the reason `FeatureGateDisabled`.
@@ -104,7 +104,7 @@ A client that does not have the trust anchor, or that has no recent state of the
 
 ## Use your own issuer
 
-Valence works with each issuer that implements the `CertificateRequest` contract of cert-manager. For trust anchor identifiers and Merkle tree certificates, it must also:
+Epitaxy works with each issuer that implements the `CertificateRequest` contract of cert-manager. For trust anchor identifiers and Merkle tree certificates, it must also:
 
 - write its trust anchors as PEM to `status.trustBundle` of the issuer object. The operator copies them into the `ClusterTrustBundle` and needs the permission from `operator.externalIssuers`;
 - include a trust anchor identifier in each CA certificate;

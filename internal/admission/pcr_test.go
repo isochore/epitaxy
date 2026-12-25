@@ -28,15 +28,15 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
-	"github.com/isoyuki/valence/internal/admission"
-	"github.com/isoyuki/valence/internal/podcert"
-	"github.com/isoyuki/valence/internal/rollout"
-	"github.com/isoyuki/valence/internal/testenv"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/admission"
+	"github.com/isochore/epitaxy/internal/podcert"
+	"github.com/isochore/epitaxy/internal/rollout"
+	"github.com/isochore/epitaxy/internal/testenv"
 )
 
-// intermediates plays cert-manager for the isCA Certificates of the signer in valence-system.
-func intermediates(ctx context.Context, cas map[string]*testenv.CA) error {
+// intermediates plays cert-manager for the isCA Certificates of the signer in epitaxy-system.
+func intermediates(ctx context.Context) error {
 	list := &unstructured.UnstructuredList{}
 	list.SetAPIVersion("cert-manager.io/v1")
 	list.SetKind("CertificateList")
@@ -48,8 +48,12 @@ func intermediates(ctx context.Context, cas map[string]*testenv.CA) error {
 		issuer, _, _ := unstructured.NestedString(crt.Object, "spec", "issuerRef", "name")
 		alg, _, _ := unstructured.NestedString(crt.Object, "spec", "privateKey", "algorithm")
 		size, _, _ := unstructured.NestedInt64(crt.Object, "spec", "privateKey", "size")
-		ca := cas[issuer]
-		if ca == nil || admin.Get(ctx, client.ObjectKey{Namespace: admission.Namespace, Name: secret}, &corev1.Secret{}) == nil {
+		if admin.Get(ctx, client.ObjectKey{Namespace: admission.Namespace, Name: secret}, &corev1.Secret{}) == nil {
+			continue
+		}
+		// Read after the Secret is gone: a test changes the CA first and then deletes the Secret.
+		ca := issuers.snapshot()[issuer]
+		if ca == nil {
 			continue
 		}
 		var key crypto.Signer
@@ -208,12 +212,15 @@ func testSigner(t *testing.T, op client.Client) {
 		// The chain verifies against the signer-linked ClusterTrustBundle.
 		name := podcert.IntermediateName("classical", &v1alpha1.ExternalIssuerReference{Name: pcrIssuer, Kind: "ClusterIssuer"}, "ECDSA-P256")
 		var ctb certificatesv1.ClusterTrustBundle
-		if err := admin.Get(ctx, client.ObjectKey{Name: "valence.io:workload:" + name}, &ctb); err != nil {
+		if err := admin.Get(ctx, client.ObjectKey{Name: "epitaxy.isochore.github.io:workload:" + appNS + "." + name}, &ctb); err != nil {
 			t.Fatal(err)
 		}
 		roots, inter := x509.NewCertPool(), x509.NewCertPool()
 		if ctb.Spec.SignerName != podcert.SignerName || !roots.AppendCertsFromPEM([]byte(ctb.Spec.TrustBundle)) {
 			t.Fatalf("ClusterTrustBundle %+v", ctb.Spec)
+		}
+		if o := ctb.OwnerReferences; ctb.Labels["epitaxy.isochore.github.io/policy-namespace"] != appNS || len(o) != 1 || o[0].Kind != "Namespace" || o[0].Name != appNS {
+			t.Fatalf("labels %v, owners %+v, want namespace %s", ctb.Labels, o, appNS)
 		}
 		inter.AddCert(chain[1])
 		if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, Intermediates: inter, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}); err != nil {
@@ -259,7 +266,7 @@ func testSigner(t *testing.T, op client.Client) {
 			t.Fatalf("conditions %+v, want Issued", pcr.Status.Conditions)
 		}
 		var ctb certificatesv1.ClusterTrustBundle
-		if err := admin.Get(ctx, client.ObjectKey{Name: "valence.io:workload:" + name}, &ctb); err != nil {
+		if err := admin.Get(ctx, client.ObjectKey{Name: "epitaxy.isochore.github.io:workload:" + appNS + "." + name}, &ctb); err != nil {
 			t.Fatal(err)
 		}
 		for _, ca := range []*testenv.CA{caP, root2} {
@@ -269,7 +276,7 @@ func testSigner(t *testing.T, op client.Client) {
 		}
 	})
 	t.Run("namespaced issuer", func(t *testing.T) {
-		// A namespaced reference would resolve in valence-system, here to the Valence internal CA.
+		// A namespaced reference would resolve in epitaxy-system, here to the Epitaxy internal CA.
 		var p v1alpha1.CryptoMigrationPolicy
 		if err := admin.Get(ctx, client.ObjectKey{Namespace: appNS, Name: "signed"}, &p); err != nil {
 			t.Fatal(err)

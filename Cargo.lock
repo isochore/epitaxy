@@ -377,7 +377,7 @@ name = "cbom"
 version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
- "base64 0.22.1",
+ "base64 0.23.1",
  "clap",
  "cyclonedx-bom",
  "http-body-util",
@@ -403,6 +403,7 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "tonic",
+ "tower",
  "tracing",
  "tracing-subscriber",
  "wire",
@@ -526,7 +527,7 @@ name = "credential-agent"
 version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
- "base64 0.22.1",
+ "base64 0.23.1",
  "clap",
  "envoy-types",
  "http-body-util",
@@ -2065,6 +2066,7 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "tonic",
+ "tower",
  "tracing",
  "tracing-subscriber",
  "wire",
@@ -3436,7 +3438,7 @@ name = "wire"
 version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
- "base64 0.22.1",
+ "base64 0.23.1",
  "registry",
 ]
 

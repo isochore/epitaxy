@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Both probe DaemonSets in a kind cluster with valence-cbom-engine and valence-apiserver:
+# Both probe DaemonSets in a kind cluster with epitaxy-cbom-engine and epitaxy-apiserver:
 # TLS 1.3 servers whose certificates no other tier sees get them into their LiveCBOM only with deep
-# discovery, and no connection counts twice. VALENCE_KEEP_KIND=1 keeps the cluster.
+# discovery, and no connection counts twice. EPITAXY_KEEP_KIND=1 keeps the cluster.
 # `make test-probe-deep-kind` builds the images and sets the variables.
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 : "${cluster:?}" "${PROBE_IMAGE:?}" "${PROBE_PEER_IMAGE:?}" "${CBOM_IMAGE:?}"
 here=crates/probe/test
 export KUBECONFIG=$HOME/.kube/$cluster
-APISERVER_IMAGE=valence-apiserver:$cluster
-PEERS_IMAGE=valence-cbom-peers:$cluster
+APISERVER_IMAGE=epitaxy-apiserver:$cluster
+PEERS_IMAGE=epitaxy-cbom-peers:$cluster
 nginx=docker.io/library/nginx:1.29-trixie
 envoy=docker.io/envoyproxy/envoy:distroless-v1.40.2
 node=$cluster-control-plane
@@ -20,11 +20,11 @@ cleanup() {
 	status=$?
 	if [ $status -ne 0 ]; then
 		kubectl get pods -A -o wide || true
-		for n in valence-probe valence-probe-deep valence-cbom-engine; do
-			kubectl -n valence-system logs -l app.kubernetes.io/name=$n --tail=25 --prefix || true
+		for n in epitaxy-probe epitaxy-probe-deep epitaxy-cbom-engine; do
+			kubectl -n epitaxy-system logs -l app.kubernetes.io/name=$n --tail=25 --prefix || true
 		done
 	fi
-	[ -n "${VALENCE_KEEP_KIND:-}" ] || kind delete cluster --name "$cluster" --kubeconfig "$KUBECONFIG" >/dev/null 2>&1 || true
+	[ -n "${EPITAXY_KEEP_KIND:-}" ] || kind delete cluster --name "$cluster" --kubeconfig "$KUBECONFIG" >/dev/null 2>&1 || true
 	rm -rf "$dir"
 	exit $status
 }
@@ -44,15 +44,15 @@ docker exec "$node" sh -c 'mountpoint -q /sys/fs/bpf || mount -t bpf bpf /sys/fs
 docker cp -q crates/probe/seccomp/. "$node:/var/lib/kubelet/seccomp/"
 
 step "the default probe and TLS 1.3 servers with self-made certificates"
-sed "s|image: IMAGE|image: $PROBE_IMAGE|; s|ENGINE|valence-cbom-engine.valence-system.svc:8443|" $here/probe.yaml | kubectl apply -f - >/dev/null
+sed "s|image: IMAGE|image: $PROBE_IMAGE|; s|ENGINE|epitaxy-cbom-engine.epitaxy-system.svc:8443|" $here/probe.yaml | kubectl apply -f - >/dev/null
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=edge.example.com \
 	-addext basicConstraints=critical,CA:FALSE -keyout "$dir/edge.key" -out "$dir/edge.crt" 2>/dev/null
 sed "s|PEER_IMAGE|$PROBE_PEER_IMAGE|" $here/deep-workloads.yaml >"$dir/workloads.yaml"
 kubectl create namespace shop >/dev/null
 kubectl -n shop create secret tls edge-tls --cert "$dir/edge.crt" --key "$dir/edge.key" >/dev/null
 kubectl apply -f "$dir/workloads.yaml" >/dev/null 2>&1
-kubectl -n valence-system rollout status daemonset/valence-probe --timeout=180s >/dev/null
-for d in valence-e2e/registry valence-system/valence-apiserver shop/web shop/edge shop/counted shop/caller; do
+kubectl -n epitaxy-system rollout status daemonset/epitaxy-probe --timeout=180s >/dev/null
+for d in epitaxy-e2e/registry epitaxy-system/epitaxy-apiserver shop/web shop/edge shop/counted shop/caller; do
 	kubectl -n "${d%/*}" rollout status "deployment/${d#*/}" --timeout=180s >/dev/null
 done
 
@@ -61,7 +61,7 @@ bom() { kubectl -n shop get livecbom "deployment-$1" -o json; }
 certificates() {
 	bom "$1" | jq -r '.bom.components[] | select(.cryptoProperties.assetType == "certificate") |
 		(.properties | map({(.name): .value}) | add) as $p |
-		[$p["valence:certificate:source"], ($p["valence:certificate:role"] // "own"), .name,
+		[$p["epitaxy:certificate:source"], ($p["epitaxy:certificate:role"] // "own"), .name,
 		 .cryptoProperties.certificateProperties.fingerprint.content[0:16]] | join(" ")' | sort
 }
 tls13() { bom "$1" | jq -e '(.status.conditions[] | select(.type == "Verified") | .status == "True") and any(.bom.components[]; .name == "TLSv1.3")'; }
@@ -76,8 +76,8 @@ echo "the default probe alone shows the TLS 1.3 posture of web, edge and caller,
 
 step "deep discovery beside it"
 sed "s|image: IMAGE|image: $PROBE_IMAGE|" $here/deep.yaml | kubectl apply -f - >/dev/null
-kubectl -n valence-system rollout status daemonset/valence-probe-deep --timeout=180s >/dev/null
-pod=$(kubectl -n valence-system get pods -l app.kubernetes.io/name=valence-probe-deep -o jsonpath='{.items[0].metadata.name}')
+kubectl -n epitaxy-system rollout status daemonset/epitaxy-probe-deep --timeout=180s >/dev/null
+pod=$(kubectl -n epitaxy-system get pods -l app.kubernetes.io/name=epitaxy-probe-deep -o jsonpath='{.items[0].metadata.name}')
 cid=$(docker exec "$node" crictl ps -q --label "io.kubernetes.pod.name=$pod")
 pid=$(docker exec "$node" crictl inspect "$cid" | jq .info.pid)
 docker exec "$node" cat "/proc/$pid/status" >"$dir/status"
@@ -116,21 +116,21 @@ wait_for 60 "25 handshakes in the summary of counted" count 25
 wait_for 60 "the certificate of counted" has counted "uprobe own edge.example.com $edge"
 sleep 20 # one more report of deep discovery
 count 25 >/dev/null
-kubectl get --raw "/api/v1/namespaces/valence-system/pods/$pod:9090/proxy/metrics" >"$dir/metrics"
-if grep -q '^valence_tls_handshakes_total' "$dir/metrics"; then
+kubectl get --raw "/api/v1/namespaces/epitaxy-system/pods/$pod:9090/proxy/metrics" >"$dir/metrics"
+if grep -q '^epitaxy_tls_handshakes_total' "$dir/metrics"; then
 	echo "deep discovery counts handshakes" >&2
 	exit 1
 fi
-grep -E '^valence_probe_(tls_libraries|discovered_certificates|certificate_files|dropped)' "$dir/metrics"
+grep -E '^epitaxy_probe_(tls_libraries|discovered_certificates|certificate_files|dropped)' "$dir/metrics"
 # The exporter gives the labels in any order.
-grep '^valence_probe_tls_libraries{' "$dir/metrics" | grep 'library="boringssl"' | grep 'state="not_instrumentable"' | grep -q ' [1-9]'
-if grep '^valence_probe_tls_libraries{' "$dir/metrics" | grep 'state="failed"' | grep ' [1-9]'; then
+grep '^epitaxy_probe_tls_libraries{' "$dir/metrics" | grep 'library="boringssl"' | grep 'state="not_instrumentable"' | grep -q ' [1-9]'
+if grep '^epitaxy_probe_tls_libraries{' "$dir/metrics" | grep 'state="failed"' | grep ' [1-9]'; then
 	echo "a uprobe did not attach" >&2
 	exit 1
 fi
 echo "25 handshakes stay 25 with both DaemonSets, and the kernel guard result stays"
 
-kubectl -n valence-system logs "$pod" >"$dir/deep.log"
+kubectl -n epitaxy-system logs "$pod" >"$dir/deep.log"
 if grep -qE 'PRIVATE KEY|eyJ' "$dir/deep.log"; then
 	echo "a key or a token is in the log" >&2
 	exit 1

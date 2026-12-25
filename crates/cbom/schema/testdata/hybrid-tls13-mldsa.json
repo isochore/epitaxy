@@ -100,18 +100,18 @@
       "name": "X25519MLKEM768",
       "properties": [
         {
-          "name": "valence:hybrid:secretOrder",
+          "name": "epitaxy:hybrid:secretOrder",
           "value": "ML-KEM-768,X25519"
         },
         {
-          "name": "valence:tls:namedGroup",
+          "name": "epitaxy:tls:namedGroup",
           "value": "0x11EC"
         }
       ],
       "type": "cryptographic-asset"
     },
     {
-      "bom-ref": "certificate/22ed8dd161e10650",
+      "bom-ref": "certificate/21b5a4bbc58826d6",
       "cryptoProperties": {
         "assetType": "certificate",
         "certificateProperties": {
@@ -128,9 +128,9 @@
           "certificateFormat": "X.509",
           "fingerprint": {
             "alg": "SHA-256",
-            "content": "22ed8dd161e10650b09bb096cf00bfdcdc87d868522042e608540b9cbc1c852f"
+            "content": "21b5a4bbc58826d6226bd3a0667cb47f665c7c51dcdbcb618431669e89d51fbd"
           },
-          "issuerName": "CN=Valence test root,O=Valence test",
+          "issuerName": "CN=Epitaxy test root,O=Epitaxy test",
           "notValidAfter": "2036-01-01T00:00:00Z",
           "notValidBefore": "2026-01-01T00:00:00Z",
           "relatedCryptographicAssets": [
@@ -143,21 +143,21 @@
               "type": "publicKeyAlgorithm"
             }
           ],
-          "serialNumber": "1043b45dc01e5bd4",
-          "subjectName": "CN=Valence test root,O=Valence test"
+          "serialNumber": "02c0d5b8ffb2172e",
+          "subjectName": "CN=Epitaxy test root,O=Epitaxy test"
         }
       },
-      "name": "Valence test root",
+      "name": "Epitaxy test root",
       "properties": [
         {
-          "name": "valence:certificate:source",
+          "name": "epitaxy:certificate:source",
           "value": "issued"
         }
       ],
       "type": "cryptographic-asset"
     },
     {
-      "bom-ref": "certificate/d64f05a5e41b5965",
+      "bom-ref": "certificate/c60b1d25fa448e29",
       "cryptoProperties": {
         "assetType": "certificate",
         "certificateProperties": {
@@ -168,15 +168,15 @@
             },
             {
               "commonExtensionName": "subjectAlternativeName",
-              "commonExtensionValue": "DNS:server.valence.test"
+              "commonExtensionValue": "DNS:server.epitaxy.test"
             }
           ],
           "certificateFormat": "X.509",
           "fingerprint": {
             "alg": "SHA-256",
-            "content": "d64f05a5e41b59656decd84210783a07cac9ad1d8afbd4e8dca44b7744e9ee01"
+            "content": "c60b1d25fa448e296f655f1239da5e93742ad012d9136204d9c8759bd9215f27"
           },
-          "issuerName": "CN=Valence test root,O=Valence test",
+          "issuerName": "CN=Epitaxy test root,O=Epitaxy test",
           "notValidAfter": "2036-01-01T00:00:00Z",
           "notValidBefore": "2026-01-01T00:00:00Z",
           "relatedCryptographicAssets": [
@@ -189,14 +189,14 @@
               "type": "publicKeyAlgorithm"
             }
           ],
-          "serialNumber": "296be6c1914747ec",
-          "subjectName": "CN=server.valence.test,O=Valence test"
+          "serialNumber": "3178e1b0e6e8928d",
+          "subjectName": "CN=server.epitaxy.test,O=Epitaxy test"
         }
       },
-      "name": "server.valence.test",
+      "name": "server.epitaxy.test",
       "properties": [
         {
-          "name": "valence:certificate:source",
+          "name": "epitaxy:certificate:source",
           "value": "issued"
         }
       ],
@@ -231,7 +231,7 @@
               "type": "algorithm"
             },
             {
-              "ref": "certificate/d64f05a5e41b5965",
+              "ref": "certificate/c60b1d25fa448e29",
               "type": "certificate"
             }
           ],
@@ -242,35 +242,35 @@
       "name": "TLSv1.3",
       "properties": [
         {
-          "name": "valence:edge:peer",
+          "name": "epitaxy:edge:peer",
           "value": "spiffe://cluster.local/ns/payments-prod/sa/checkout"
         },
         {
-          "name": "valence:fips:mode",
+          "name": "epitaxy:fips:mode",
           "value": "Standard"
         },
         {
-          "name": "valence:ratchet:kemLevel",
+          "name": "epitaxy:ratchet:kemLevel",
           "value": "3"
         },
         {
-          "name": "valence:ratchet:signatureLevel",
+          "name": "epitaxy:ratchet:signatureLevel",
           "value": "3"
         },
         {
-          "name": "valence:ratchet:tlsVersion",
+          "name": "epitaxy:ratchet:tlsVersion",
           "value": "0x0304"
         },
         {
-          "name": "valence:role",
+          "name": "epitaxy:role",
           "value": "server"
         },
         {
-          "name": "valence:tls:namedGroup",
+          "name": "epitaxy:tls:namedGroup",
           "value": "0x11EC"
         },
         {
-          "name": "valence:tunnel",
+          "name": "epitaxy:tunnel",
           "value": "none"
         }
       ],
@@ -289,19 +289,19 @@
       "dependsOn": [
         "algorithm/ml-dsa-65"
       ],
-      "ref": "certificate/22ed8dd161e10650"
+      "ref": "certificate/21b5a4bbc58826d6"
     },
     {
       "dependsOn": [
         "algorithm/ml-dsa-65"
       ],
-      "ref": "certificate/d64f05a5e41b5965"
+      "ref": "certificate/c60b1d25fa448e29"
     },
     {
       "dependsOn": [
         "algorithm/aes-128-gcm",
         "algorithm/x25519mlkem768",
-        "certificate/d64f05a5e41b5965"
+        "certificate/c60b1d25fa448e29"
       ],
       "ref": "protocol/payments-api/1"
     },
@@ -319,12 +319,12 @@
       "name": "payments-api",
       "properties": [
         {
-          "name": "valence:workload:kind",
+          "name": "epitaxy:workload:kind",
           "value": "Deployment"
         },
         {
-          "name": "valence:posture:digest",
-          "value": "sha256:5d49f54d1bfb00a4895b2c9d6a87467c275efc4469d9b19ce5da9d66b0bcf225"
+          "name": "epitaxy:posture:digest",
+          "value": "sha256:849078d23f375dc9d252b03b059b81c4ee500b6989e452f951ec80e3fea3654b"
         }
       ],
       "type": "application"

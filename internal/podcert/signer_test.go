@@ -11,8 +11,8 @@ import (
 	"crypto/rand"
 	"testing"
 
-	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
-	"github.com/isoyuki/valence/internal/featuregate"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/featuregate"
 )
 
 // TestSlot covers the key type rules, also the ML-DSA ones that Kubernetes

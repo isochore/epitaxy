@@ -16,38 +16,40 @@ use cbom::{k8s, parse_duration};
 use clap::Parser;
 use proto::channel::{self, Authenticator, BoxError};
 use tokio::sync::watch;
+use tokio::task::JoinSet;
 use tokio_stream::wrappers::TcpListenerStream;
 use tonic::transport::Server;
 
-/// CycloneDX 1.7 live CBOM engine of Valence: telemetry ingest, posture model, signed OCI
+/// CycloneDX 1.7 live CBOM engine of Epitaxy: telemetry ingest, posture model, signed OCI
 /// publication, WorkloadCryptoSummary status and the cohort feed.
 #[derive(Parser)]
-#[command(name = "valence-cbom-engine", version)]
+#[command(name = "epitaxy-cbom-engine", version)]
 struct Args {
     /// Namespace of the engine, its Lease and its Secrets.
-    #[arg(long, env = "POD_NAMESPACE", default_value = "valence-system")]
+    #[arg(long, env = "POD_NAMESPACE", default_value = "epitaxy-system")]
     namespace: String,
     /// Holder identity in the Lease.
     #[arg(long, env = "POD_NAME")]
     pod_name: String,
     /// Name of the leader election Lease.
-    #[arg(long, default_value = "valence-cbom-engine")]
+    #[arg(long, default_value = "epitaxy-cbom-engine")]
     lease_name: String,
     /// Path component of the OCI repositories: `<oci-repository>/<cluster>/<namespace>/<kind>-<name>`.
     #[arg(long, default_value = "default")]
     cluster_name: String,
-    /// `host[:port]/path` of the CBOM repositories.
-    #[arg(long)]
+    /// `host[:port]/path` of the CBOM repositories. Empty: the engine publishes no documents, and
+    /// a new leader knows only the WorkloadCryptoSummary status.
+    #[arg(long, default_value = "")]
     oci_repository: String,
     /// PEM CA certificates of the registry, in addition to the system roots.
     #[arg(long)]
     registry_ca_file: Option<PathBuf>,
     /// Secret with the CBOM signing key in `key.pem`: ECDSA P-256, or ML-DSA in PKCS#8. cosign
-    /// 3.1.7 verifies only ECDSA; valence-apiserver verifies both.
-    #[arg(long, default_value = "valence-cbom-signing")]
+    /// 3.1.7 verifies only ECDSA; epitaxy-apiserver verifies both.
+    #[arg(long, default_value = "epitaxy-cbom-signing")]
     signing_secret: String,
     /// Secret of type kubernetes.io/dockerconfigjson with the registry push credentials.
-    #[arg(long, default_value = "valence-cbom-registry")]
+    #[arg(long, default_value = "epitaxy-cbom-registry")]
     registry_secret: String,
     /// Publish a changed posture after it is stable for this time.
     #[arg(long, default_value = "60s", value_parser = parse_duration)]
@@ -64,10 +66,15 @@ struct Args {
     /// Time span that the WorkloadCryptoSummary observations cover.
     #[arg(long, default_value = "10m", value_parser = parse_duration)]
     summary_window: Duration,
+    /// How long a caller without a hybrid offer counts after its last connection. A policy with mode
+    /// ProxyReject or SocketReset waits for this time without such a caller.
+    #[arg(long, default_value = "24h", value_parser = parse_duration)]
+    evidence_period: Duration,
     /// Maximum WorkloadCryptoSummary writes per second.
     #[arg(long, default_value_t = 10)]
     summary_qps: u32,
-    /// How often the engine looks for optional APIs (cert-manager, Cilium) that are not served yet.
+    /// How often the engine looks for optional APIs (policies, cert-manager, Cilium) that are not
+    /// served yet.
     #[arg(long, default_value = "30s", value_parser = parse_duration)]
     api_discovery_interval: Duration,
     /// Maximum number of workloads in the model.
@@ -82,17 +89,20 @@ struct Args {
     /// SPIFFE trust domain of pod identities.
     #[arg(long, default_value = "cluster.local")]
     trust_domain: String,
+    /// Namespace of the Envoy Gateway controller and its proxies.
+    #[arg(long, default_value = "envoy-gateway-system")]
+    envoy_gateway_namespace: String,
     /// The engine's own projected token, for its `alg` header.
     #[arg(
         long,
         default_value = "/var/run/secrets/kubernetes.io/serviceaccount/token"
     )]
     token_file: PathBuf,
-    /// `<namespace>/<name>` of the ServiceAccount of valence-probe, which may send telemetry.
-    #[arg(long, default_value = "valence-system/valence-probe")]
+    /// `<namespace>/<name>` of the ServiceAccount of epitaxy-probe, which may send telemetry.
+    #[arg(long, default_value = "epitaxy-system/epitaxy-probe")]
     probe_service_account: String,
-    /// `<namespace>/<name>` of the ServiceAccount of valence-operator, which may read the cohort feed.
-    #[arg(long, default_value = "valence-system/valence-operator")]
+    /// `<namespace>/<name>` of the ServiceAccount of epitaxy-operator, which may read the cohort feed.
+    #[arg(long, default_value = "epitaxy-system/epitaxy-operator")]
     operator_service_account: String,
     /// Address of the gRPC server for telemetry and the cohort feed.
     #[arg(long, default_value = "0.0.0.0:8443")]
@@ -103,14 +113,14 @@ struct Args {
     /// Address of `/metrics`, `/healthz` and `/readyz`.
     #[arg(long, default_value = "0.0.0.0:9090")]
     metrics_address: SocketAddr,
-    /// Serving certificate of ports 8443 and 4317 from the Valence internal CA.
-    #[arg(long, default_value = "/etc/valence/tls/tls.crt")]
+    /// Serving certificate of ports 8443 and 4317 from the Epitaxy internal CA.
+    #[arg(long, default_value = "/etc/epitaxy/tls/tls.crt")]
     tls_cert_file: PathBuf,
     /// Key of the serving certificate.
-    #[arg(long, default_value = "/etc/valence/tls/tls.key")]
+    #[arg(long, default_value = "/etc/epitaxy/tls/tls.key")]
     tls_key_file: PathBuf,
     /// The internal CA, which issues the Envoy telemetry client certificates.
-    #[arg(long, default_value = "/etc/valence/ca/ca.crt")]
+    #[arg(long, default_value = "/etc/epitaxy/ca/ca.crt")]
     ca_file: PathBuf,
 }
 
@@ -126,7 +136,7 @@ async fn main() -> ExitCode {
     match run(Args::parse()).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            tracing::error!(error = %e, "valence-cbom-engine failed");
+            tracing::error!(error = %e, "epitaxy-cbom-engine failed");
             ExitCode::FAILURE
         }
     }
@@ -137,6 +147,18 @@ fn account(s: &str, flag: &str) -> Result<(String, String), BoxError> {
         .split_once('/')
         .ok_or_else(|| format!("{flag} is not <namespace>/<name>"))?;
     Ok((ns.to_owned(), sa.to_owned()))
+}
+
+/// Waits until a background task ends. None ends before the shutdown, so its end is a failure:
+/// the process must stop, because the engine would keep the Lease without this function.
+async fn ended(tasks: &mut JoinSet<()>) -> BoxError {
+    format!("a background task stopped: {:?}", tasks.join_next().await).into()
+}
+
+/// Runs `work`, which can end early, as a task that ends only at the shutdown.
+async fn until_shutdown(work: impl Future<Output = ()>, mut shutdown: watch::Receiver<bool>) {
+    work.await;
+    let _ = shutdown.wait_for(|s| *s).await;
 }
 
 async fn run(a: Args) -> Result<(), BoxError> {
@@ -163,15 +185,19 @@ async fn run(a: Args) -> Result<(), BoxError> {
         max_edges: a.max_edges,
         edge_ttl: secs(a.edge_ttl),
         window: secs(a.summary_window),
+        evidence_period: secs(a.evidence_period),
         ..Limits::default()
     };
-    let engine = Engine::new(cfg, Model::new(limits, &a.trust_domain));
+    let mut model = Model::new(limits, &a.trust_domain);
+    model.cluster.envoy_gateway_namespace = a.envoy_gateway_namespace.clone();
+    let engine = Engine::new(cfg, model);
     let (shutdown_tx, shutdown) = watch::channel(false);
     let stopped = |mut rx: watch::Receiver<bool>| async move {
         let _ = rx.wait_for(|s| *s).await;
     };
     let (ready_tx, ready) = watch::channel(false);
-    tokio::spawn(metrics::serve(
+    let mut tasks = JoinSet::new();
+    tasks.spawn(metrics::serve(
         tokio::net::TcpListener::bind(a.metrics_address).await?,
         metrics.clone(),
         ready,
@@ -183,20 +209,23 @@ async fn run(a: Args) -> Result<(), BoxError> {
     // A follower is Ready, so rollouts and disruption budgets work, but it does not listen.
     // A client that reaches it gets a refused connection and tries again.
     ready_tx.send_replace(true);
-    tracing::info!(identity = %a.pod_name, "valence-cbom-engine waits for the Lease");
-    tokio::select! {
-        _ = elector.acquire() => {}
+    tracing::info!(identity = %a.pod_name, "epitaxy-cbom-engine waits for the Lease");
+    let previous = tokio::select! {
+        t = elector.acquire() => t,
         _ = term.recv() => return Ok(()),
         _ = tokio::signal::ctrl_c() => return Ok(()),
-    }
-    tracing::info!(identity = %a.pod_name, "valence-cbom-engine is the leader");
+        e = ended(&mut tasks) => return Err(e),
+    };
+    tracing::info!(identity = %a.pod_name, "epitaxy-cbom-engine is the leader");
 
-    let mut tasks = tokio::task::JoinSet::new();
     let e = &engine;
     tasks.spawn(k8s::pods(e.clone(), kube.clone(), shutdown.clone()));
-    tasks.spawn(k8s::policies(e.clone(), kube.clone(), shutdown.clone()));
-    tasks.spawn(k8s::sunset_rules(e.clone(), kube.clone(), shutdown.clone()));
     tasks.spawn(k8s::namespaces(e.clone(), kube.clone(), shutdown.clone()));
+    tasks.spawn(k8s::service_cidrs(
+        e.clone(),
+        kube.clone(),
+        shutdown.clone(),
+    ));
     tasks.spawn(k8s::webhooks(e.clone(), kube.clone(), shutdown.clone()));
     tasks.spawn(k8s::tokens(
         e.clone(),
@@ -216,20 +245,21 @@ async fn run(a: Args) -> Result<(), BoxError> {
         while !lock(&engine.model).cluster.synced {
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
-        engine.hydrate(&kube).await
+        engine.hydrate(&kube, previous).await
     };
     // The restore of a large cluster takes longer than the lease duration.
     let mut held = std::pin::pin!(elector.hold());
     tokio::select! {
         r = hydrated => r?,
         _ = &mut held => return Err("lost the Lease".into()),
+        e = ended(&mut tasks) => return Err(e),
         _ = term.recv() => {
             elector.release().await;
             return Ok(());
         }
     }
     engine.lead();
-    let mut servers = tokio::task::JoinSet::new();
+    let mut servers = JoinSet::new();
     let auth = Authenticator::new(kube.clone(), grpc::AUDIENCE);
     let tls = Arc::new(channel::server_config(&a.tls_cert_file, &a.tls_key_file)?);
     let incoming = channel::tls_incoming(
@@ -273,16 +303,20 @@ async fn run(a: Args) -> Result<(), BoxError> {
             )
             .serve_with_incoming_shutdown(incoming, stopped(shutdown.clone())),
     );
-    tasks.spawn(engine.clone().run_restore(kube.clone(), shutdown.clone()));
+    let restore = engine.clone().run_restore(kube.clone(), shutdown.clone());
+    tasks.spawn(until_shutdown(restore, shutdown.clone()));
     tasks.spawn(engine.clone().run_slices(shutdown.clone()));
-    tasks.spawn(engine.clone().run_publisher(kube.clone(), shutdown.clone()));
-    let writer = tokio::spawn(engine.clone().run_writer(kube.clone(), shutdown.clone()));
+    let publisher = engine.clone().run_publisher(kube.clone(), shutdown.clone());
+    tasks.spawn(until_shutdown(publisher, shutdown.clone()));
+    let mut writer = tokio::spawn(engine.clone().run_writer(kube.clone(), shutdown.clone()));
 
     let lost = tokio::select! {
         _ = held => true,
         _ = term.recv() => false,
         _ = tokio::signal::ctrl_c() => false,
         r = servers.join_next() => return Err(format!("a server stopped: {r:?}").into()),
+        e = ended(&mut tasks) => return Err(e),
+        r = &mut writer => return Err(format!("the summary writer stopped: {r:?}").into()),
     };
     ready_tx.send_replace(false);
     engine.leading.store(false, Ordering::Release);
@@ -302,4 +336,27 @@ async fn run(a: Args) -> Result<(), BoxError> {
     .await;
     metrics.shutdown();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_background_task_that_ends_or_panics_is_a_failure() {
+        let (stop, shutdown) = watch::channel(false);
+        let mut tasks = JoinSet::new();
+        tasks.spawn(until_shutdown(async {}, shutdown.clone()));
+        let hour = Duration::from_secs(3600);
+        let early = tokio::time::timeout(hour, ended(&mut tasks)).await;
+        assert!(early.is_err(), "finished work is not a failure");
+        tasks.spawn(until_shutdown(async { panic!("dead") }, shutdown));
+        let e = tokio::time::timeout(hour, ended(&mut tasks)).await.unwrap();
+        assert!(e.to_string().contains("dead"), "{e}");
+        tasks.spawn(async {});
+        let e = tokio::time::timeout(hour, ended(&mut tasks)).await;
+        assert!(e.is_ok());
+        stop.send_replace(true);
+        assert!(tasks.join_next().await.unwrap().is_ok());
+    }
 }

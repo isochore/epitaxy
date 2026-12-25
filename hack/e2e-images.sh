@@ -15,8 +15,8 @@ digest() {
 }
 {
 	echo "image: {registry: $registry}"
-	for c in operator:valence-operator apiserver:valence-apiserver engine:valence-cbom-engine agent:valence-credential-agent probe:valence-probe; do
+	for c in operator:epitaxy-operator apiserver:epitaxy-apiserver engine:epitaxy-cbom-engine agent:epitaxy-credential-agent probe:epitaxy-probe; do
 		echo "${c%%:*}: {digest: $(digest "${c#*:}")}"
 	done
 } >bin/e2e-images.yaml
-echo "$registry/valence-e2e-peer@$(digest valence-e2e-peer)" >bin/e2e-peer-image
+echo "$registry/epitaxy-e2e-peer@$(digest epitaxy-e2e-peer)" >bin/e2e-peer-image

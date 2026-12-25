@@ -34,9 +34,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
-	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
-	"github.com/isoyuki/valence/internal/composite"
-	agilityv1 "github.com/isoyuki/valence/proto/valence/agility/v1"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/composite"
+	agilityv1 "github.com/isochore/epitaxy/proto/epitaxy/agility/v1"
 )
 
 const (
@@ -45,9 +45,9 @@ const (
 	certDuration  = "24h"
 	issueTimeout  = 5 * time.Minute
 	podUIDIndex   = "metadata.uid"
-	annotationPod = "valence.io/pod-uid"
-	annotationSlt = "valence.io/slot"
-	annotationPol = "valence.io/policy"
+	annotationPod = "epitaxy.isochore.github.io/pod-uid"
+	annotationSlt = "epitaxy.isochore.github.io/slot"
+	annotationPol = "epitaxy.isochore.github.io/policy"
 )
 
 // CertificateRequestGVK is the cert-manager CertificateRequest kind.
@@ -61,7 +61,7 @@ func IndexPodsByUID(ctx context.Context, i client.FieldIndexer) error {
 }
 
 // SystemNamespace holds the internal CA issuer and the telemetry client CertificateRequests.
-const SystemNamespace = "valence-system"
+const SystemNamespace = "epitaxy-system"
 
 // Broker validates IssueRequest messages and brokers them to cert-manager.
 type Broker struct {
@@ -70,7 +70,9 @@ type Broker struct {
 	TrustDomain   string
 	ClusterDomain string
 	Protected     []string
-	// InternalCA is the cert-manager issuer of the Valence internal CA in valence-system.
+	// EnvoyGatewayNamespace is where the controller of Envoy Gateway runs the proxies of all Gateways.
+	EnvoyGatewayNamespace string
+	// InternalCA is the cert-manager issuer of the Epitaxy internal CA in epitaxy-system.
 	InternalCA *v1alpha1.ExternalIssuerReference
 }
 
@@ -168,7 +170,9 @@ func (b *Broker) issue(ctx context.Context, node string, req *agilityv1.IssueReq
 		return fmt.Errorf("pod %s is selected by policy %s/%s, not %s/%s", req.GetPodUid(), policy.Namespace, policy.Name, req.GetPolicyNamespace(), req.GetPolicyName())
 	}
 	mode := policy.Spec.CredentialBindings.DeliveryMode
-	if mode != "EnvoySds" && mode != "ValenceCsiEphemeral" {
+	// A proxy that keeps its own certificate needs only the one for its access log.
+	logOnly := mode == "ExistingCertificate" && telemetry && policy.Spec.RolloutStrategy.ExecutionMode == "DownstreamListenerWeighted"
+	if mode != "EnvoySds" && mode != "EpitaxyCsiEphemeral" && !logOnly {
 		return fmt.Errorf("policy delivery mode %s does not broker certificates", mode)
 	}
 	want, err := b.Identities(ctx, policy, pod)
@@ -176,13 +180,13 @@ func (b *Broker) issue(ctx context.Context, node string, req *agilityv1.IssueReq
 		return err
 	}
 	// The CertificateRequest lives where its issuer can sign: the pod namespace,
-	// the policy namespace for Envoy pods of a Gateway, and valence-system for
+	// the policy namespace for Envoy pods of a Gateway, and epitaxy-system for
 	// the telemetry client certificate of the internal CA.
 	namespace, issuer := pod.Namespace, (*v1alpha1.ExternalIssuerReference)(nil)
 	switch {
 	case telemetry:
-		if mode != "EnvoySds" || b.InternalCA == nil {
-			return errors.New("only EnvoySds pods get a telemetry client certificate, from the internal CA issuer")
+		if (mode != "EnvoySds" && !logOnly) || b.InternalCA == nil {
+			return errors.New("only Envoy pods get a telemetry client certificate, from the internal CA issuer")
 		}
 		want.DNS, namespace, issuer = nil, SystemNamespace, b.InternalCA
 	default:
@@ -235,7 +239,7 @@ func (b *Broker) policyOf(ctx context.Context, pod *corev1.Pod) (*v1alpha1.Crypt
 	}
 	var found []*v1alpha1.CryptoMigrationPolicy
 	for i := range list.Items {
-		if Selects(&list.Items[i], pod) {
+		if Selects(&list.Items[i], pod, b.EnvoyGatewayNamespace) {
 			found = append(found, &list.Items[i])
 		}
 	}
@@ -245,18 +249,28 @@ func (b *Broker) policyOf(ctx context.Context, pod *corev1.Pod) (*v1alpha1.Crypt
 	return found[0], nil
 }
 
-// Selects reports whether the status.targetPodSelector of policy p matches pod.
-// The selector applies in the policy namespace, except for
-// DownstreamListenerWeighted, whose Envoy pods run where Envoy Gateway puts them.
-func Selects(p *v1alpha1.CryptoMigrationPolicy, pod *corev1.Pod) bool {
-	if p.DeletionTimestamp != nil || p.Status.TargetPodSelector == nil {
+// Selects reports whether the status.targetPodSelector of policy p selects pod.
+func Selects(p *v1alpha1.CryptoMigrationPolicy, pod *corev1.Pod, envoyGatewayNamespace string) bool {
+	return p.DeletionTimestamp == nil && p.Status.TargetPodSelector != nil && Matches(p, p.Status.TargetPodSelector, pod, envoyGatewayNamespace)
+}
+
+// Matches is the rule for every pod that policy p selects with ls. Labels do not prove who made a
+// pod, so the pod must run in the policy namespace. For DownstreamListenerWeighted it can also run
+// in envoyGatewayNamespace, where Envoy Gateway makes the proxies of all Gateways.
+func Matches(p *v1alpha1.CryptoMigrationPolicy, ls *metav1.LabelSelector, pod *corev1.Pod, envoyGatewayNamespace string) bool {
+	inGateway := p.Spec.RolloutStrategy.ExecutionMode == "DownstreamListenerWeighted" && pod.Namespace == envoyGatewayNamespace
+	if IsMirror(pod) || (pod.Namespace != p.Namespace && !inGateway) {
 		return false
 	}
-	if p.Spec.RolloutStrategy.ExecutionMode != "DownstreamListenerWeighted" && p.Namespace != pod.Namespace {
-		return false
-	}
-	sel, err := metav1.LabelSelectorAsSelector(p.Status.TargetPodSelector)
+	sel, err := metav1.LabelSelectorAsSelector(ls)
 	return err == nil && !sel.Empty() && sel.Matches(labels.Set(pod.Labels))
+}
+
+// IsMirror reports whether pod is the API object of a static pod. A kubelet can create one in every
+// namespace with every label, and can create no other pod. Nobody can remove the annotation later.
+func IsMirror(pod *corev1.Pod) bool {
+	_, ok := pod.Annotations[corev1.MirrorPodAnnotationKey]
+	return ok
 }
 
 // Identities returns the URI and DNS names that a certificate of pod must carry.
@@ -281,8 +295,8 @@ func (b *Broker) Identities(ctx context.Context, p *v1alpha1.CryptoMigrationPoli
 			// During a weighted rollout the operator narrows the Service to the baseline pods. The
 			// gateway still verifies the name of that Service on the canary pods.
 			sel := maps.Clone(s.Spec.Selector)
-			if sel["valence.io/cohort"] == "baseline" {
-				delete(sel, "valence.io/cohort")
+			if sel["epitaxy.isochore.github.io/cohort"] == "baseline" {
+				delete(sel, "epitaxy.isochore.github.io/cohort")
 			}
 			if len(sel) > 0 && labels.SelectorFromSet(sel).Matches(labels.Set(pod.Labels)) {
 				id.DNS = append(id.DNS, s.Name+"."+s.Namespace+".svc", s.Name+"."+s.Namespace+".svc."+b.ClusterDomain)
@@ -437,7 +451,7 @@ func annotationSlot(s agilityv1.CredentialSlot) string {
 	return "classical"
 }
 
-// IssuerRefObject is the cert-manager issuerRef of a Valence issuer reference.
+// IssuerRefObject is the cert-manager issuerRef of an Epitaxy issuer reference.
 func IssuerRefObject(ref *v1alpha1.ExternalIssuerReference) map[string]any {
 	kind, group := ref.Kind, ref.Group
 	if kind == "" {
@@ -453,7 +467,7 @@ func certificateRequest(namespace string, pod *corev1.Pod, p *v1alpha1.CryptoMig
 	h := sha256.New()
 	_, _ = fmt.Fprintf(h, "%s\x00%s\x00", pod.UID, annotationSlot(req.GetSlot()))
 	h.Write(csr.Raw)
-	name := "valence-" + hex.EncodeToString(h.Sum(nil))[:24]
+	name := "epitaxy-" + hex.EncodeToString(h.Sum(nil))[:24]
 	csrPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csr.Raw})
 	u := &unstructured.Unstructured{Object: map[string]any{
 		"spec": map[string]any{

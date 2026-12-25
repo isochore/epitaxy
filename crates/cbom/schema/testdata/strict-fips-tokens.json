@@ -117,11 +117,11 @@
       "name": "SecP384r1MLKEM1024",
       "properties": [
         {
-          "name": "valence:hybrid:secretOrder",
+          "name": "epitaxy:hybrid:secretOrder",
           "value": "ECDH-P384,ML-KEM-1024"
         },
         {
-          "name": "valence:tls:namedGroup",
+          "name": "epitaxy:tls:namedGroup",
           "value": "0x11ED"
         }
       ],
@@ -160,23 +160,23 @@
       "name": "TLSv1.3",
       "properties": [
         {
-          "name": "valence:fips:mode",
+          "name": "epitaxy:fips:mode",
           "value": "StrictSp80056C"
         },
         {
-          "name": "valence:fips:pqStrengthClaimed",
+          "name": "epitaxy:fips:pqStrengthClaimed",
           "value": "false"
         },
         {
-          "name": "valence:role",
+          "name": "epitaxy:role",
           "value": "server"
         },
         {
-          "name": "valence:tls:namedGroup",
+          "name": "epitaxy:tls:namedGroup",
           "value": "0x11ED"
         },
         {
-          "name": "valence:tunnel",
+          "name": "epitaxy:tunnel",
           "value": "none"
         }
       ],
@@ -214,19 +214,19 @@
       "name": "ledger",
       "properties": [
         {
-          "name": "valence:workload:kind",
+          "name": "epitaxy:workload:kind",
           "value": "Deployment"
         },
         {
-          "name": "valence:posture:digest",
-          "value": "sha256:fa77feb1c24bcdfb53d205404e08c4e79d371397b72c141e719d190c44d116f8"
+          "name": "epitaxy:posture:digest",
+          "value": "sha256:5aa15304e8b9f477b20d04f04b4a56ebecb87477d8eccc1ddd48c6c55254f65f"
         },
         {
-          "name": "valence:token:alg",
+          "name": "epitaxy:token:alg",
           "value": "RS256 https://kubernetes.default.svc"
         },
         {
-          "name": "valence:token:alg",
+          "name": "epitaxy:token:alg",
           "value": "ML-DSA-65 workload"
         }
       ],

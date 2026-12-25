@@ -2,7 +2,7 @@
 
 //! Typed lookups over `api/registry/registry.json`, the table of codepoints, OIDs and
 //! security levels that the Go and Rust components share.
-//! The Go package `github.com/isoyuki/valence/api/registry` embeds the same file.
+//! The Go package `github.com/isochore/epitaxy/api/registry` embeds the same file.
 
 use serde::{Deserialize, Deserializer};
 use std::sync::LazyLock;
@@ -71,7 +71,7 @@ pub struct NamedGroup {
     pub quantum_level: u8,
     #[serde(default)]
     pub constituents: Vec<String>,
-    /// The CycloneDX property `valence:hybrid:secretOrder`.
+    /// The CycloneDX property `epitaxy:hybrid:secretOrder`.
     pub secret_order: Option<String>,
     /// The BoringSSL name for Envoy `ecdh_curves`.
     pub envoy_name: Option<String>,
@@ -176,6 +176,11 @@ pub fn groups() -> &'static [NamedGroup] {
 
 pub fn group(codepoint: u16) -> Option<&'static NamedGroup> {
     groups().iter().find(|g| g.codepoint == codepoint)
+}
+
+/// Whether a codepoint names a hybrid or pure ML-KEM group.
+pub fn is_pq(codepoint: u16) -> bool {
+    group(codepoint).is_some_and(|g| g.class as u8 >= GroupClass::HybridMlkem as u8)
 }
 
 pub fn group_by_name(name: &str) -> Option<&'static NamedGroup> {

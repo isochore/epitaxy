@@ -22,10 +22,10 @@ func baseConfig() Config {
 			Name:   "payments/edge/https",
 			Chains: []Chain{{Name: "payments/edge/https", Hostname: "pay.example.com", Target: true}},
 		}},
-		BaselineSecret: "valence/payments/gw/baseline",
+		BaselineSecret: "epitaxy/payments/gw/baseline",
 		Seed:           0x9e3779b97f4a7c15,
-		SDSURL:         "unix:///var/run/valence/sds/sds.sock",
-		TelemetryHost:  "valence-cbom-engine.valence-system.svc",
+		SDSURL:         "unix:///var/run/epitaxy/sds/sds.sock",
+		TelemetryHost:  "epitaxy-cbom-engine.epitaxy-system.svc",
 		TelemetryPort:  4317,
 	}
 }
@@ -48,6 +48,11 @@ func TestEnvoyPatchPolicyGolden(t *testing.T) {
 			c.MinTLS13 = true
 			c.Exemptions = []Exemption{{SourceCIDRs: []string{"203.0.113.7/24", "2001:db8::/48"}}, {ServerNames: []string{"legacy.example.com"}}}
 			c.ExemptionCurves = []string{"X25519MLKEM768", "X25519", "P-256"}
+		},
+		"weight-500-existing-certificate": func(c *Config) {
+			c.KeepCertificate = true
+			c.WeightBps = 500
+			c.CanaryCurves = []string{"X25519MLKEM768", "X25519", "P-256"}
 		},
 		"weight-10000-stek": func(c *Config) {
 			c.WeightBps = 10000
@@ -119,11 +124,25 @@ func TestEnvoyPatchPolicyRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := json.Marshal(u.Object)
-	for _, s := range []string{"filter_chain_matcher", "consistent_hashing", "valence-canary-"} {
+	for _, s := range []string{"filter_chain_matcher", "consistent_hashing", "epitaxy-canary-"} {
 		if strings.Contains(string(b), s) {
 			t.Errorf("weight 0 patch contains %q", s)
 		}
 	}
+
+	// A patch that keeps the certificate names no secret of the policy and no cluster that Envoy Gateway may not have.
+	c.KeepCertificate = true
+	c.WeightBps = 500
+	if u, err = EnvoyPatchPolicy(c); err != nil {
+		t.Fatal(err)
+	}
+	b, _ = json.Marshal(u.Object)
+	for _, s := range []string{"tls_certificate_sds_secret_configs/0", "epitaxy/payments/gw/", SDSClusterName(c.SDSURL)} {
+		if strings.Contains(string(b), s) {
+			t.Errorf("the patch of an existing certificate contains %q", s)
+		}
+	}
+	c.KeepCertificate = false
 
 	// The threshold is 10000 - weightBps, and the seed is the policy seed.
 	c.WeightBps = 9800
@@ -141,8 +160,8 @@ func TestEnvoyPatchPolicyRules(t *testing.T) {
 
 func TestSDSClusterName(t *testing.T) {
 	// Envoy Gateway v1.10.1 internal/xds/translator/sds_test.go names this socket so.
-	got := SDSClusterName("unix:///var/run/valence/sds/sds.sock")
-	if !strings.HasPrefix(got, "sds_var_run_valence_sds_sds.sock_") || len(got) != len("sds_var_run_valence_sds_sds.sock_")+32 {
+	got := SDSClusterName("unix:///var/run/epitaxy/sds/sds.sock")
+	if !strings.HasPrefix(got, "sds_var_run_epitaxy_sds_sds.sock_") || len(got) != len("sds_var_run_epitaxy_sds_sds.sock_")+32 {
 		t.Fatalf("SDSClusterName = %q", got)
 	}
 }

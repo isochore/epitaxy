@@ -16,6 +16,21 @@ const MAX_HEADERS: u16 = 4_096;
 /// The largest table that the reader loads. The function table of a 100 MiB Go binary has about
 /// 35 MiB.
 const MAX_TABLE: u64 = 64 << 20;
+/// The sections that the reader looks for.
+const SECTIONS: [&str; 6] = [
+    ".symtab",
+    ".dynsym",
+    ".rodata",
+    ".text",
+    ".gopclntab",
+    ".data.rel.ro.gopclntab",
+];
+/// The longest section or symbol name. The mangled name of a rustls verifier has about 150 bytes.
+const MAX_NAME: usize = 4_096;
+/// Name bytes that one search for functions reads. Many symbols can have the same long name.
+const MAX_NAMES_READ: usize = 64 << 20;
+/// Functions that one search finds.
+const MAX_MATCHES: usize = 64;
 /// How far a C startup can move the Go text inside `.text`.
 const MAX_GO_SHIFT: u64 = 1 << 20;
 const SEARCH_CHUNK: usize = 1 << 20;
@@ -29,7 +44,7 @@ const STT_FUNC: u8 = 2;
 
 #[derive(Debug)]
 struct Section {
-    name: Vec<u8>,
+    name: Option<&'static str>,
     kind: u32,
     addr: u64,
     offset: u64,
@@ -86,8 +101,10 @@ fn read(file: &File, offset: u64, size: u64) -> io::Result<Vec<u8>> {
     Ok(b)
 }
 
+/// The name at `at`, when it has at most [`MAX_NAME`] bytes.
 fn c_str(b: &[u8], at: usize) -> Option<&[u8]> {
     let b = b.get(at..)?;
+    let b = &b[..b.len().min(MAX_NAME + 1)];
     b.get(..b.iter().position(|&c| c == 0)?)
 }
 
@@ -136,7 +153,7 @@ impl<'a> Elf<'a> {
             .iter()
             .filter_map(|s| {
                 let section = Section {
-                    name: Vec::new(),
+                    name: None,
                     kind: u32_at(s, 4)?,
                     addr: u64_at(s, 16)?,
                     offset: u64_at(s, 24)?,
@@ -149,7 +166,9 @@ impl<'a> Elf<'a> {
         if let Some((_, names)) = sections.get(usize::from(field(u16_at(&h, 62))?)) {
             let names = read(file, names.offset, names.size)?;
             for (at, s) in &mut sections {
-                s.name = c_str(&names, *at as usize).unwrap_or_default().to_vec();
+                // Without a copy: all headers can have the same long name.
+                s.name = c_str(&names, *at as usize)
+                    .and_then(|n| SECTIONS.into_iter().find(|s| s.as_bytes() == n));
             }
         }
         Ok(Self {
@@ -163,7 +182,7 @@ impl<'a> Elf<'a> {
     fn section(&self, name: &str) -> Option<&Section> {
         self.sections
             .iter()
-            .find(|s| s.name == name.as_bytes() && s.kind != SHT_NOBITS)
+            .find(|s| s.name == Some(name) && s.kind != SHT_NOBITS)
     }
 
     /// The file offset of a function at a virtual address.
@@ -175,6 +194,7 @@ impl<'a> Elf<'a> {
     }
 
     /// The file offsets of the functions in `.dynsym`, or in `.symtab`, whose name passes `want`.
+    /// The search ends at [`MAX_MATCHES`] and [`MAX_NAMES_READ`].
     pub fn functions(
         &self,
         table: &str,
@@ -188,20 +208,29 @@ impl<'a> Elf<'a> {
         };
         let names = read(self.file, names.offset, names.size)?;
         let symbols = read(self.file, table.offset, table.size)?;
-        Ok(symbols
-            .as_chunks::<24>()
-            .0
-            .iter()
-            .filter_map(|s| {
-                let defined = u16_at(s, 6)? != 0;
-                if s[4] & 0xf != STT_FUNC || !defined {
-                    return None;
-                }
-                let name = c_str(&names, u32_at(s, 0)? as usize).filter(|n| want(n))?;
-                let offset = self.text_offset(u64_at(s, 8)?)?;
-                Some((String::from_utf8_lossy(name).into_owned(), offset))
-            })
-            .collect())
+        let (mut found, mut matches, mut read) = (Vec::new(), 0, 0);
+        for s in symbols.as_chunks::<24>().0 {
+            if matches >= MAX_MATCHES || read >= MAX_NAMES_READ {
+                break;
+            }
+            let (at, section, addr) = (u32_at(s, 0), u16_at(s, 6), u64_at(s, 8));
+            let (Some(at), Some(1..), Some(addr)) = (at, section, addr) else {
+                continue;
+            };
+            if s[4] & 0xf != STT_FUNC {
+                continue;
+            }
+            let name = c_str(&names, at as usize);
+            read += name.map_or(MAX_NAME, <[u8]>::len);
+            let Some(name) = name.filter(|n| want(n)) else {
+                continue;
+            };
+            matches += 1;
+            if let Some(offset) = self.text_offset(addr) {
+                found.push((String::from_utf8_lossy(name).into_owned(), offset));
+            }
+        }
+        Ok(found)
     }
 
     /// Whether the read-only data holds one of `needles`; the result has one entry per needle.
@@ -414,5 +443,94 @@ mod tests {
         assert_eq!(find(b"aab", b"ab"), Some(1));
         assert_eq!(find(b"aa", b"ab"), None);
         assert_eq!(find(b"", b"ab"), None);
+    }
+
+    /// A file with a `.symtab` of functions, each with its name offset in `names`.
+    fn symbols(names: &[u8], at: impl ExactSizeIterator<Item = u32>) -> File {
+        const SECTION_NAMES: &[u8] = b"\0.symtab\0";
+        let (symbols, strings) = (64 + 56 + 4 * 64, 64 + 56 + 4 * 64 + at.len() * 24);
+        let mut b = vec![0u8; 64];
+        b[..6].copy_from_slice(b"\x7fELF\x02\x01");
+        for (at, v) in [
+            (18, 62),
+            (32, 64),
+            (40, 120),
+            (54, 56),
+            (56, 1),
+            (58, 64),
+            (60, 4),
+            (62, 1),
+        ] {
+            b[at..at + 2].copy_from_slice(&u16::to_le_bytes(v));
+        }
+        let put = |b: &mut Vec<u8>, words: &[u32], longs: &[u64]| {
+            b.extend(words.iter().flat_map(|w| w.to_le_bytes()));
+            b.extend(longs.iter().flat_map(|w| w.to_le_bytes()));
+        };
+        put(
+            &mut b,
+            &[PT_LOAD, PF_X],
+            &[0x1000, 0x40_1000, 0, 0x1000, 0x1000, 0],
+        );
+        let after = strings + SECTION_NAMES.len();
+        for (name, offset, size) in [
+            (0, 0, 0),
+            (0, strings, SECTION_NAMES.len()),
+            (1, symbols, at.len() * 24),
+            (0, after, names.len()),
+        ] {
+            put(
+                &mut b,
+                &[name, 1],
+                &[0, 0, offset as u64, size as u64, 3, 0, 0],
+            );
+        }
+        for at in at {
+            put(
+                &mut b,
+                &[at, u32::from(STT_FUNC) | 1 << 16],
+                &[0x40_1010, 0],
+            );
+        }
+        b.extend(SECTION_NAMES);
+        b.extend(names);
+        file(&b)
+    }
+
+    #[test]
+    fn a_hostile_symbol_table_costs_little() {
+        const NAME: &[u8] = b"_RNvXs0_NtNtCs2ciGVR3Z2oq_6rustls6webpki15server_verifierNtB5_20WebPkiServerVerifierNtNtB9_6verify18ServerCertVerifier18verify_server_cert";
+        let get = |f: &File, want: &dyn Fn(&[u8]) -> bool| {
+            Elf::open(f).unwrap().functions(".symtab", want).unwrap()
+        };
+        let mut names = NAME.to_vec();
+        names.resize(1_000, b'x');
+        names.push(0);
+        let f = symbols(&names, [0].into_iter());
+        let found = get(&f, &|n| n.starts_with(NAME));
+        assert_eq!(
+            found,
+            [(String::from_utf8(names[..1_000].to_vec()).unwrap(), 0x1010)]
+        );
+
+        // Many symbols with one name.
+        let f = symbols(&names, vec![0; 100_000].into_iter());
+        assert_eq!(get(&f, &|_| true).len(), MAX_MATCHES);
+
+        // A name above the limit is no name.
+        let mut long = vec![b'x'; 1 << 20];
+        long.push(0);
+        let f = symbols(&long, [0, (1 << 20) - 5].into_iter());
+        assert_eq!(get(&f, &|_| true), [("xxxxx".to_owned(), 0x1010)]);
+
+        // Many symbols with a long name that does not match.
+        let read = std::cell::Cell::new(0);
+        let f = symbols(&long, vec![(1 << 20) - 4_000; 50_000].into_iter());
+        let count = |n: &[u8]| {
+            read.set(read.get() + n.len());
+            false
+        };
+        assert!(get(&f, &count).is_empty());
+        assert!(read.get() <= MAX_NAMES_READ + MAX_NAME, "{}", read.get());
     }
 }

@@ -24,7 +24,7 @@ import (
 	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
 
-	"github.com/isoyuki/valence/api/registry"
+	"github.com/isochore/epitaxy/api/registry"
 )
 
 func main() {

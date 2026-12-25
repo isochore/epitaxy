@@ -22,11 +22,11 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
-	"github.com/isoyuki/valence/internal/featuregate"
-	"github.com/isoyuki/valence/internal/rollout"
-	"github.com/isoyuki/valence/internal/testenv"
-	agilityv1 "github.com/isoyuki/valence/proto/valence/agility/v1"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/featuregate"
+	"github.com/isochore/epitaxy/internal/rollout"
+	"github.com/isochore/epitaxy/internal/testenv"
+	agilityv1 "github.com/isochore/epitaxy/proto/epitaxy/agility/v1"
 )
 
 // Trust anchor identifiers against an external issuer: the operator reads the trust bundle
@@ -52,7 +52,7 @@ func TestTrustAnchorIDs(t *testing.T) {
 		replicaPolicy(p)
 		p.Spec.RolloutStrategy.CanaryStepsPercent = []int32{50}
 		p.Spec.TargetProfile = v1alpha1.TargetCryptoProfileSpec{CertificateStrategy: "PureMLDSA", TargetSignatureAlgorithm: "ML-DSA-65", EnableTrustAnchorIdElision: true}
-		p.Spec.CredentialBindings.PqcIssuerRef = &v1alpha1.ExternalIssuerReference{Name: "tai", Kind: "ReferenceClusterIssuer", Group: "reference-ca.valence.io"}
+		p.Spec.CredentialBindings.PqcIssuerRef = &v1alpha1.ExternalIssuerReference{Name: "tai", Kind: "ReferenceClusterIssuer", Group: "reference-ca.epitaxy.isochore.github.io"}
 	})
 	for _, name := range []string{"annotated", "spire", "late"} { // their evidence is for another CA
 		if err := admin.Delete(ctx, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name}}, client.GracePeriodSeconds(0)); err != nil {
@@ -60,7 +60,7 @@ func TestTrustAnchorIDs(t *testing.T) {
 		}
 	}
 	issuer := &unstructured.Unstructured{Object: map[string]any{
-		"apiVersion": "reference-ca.valence.io/v1alpha1", "kind": "ReferenceClusterIssuer", "metadata": map[string]any{"name": "tai"},
+		"apiVersion": "reference-ca.epitaxy.isochore.github.io/v1alpha1", "kind": "ReferenceClusterIssuer", "metadata": map[string]any{"name": "tai"},
 		"spec": map[string]any{"mode": "X509", "algorithm": "ML-DSA-65", "trustAnchorID": "32473.21"},
 	}}
 	create(t, issuer)
@@ -79,10 +79,10 @@ func TestTrustAnchorIDs(t *testing.T) {
 	connectAgents(t, p)
 
 	const check = "PreFlightTrustAnchors"
-	holds(t, p, key, nss, rollout.TrustSync, check, "IssuerTrustBundleUnavailable", "needs the verb get on referenceclusterissuers.reference-ca.valence.io")
+	holds(t, p, key, nss, rollout.TrustSync, check, "IssuerTrustBundleUnavailable", "needs the verb get on referenceclusterissuers.reference-ca.epitaxy.isochore.github.io")
 	create(t,
 		&rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "issuer-reader"}, Rules: []rbacv1.PolicyRule{{
-			APIGroups: []string{"reference-ca.valence.io"}, Resources: []string{"referenceclusterissuers"}, Verbs: []string{"get"},
+			APIGroups: []string{"reference-ca.epitaxy.isochore.github.io"}, Resources: []string{"referenceclusterissuers"}, Verbs: []string{"get"},
 		}}},
 		&rbacv1.ClusterRoleBinding{
 			ObjectMeta: metav1.ObjectMeta{Name: "issuer-reader"}, RoleRef: rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "issuer-reader"},

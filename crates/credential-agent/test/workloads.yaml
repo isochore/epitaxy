@@ -45,7 +45,7 @@ spec:
   volumes:
   - name: certs
     csi:
-      driver: csi.valence.io
+      driver: csi.epitaxy.isochore.github.io
       readOnly: true
       volumeAttributes:
         mode: files
@@ -62,14 +62,14 @@ spec:
   - name: envoy
     image: BUSYBOX
     imagePullPolicy: IfNotPresent
-    command: [sh, -c, 'test -S /var/run/valence/sds/sds.sock && echo socket-ok; sleep 3600']
+    command: [sh, -c, 'test -S /var/run/epitaxy/sds/sds.sock && echo socket-ok; sleep 3600']
     volumeMounts:
     - name: sds
-      mountPath: /var/run/valence/sds
+      mountPath: /var/run/epitaxy/sds
   volumes:
   - name: sds
     csi:
-      driver: csi.valence.io
+      driver: csi.epitaxy.isochore.github.io
       volumeAttributes:
         mode: sds
         policy: shop/web-pqc

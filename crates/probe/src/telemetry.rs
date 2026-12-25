@@ -4,6 +4,7 @@
 //! window, the canary outcomes of the local fuse and the downgrade events of the kernel guard.
 
 use std::collections::HashMap;
+use std::net::{IpAddr, Ipv6Addr};
 use std::time::SystemTime;
 
 use proto::agility::v1::{
@@ -12,12 +13,14 @@ use proto::agility::v1::{
 };
 
 use crate::cgroup::Owner;
-use crate::cluster::{Attribution, Cluster, DEFAULT_ALERT_CAP, DEFAULT_HANDSHAKE_CAP, Floor, Pod};
+use crate::cluster::{
+    Attribution, Cluster, DEFAULT_ALERT_CAP, DEFAULT_HANDSHAKE_CAP, Floor, HBONE_PORT, Pod,
+};
 use crate::flow::{Observation, Outcome};
 use crate::quota::{Caps, Quota};
 use crate::window::{Flow, Window, octets};
 
-/// One `valence.security.quantum_downgrade` event.
+/// One `epitaxy.security.quantum_downgrade` event.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Downgrade {
     pub caller: String,
@@ -57,6 +60,9 @@ pub struct Telemetry {
     pub self_test: KernelGuardSelfTest,
     /// Observations of this window without a known owner. They are not reported.
     pub pod_unknown: u64,
+    /// Observations of this window that are absent from the flows and can be a TLS handshake
+    /// with a server pod.
+    pub lost: u64,
     chains: HashMap<(String, String, Vec<u8>), SystemTime>,
 }
 
@@ -73,6 +79,7 @@ impl Telemetry {
             start: now,
             self_test: KernelGuardSelfTest::Unspecified,
             pod_unknown: 0,
+            lost: 0,
             chains: HashMap::new(),
         }
     }
@@ -91,6 +98,8 @@ impl Telemetry {
             Attribution::Local(local) => local,
             Attribution::PodUnknown => {
                 self.pod_unknown += 1;
+                let server = o.role != Role::Client && o.local.port() != HBONE_PORT;
+                self.lost += u64::from(server && o.transport != Transport::Ssh);
                 return None;
             }
             Attribution::Relayed => return None,
@@ -126,10 +135,21 @@ impl Telemetry {
                 && view
                     .policy
                     .is_some_and(crate::cluster::Policy::rejects_classical));
+        // A QUIC server answers an Initial packet before it knows that the source address is real. Only
+        // a ServerHello after a Retry shows it. The probe also sees connection IDs and packet types,
+        // but these are easy to forge.
+        let forgeable = o.role == Role::Server
+            && o.transport == Transport::Quic
+            && !(o.quic_retry && o.post_sh);
+        let source = if forgeable {
+            IpAddr::V6(Ipv6Addr::UNSPECIFIED)
+        } else {
+            o.remote.ip()
+        };
         let admitted = if handshake {
             self.quota.admit(
                 (policy_namespace.clone(), policy_name.clone(), view.cohort),
-                o.remote.ip(),
+                source,
                 caps,
                 o.outcome.is_failure(),
             )
@@ -140,7 +160,7 @@ impl Telemetry {
         if let Some(d) = downgrade(&o, local.pod, cluster, &peer, &callee) {
             fx.downgrades.push(d);
         }
-        if view.cohort == TrafficCohort::Canary && handshake {
+        if view.cohort == TrafficCohort::Canary && handshake && !forgeable {
             fx.outcomes.push(CanaryOutcome {
                 policy_namespace: policy_namespace.clone(),
                 policy_name: policy_name.clone(),
@@ -155,6 +175,7 @@ impl Telemetry {
         if o.role != Role::Server || o.outcome != Outcome::Ok {
             o.server_chain.clear();
         }
+        let mut chain = None;
         if let Some(leaf) = o.server_chain.first() {
             let key = (
                 local.namespace.clone(),
@@ -166,10 +187,7 @@ impl Telemetry {
                 .get(&key)
                 .is_none_or(|t| now.duration_since(*t).unwrap_or_default() >= CHAIN_RESEND);
             if due {
-                if self.chains.len() >= MAX_CHAIN_MEMO {
-                    self.chains.clear();
-                }
-                self.chains.insert(key, now);
+                chain = Some(key);
             } else {
                 o.server_chain.clear();
             }
@@ -187,7 +205,15 @@ impl Telemetry {
             policy_name,
             rollout_generation: generation,
         };
-        self.window.add(&flow, admitted);
+        // A chain that the window left out goes with a later handshake.
+        if self.window.add(&flow, admitted)
+            && let Some(key) = chain
+        {
+            if self.chains.len() >= MAX_CHAIN_MEMO {
+                self.chains.clear();
+            }
+            self.chains.insert(key, now);
+        }
         Some(flow)
     }
 
@@ -196,6 +222,7 @@ impl Telemetry {
         let start = std::mem::replace(&mut self.start, now);
         self.quota.reset();
         self.pod_unknown = 0;
+        self.lost = 0;
         CryptoTelemetryBatch {
             node_name: self.node.clone(),
             window_start: Some(start.into()),
@@ -207,9 +234,11 @@ impl Telemetry {
         }
     }
 
-    /// Observations of this window that the key bound dropped, and those that lost their peer.
-    pub fn window_bounds(&self) -> (u64, u64) {
-        (self.window.dropped, self.window.peers_folded)
+    /// Observations of this window that the key bound dropped, those that lost their peer, and
+    /// those that lost their server chain.
+    pub fn window_bounds(&self) -> (u64, u64, u64) {
+        let w = &self.window;
+        (w.dropped, w.peers_folded, w.chains_left_out)
     }
 }
 
@@ -255,7 +284,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     fn cluster() -> Cluster {
-        let mut c = Cluster::new("node-a".into(), &[]);
+        let mut c = Cluster::new("node-a".into(), &[], "envoy-gateway-system");
         let labels = |kv: &[(&str, &str)]| -> BTreeMap<String, String> {
             kv.iter().map(|(k, v)| ((*k).into(), (*v).into())).collect()
         };
@@ -265,12 +294,12 @@ mod tests {
             name: "web-c".into(),
             labels: labels(&[
                 ("app", "web"),
-                ("valence.io/cohort", "canary"),
+                ("epitaxy.isochore.github.io/cohort", "canary"),
                 (RATCHET_STRICT, "true"),
             ]),
             ips: vec!["10.0.0.5".parse().unwrap()],
             workload_kind: "Deployment",
-            workload_name: "web-valence-canary".into(),
+            workload_name: "web-epitaxy-canary".into(),
             ..Default::default()
         });
         c.put_policy(Policy {
@@ -358,7 +387,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             (f.name.as_str(), f.tunnel, f.policy_name.as_str()),
-            ("web-valence-canary", Tunnel::Hbone, "")
+            ("web-epitaxy-canary", Tunnel::Hbone, "")
         );
         o.local = "127.0.0.1:15001".parse().unwrap();
         let relayed = t.observe(o, &c, &zt, SystemTime::UNIX_EPOCH, &mut fx);
@@ -384,7 +413,7 @@ mod tests {
                 .unwrap();
             assert_eq!(
                 (f.kind, f.name.as_str(), f.peer.as_str()),
-                ("Deployment", "web-valence-canary", "198.51.100.0/24")
+                ("Deployment", "web-epitaxy-canary", "198.51.100.0/24")
             );
         }
         // Unknown outcomes go neither to the fuse nor into the quota.
@@ -440,6 +469,34 @@ mod tests {
     }
 
     #[test]
+    fn quic_sources_without_a_retry_count_as_one_prefix() {
+        let c = cluster();
+        for (role, retry, prefixes) in [
+            (Role::Server, false, 1),
+            (Role::Server, true, 20),
+            (Role::Client, false, 20),
+        ] {
+            let mut t = Telemetry::new("node-a".into(), 4096, SystemTime::UNIX_EPOCH);
+            let mut fx = Effects::default();
+            for i in 0..20 {
+                let mut o = crate::window::tests::obs(Outcome::AbortClose);
+                (o.role, o.transport) = (role, Transport::Quic);
+                o.quic_retry = retry;
+                o.remote = format!("198.51.{i}.7:5000").parse().unwrap();
+                let f = t.observe(o, &c, &owner(), SystemTime::UNIX_EPOCH, &mut fx);
+                assert_eq!(f.unwrap().peer, format!("198.51.{i}.0/24"));
+            }
+            let b = t.close(SystemTime::UNIX_EPOCH, ProbeCounters::default());
+            let sum = |n: fn(&_) -> u64| b.flows.iter().map(n).sum::<u64>();
+            // One failure is the cap of a prefix in this policy.
+            assert_eq!(sum(|f| f.prefix_capped_failure_count), prefixes, "{role:?}");
+            assert_eq!(sum(|f| f.abort_close_count), 20);
+            let fuse = if prefixes == 1 { 0 } else { 20 };
+            assert_eq!(fx.outcomes.len(), fuse, "{role:?}");
+        }
+    }
+
+    #[test]
     fn downgrade_events_for_blocked_and_quic() {
         let c = cluster();
         let mut t = Telemetry::new("node-a".into(), 4096, SystemTime::UNIX_EPOCH);
@@ -466,9 +523,10 @@ mod tests {
             got,
             [("kernel", "SocketReset", 0, 3), ("quic", "Alert", 0, 3)]
         );
-        assert_eq!(fx.downgrades[0].callee, "shop/web-valence-canary");
-        // The blocked socket is no handshake and no canary outcome; the host flow has no policy.
-        assert_eq!(fx.outcomes.len(), 2);
+        assert_eq!(fx.downgrades[0].callee, "shop/web-epitaxy-canary");
+        // The blocked socket is no handshake, the QUIC sources can be forged, and the host flow has
+        // no policy.
+        assert_eq!(fx.outcomes.len(), 0);
         let b = t.close(SystemTime::UNIX_EPOCH, ProbeCounters::default());
         let blocked: u64 = b.flows.iter().map(|f| f.guard_blocked_count).sum();
         assert_eq!(blocked, 1);
@@ -518,6 +576,56 @@ mod tests {
         assert!(b.flows.iter().any(|f| f.server_certificates.len() == 1));
     }
 
+    /// A server can send another chain in each handshake.
+    #[test]
+    fn a_workload_with_many_chains_does_not_stop_the_batch_or_another_workload() {
+        use prost::Message;
+        let mut c = cluster();
+        c.put_pod(Pod {
+            uid: "u2".into(),
+            namespace: "victim".into(),
+            workload_kind: "Deployment",
+            workload_name: "api".into(),
+            ..Default::default()
+        });
+        let t0 = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1000);
+        let mut t = Telemetry::new("n".into(), 4096, t0);
+        let observe = |t: &mut Telemetry, uid: &str, suite: u16, serial: usize| {
+            let mut o = crate::window::tests::obs(Outcome::Ok);
+            o.cipher_suite = suite;
+            o.server_chain = crate::window::tests::largest_chain(serial);
+            t.observe(o, &c, &owner_of(uid), t0, &mut Effects::default());
+        };
+        let certified = |b: &CryptoTelemetryBatch, namespace: &str| {
+            let flows = b.flows.iter().filter(|f| f.workload_namespace == namespace);
+            flows.filter(|f| !f.server_certificates.is_empty()).count()
+        };
+        for i in 0..2_000 {
+            observe(&mut t, "u1", i, i.into());
+        }
+        observe(&mut t, "u2", 0, 9_000);
+        let b = t.close(t0, ProbeCounters::default());
+        assert!(b.encoded_len() < cbom::grpc::MAX_MESSAGE_BYTES);
+        assert_eq!(b.flows.len(), 2_001, "only chains are left out");
+        assert_eq!(certified(&b, "victim"), 1);
+        let first = certified(&b, "shop");
+        assert!(first > 0);
+
+        // The next window has the chain that was left out, and not the one that was sent.
+        observe(&mut t, "u1", 0, 0);
+        observe(&mut t, "u1", 1, 1_999);
+        let b = t.close(t0, ProbeCounters::default());
+        let sent = b.flows.iter().filter(|f| !f.server_certificates.is_empty());
+        assert_eq!(sent.map(|f| f.cipher_suite).collect::<Vec<_>>(), [1]);
+
+        // One flow carries one chain, so the second chain of a server goes later too.
+        observe(&mut t, "u1", 7, 5_000);
+        observe(&mut t, "u1", 7, 5_001);
+        assert_eq!(certified(&t.close(t0, ProbeCounters::default()), "shop"), 1);
+        observe(&mut t, "u1", 7, 5_001);
+        assert_eq!(certified(&t.close(t0, ProbeCounters::default()), "shop"), 1);
+    }
+
     #[test]
     fn unknown_pod_is_counted_not_reported() {
         let c = cluster();
@@ -533,11 +641,23 @@ mod tests {
             )
             .is_none()
         );
-        assert_eq!(t.pod_unknown, 1);
+        assert_eq!((t.pod_unknown, t.lost), (1, 1));
         assert!(
             t.close(SystemTime::UNIX_EPOCH, ProbeCounters::default())
                 .flows
                 .is_empty()
         );
+        // These cannot hide a caller of a server.
+        for set in [
+            |o: &mut Observation| o.role = Role::Client,
+            |o: &mut Observation| o.transport = Transport::Ssh,
+            |o: &mut Observation| o.local.set_port(HBONE_PORT),
+        ] {
+            let mut o = crate::window::tests::obs(Outcome::Ok);
+            set(&mut o);
+            let fx = &mut Effects::default();
+            t.observe(o, &c, &owner_of("nope"), SystemTime::UNIX_EPOCH, fx);
+        }
+        assert_eq!((t.pod_unknown, t.lost), (3, 0));
     }
 }

@@ -3,6 +3,7 @@
 //! The pods of this node and the policies, and the rules that use them: attribution,
 //! policy and cohort, and the kernel guard floor.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, Instant};
@@ -13,10 +14,10 @@ use xxhash_rust::xxh64::xxh64;
 
 use crate::cgroup::Owner;
 
-pub const COHORT_LABEL: &str = "valence.io/cohort";
-pub const RATCHET_STRICT: &str = "valence.io/ratchet-strict";
+pub const COHORT_LABEL: &str = "epitaxy.isochore.github.io/cohort";
+pub const RATCHET_STRICT: &str = "epitaxy.isochore.github.io/ratchet-strict";
 /// The pod webhook sets it on every pod that it configured.
-pub const INJECTED: &str = "valence.io/injected";
+pub const INJECTED: &str = "epitaxy.isochore.github.io/injected";
 pub const HBONE_PORT: u16 = 15008;
 /// Modulo of the Envoy `consistent_hashing` matcher. `weightBps` uses the same scale.
 pub const COHORT_MODULO: u64 = 10_000;
@@ -25,7 +26,7 @@ pub const PROTECTED_NAMESPACES: [&str; 10] = [
     "kube-system",
     "kube-public",
     "kube-node-lease",
-    "valence-system",
+    "epitaxy-system",
     "cert-manager",
     "spire-system",
     "spire",
@@ -33,6 +34,8 @@ pub const PROTECTED_NAMESPACES: [&str; 10] = [
     "envoy-gateway-system",
     "gke-managed-system",
 ];
+/// The kubelet sets it on the API object of a static pod.
+pub const MIRROR: &str = "kubernetes.io/config.mirror";
 /// Istio Ambient runs ztunnel as pods with this label in this namespace.
 pub const ZTUNNEL: (&str, &str, &str) = ("istio-system", "app", "ztunnel");
 /// The stages after `HybridEnforced` in which every cohort runs the hybrid groups.
@@ -64,6 +67,7 @@ pub struct Floor {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Pod {
+    /// The UID of the API object.
     pub uid: String,
     pub namespace: String,
     pub name: String,
@@ -79,6 +83,14 @@ pub struct Pod {
 }
 
 impl Pod {
+    /// The hash of its manifest, which the kubelet uses as the UID in the cgroup path of a static
+    /// pod. Everyone can set this annotation. The UIDs of the API server have dashes and a hash has
+    /// none, so it cannot name an ordinary pod, but it can name the static pod of another person.
+    fn mirror_hash(&self) -> Option<&str> {
+        let hash = self.annotations.get(MIRROR)?;
+        (!hash.contains('-')).then_some(hash)
+    }
+
     fn is_ztunnel(&self) -> bool {
         self.namespace == ZTUNNEL.0
             && self.labels.get(ZTUNNEL.1).map(String::as_str) == Some(ZTUNNEL.2)
@@ -122,10 +134,13 @@ pub struct Policy {
 }
 
 impl Policy {
-    /// The rule of `internal/agentsync.Selects`: the selector applies in the policy
-    /// namespace, except for `DownstreamListenerWeighted`. An empty selector selects nothing.
-    pub fn selects(&self, pod: &Pod) -> bool {
-        (self.downstream || self.namespace == pod.namespace)
+    /// The rule of `internal/agentsync.Matches`: the selector applies in the policy namespace, and
+    /// for `DownstreamListenerWeighted` also in the namespace of Envoy Gateway. A mirror pod never
+    /// matches, and an empty selector selects nothing.
+    pub fn selects(&self, pod: &Pod, envoy_gateway_namespace: &str) -> bool {
+        !pod.annotations.contains_key(MIRROR)
+            && (self.namespace == pod.namespace
+                || self.downstream && pod.namespace == envoy_gateway_namespace)
             && self
                 .selector
                 .as_ref()
@@ -227,7 +242,10 @@ pub struct PolicyView<'a> {
 #[derive(Debug, Default)]
 pub struct Cluster {
     pub node: String,
+    /// By the UID of the API object.
     pods: HashMap<String, Pod>,
+    /// The pods that claim each manifest hash.
+    mirrors: HashMap<String, HashSet<String>>,
     by_ip: HashMap<IpAddr, String>,
     /// Pods in their grace period and its end.
     retired: HashMap<String, Instant>,
@@ -235,25 +253,50 @@ pub struct Cluster {
     policies_synced: bool,
     policies: BTreeMap<(String, String), Policy>,
     protected: HashSet<String>,
+    envoy_gateway_namespace: String,
     /// Changes with every pod or policy change.
     pub generation: u64,
 }
 
 impl Cluster {
-    pub fn new(node: String, extra_protected: &[String]) -> Self {
+    /// The namespace of Envoy Gateway is protected too.
+    pub fn new(node: String, extra_protected: &[String], envoy_gateway_namespace: &str) -> Self {
         Self {
             node,
             protected: PROTECTED_NAMESPACES
                 .iter()
                 .map(|s| (*s).to_owned())
                 .chain(extra_protected.iter().cloned())
+                .chain([envoy_gateway_namespace.to_owned()])
                 .collect(),
+            envoy_gateway_namespace: envoy_gateway_namespace.to_owned(),
             ..Default::default()
         }
     }
 
-    pub fn pod(&self, uid: &str) -> Option<&Pod> {
-        self.pods.get(uid)
+    /// The pod with this UID in its cgroup path. Several pods can claim the hash of a static pod.
+    /// A protected namespace is the best proof. The next is a status with containers, which only
+    /// the kubelet writes, and only for its own mirror pods. Without one best claim, the static pod
+    /// is unknown.
+    pub fn pod(&self, cgroup_uid: &str) -> Option<&Pod> {
+        if let Some(p) = self.pods.get(cgroup_uid) {
+            return Some(p);
+        }
+        let claims = self.mirrors.get(cgroup_uid)?.iter();
+        let rank = |p: &Pod| {
+            let protected = self.protected.contains(&p.namespace);
+            (protected, !p.cert_mounts.is_empty())
+        };
+        let mut best = None;
+        let mut unique = false;
+        for p in claims.filter_map(|uid| self.pods.get(uid)) {
+            match best.map_or(Ordering::Greater, |b| rank(p).cmp(&rank(b))) {
+                Ordering::Greater => (best, unique) = (Some(p), true),
+                Ordering::Equal => unique = false,
+                Ordering::Less => {}
+            }
+        }
+        best.filter(|_| unique)
     }
 
     pub fn pods(&self) -> impl Iterator<Item = &Pod> {
@@ -267,6 +310,20 @@ impl Cluster {
 
     pub fn put_pod(&mut self, pod: Pod) {
         self.drop_pod(&pod.uid);
+        if let Some(hash) = pod.mirror_hash() {
+            // The kubelet makes a deleted mirror pod again, with a new UID.
+            let old = self.mirrors.get(hash).into_iter().flatten();
+            let old = old.filter(|uid| {
+                self.pods
+                    .get(*uid)
+                    .is_some_and(|p| (&p.namespace, &p.name) == (&pod.namespace, &pod.name))
+            });
+            for uid in old.cloned().collect::<Vec<_>>() {
+                self.drop_pod(&uid);
+            }
+            let claims = self.mirrors.entry(hash.to_owned()).or_default();
+            claims.insert(pod.uid.clone());
+        }
         for ip in &pod.ips {
             self.by_ip.insert(*ip, pod.uid.clone());
         }
@@ -307,6 +364,14 @@ impl Cluster {
             for ip in &old.ips {
                 if self.by_ip.get(ip).map(String::as_str) == Some(uid) {
                     self.by_ip.remove(ip);
+                }
+            }
+            if let Some(hash) = old.mirror_hash()
+                && let Some(claims) = self.mirrors.get_mut(hash)
+            {
+                claims.remove(uid);
+                if claims.is_empty() {
+                    self.mirrors.remove(hash);
                 }
             }
             self.generation += 1;
@@ -377,7 +442,7 @@ impl Cluster {
                 });
             }
         };
-        let Some(mut pod) = self.pods.get(&owner.pod_uid) else {
+        let Some(mut pod) = self.pod(&owner.pod_uid) else {
             return Attribution::PodUnknown;
         };
         let mut tunnel = Tunnel::None;
@@ -419,7 +484,7 @@ impl Cluster {
     pub fn policy_for(&self, pod: &Pod) -> Option<&Policy> {
         self.policies
             .values()
-            .filter(|p| p.selects(pod))
+            .filter(|p| p.selects(pod, &self.envoy_gateway_namespace))
             .min_by_key(|p| (&p.created, format!("{}/{}", p.namespace, p.name)))
     }
 
@@ -452,12 +517,12 @@ impl Cluster {
         }
     }
 
-    /// The kernel guard floor of a pod, or `None`. Pods of protected namespaces never
-    /// get one. A policy guards a pod only when the pod has the hybrid groups, because the
-    /// guard would block every connection of a pod without them. Envoy gets its groups through
-    /// xDS and not through the webhook.
+    /// The kernel guard floor of a pod, or `None`. Pods of protected namespaces and static pods
+    /// never get one: a mirror pod does not prove whose cgroup it names. A policy guards a pod only
+    /// when the pod has the hybrid groups, because the guard would block every connection of a pod
+    /// without them. Envoy gets its groups through xDS and not through the webhook.
     pub fn floor(&self, pod: &Pod) -> Option<Floor> {
-        if self.protected.contains(&pod.namespace) {
+        if self.protected.contains(&pod.namespace) || pod.annotations.contains_key(MIRROR) {
             return None;
         }
         let policy = self
@@ -600,7 +665,7 @@ mod tests {
 
     #[test]
     fn attribution_host_ztunnel_and_peers() {
-        let mut c = Cluster::new("node-a".into(), &[]);
+        let mut c = Cluster::new("node-a".into(), &[], "envoy-gateway-system");
         c.put_pod(pod("shop", "web-0", &[("app", "web")], "10.0.0.5"));
         let mut zt = pod(
             "istio-system",
@@ -722,7 +787,7 @@ mod tests {
 
     #[test]
     fn policy_cohort_and_conflict() {
-        let mut c = Cluster::new("n".into(), &[]);
+        let mut c = Cluster::new("n".into(), &[], "envoy-gateway-system");
         let web = pod("shop", "web-0", &[("app", "web")], "10.0.0.5");
         let canary = pod(
             "shop",
@@ -776,9 +841,35 @@ mod tests {
         );
     }
 
+    /// The cases of `TestSelects` in `internal/agentsync`.
+    #[test]
+    fn a_policy_selects_only_pods_of_its_owner_or_of_envoy_gateway() {
+        let mut c = Cluster::new("n".into(), &[], "gateways");
+        for (downstream, ns, want) in [
+            (true, "shop", true),
+            (true, "gateways", true),
+            (true, "attacker", false),
+            (true, "envoy-gateway-system", false),
+            (false, "shop", true),
+            (false, "gateways", false),
+        ] {
+            let mut p = policy("shop", "p", "2026-01-01T00:00:00Z", "web");
+            p.downstream = downstream;
+            c.put_policy(p);
+            let mut web = pod(ns, "web-0", &[("app", "web")], "10.0.0.5");
+            assert_eq!(
+                c.policy_for(&web).is_some(),
+                want,
+                "downstream {downstream}, namespace {ns}"
+            );
+            web.annotations.insert(MIRROR.into(), "0".into());
+            assert!(c.policy_for(&web).is_none(), "mirror pod in {ns}");
+        }
+    }
+
     #[test]
     fn floors_follow_stage_mode_label_and_protection() {
-        let mut c = Cluster::new("n".into(), &["infra".to_owned()]);
+        let mut c = Cluster::new("n".into(), &["infra".to_owned()], "gateways");
         let old = pod("shop", "web-0", &[("app", "web")], "10.0.0.5");
         let missed = pod(
             "shop",
@@ -815,7 +906,7 @@ mod tests {
             "10.0.0.9",
         );
         assert_eq!(c.floor(&strict), Some(STRICT_FLOOR));
-        for ns in ["kube-system", "istio-system", "infra"] {
+        for ns in ["kube-system", "istio-system", "infra", "gateways"] {
             let mut s = strict.clone();
             s.namespace = ns.into();
             assert_eq!(c.floor(&s), None, "{ns} is protected");

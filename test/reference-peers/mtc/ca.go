@@ -16,8 +16,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/isoyuki/valence/internal/tai"
-	"github.com/isoyuki/valence/test/reference-peers/pki"
+	"github.com/isochore/epitaxy/internal/tai"
+	"github.com/isochore/epitaxy/test/reference-peers/pki"
 )
 
 var (
@@ -25,7 +25,7 @@ var (
 	OIDMTCProof = asn1.ObjectIdentifier{1, 3, 6, 1, 5, 5, 7, 6, 67}
 	// OIDMTCCertificationAuthority is id-pe-mtcCertificationAuthority-SHA256 (section 5.5).
 	OIDMTCCertificationAuthority = asn1.ObjectIdentifier{1, 3, 6, 1, 5, 5, 7, 1, 38}
-	// OIDLandmarkSubtrees identifies the landmark certificate extension of the Valence
+	// OIDLandmarkSubtrees identifies the landmark certificate extension of the Epitaxy
 	// test trust bundle format (test/reference-peers/README.md). The arc
 	// 1.3.6.1.4.1.32473 is reserved for documentation (RFC 5612), because the format is
 	// for tests only.

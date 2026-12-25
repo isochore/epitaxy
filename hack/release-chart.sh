@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 repository=$1 version=$2 digests=$3 out=$4
 chart=$(mktemp -d)
 trap 'rm -rf "$chart"' EXIT
-cp -R charts/valence/. "$chart"
+cp -R charts/epitaxy/. "$chart"
 REGISTRY=$repository yq -i '.image.registry = strenv(REGISTRY)' "$chart/values.yaml"
 for c in operator:operator apiserver:apiserver engine:cbom-engine agent:credential-agent probe:probe; do
 	digest=$(cat "$digests/index-${c#*:}")

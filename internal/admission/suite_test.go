@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -42,18 +43,18 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 	"sigs.k8s.io/yaml"
 
-	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
-	"github.com/isoyuki/valence/internal/admission"
-	"github.com/isoyuki/valence/internal/agentsync"
-	"github.com/isoyuki/valence/internal/featuregate"
-	"github.com/isoyuki/valence/internal/operator"
-	"github.com/isoyuki/valence/internal/podcert"
-	"github.com/isoyuki/valence/internal/testenv"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/admission"
+	"github.com/isochore/epitaxy/internal/agentsync"
+	"github.com/isochore/epitaxy/internal/featuregate"
+	"github.com/isochore/epitaxy/internal/operator"
+	"github.com/isochore/epitaxy/internal/podcert"
+	"github.com/isochore/epitaxy/internal/testenv"
 )
 
 const (
 	appNS     = "apps"
-	issuerCA  = "valence-internal-ca"
+	issuerCA  = "epitaxy-internal-ca"
 	pcrIssuer = "pcr-issuer"
 )
 
@@ -64,10 +65,12 @@ var (
 	// kube138 is true on Kubernetes 1.38: the suite turns ML-DSA pod keys on, and Go 1.27 has ML-DSA in crypto/tls.
 	kube138 bool
 	hostIP  string
-	// Ports of the operator under test and of the stand-in valence-apiserver.
+	// Ports of the operator under test and of the stand-in epitaxy-apiserver.
 	webhookPort, canaryPort, apiPort int
-	issuers                          = &issuerSet{cas: map[string]*testenv.CA{}}
-	protected                        = []string{"kube-system", "kube-public", "kube-node-lease", "valence-system", "cert-manager", "spire-system", "spire", "istio-system", "envoy-gateway-system", "gke-managed-system"}
+	// injectorDown stops the stand-in of the cainjector.
+	injectorDown atomic.Bool
+	issuers      = &issuerSet{cas: map[string]*testenv.CA{}}
+	protected    = []string{"kube-system", "kube-public", "kube-node-lease", "epitaxy-system", "cert-manager", "spire-system", "spire", "istio-system", "envoy-gateway-system", "gke-managed-system"}
 )
 
 // issuerSet plays cert-manager: CA issuers by name, swapped by the tests.
@@ -116,7 +119,7 @@ func run(m *testing.M) int {
 	}
 	kube138 = version.MustParseGeneric(strings.TrimPrefix(strings.TrimSpace(string(out)), "Kubernetes ")).AtLeast(version.MajorMinor(1, 38))
 	env, err = testenv.Start(ctx, func(e *envtest.Environment) {
-		// A CRD for agility.valence.io would own the group of the APIService under test.
+		// A CRD for agility.epitaxy.isochore.github.io would own the group of the APIService under test.
 		e.CRDDirectoryPaths = slices.DeleteFunc(e.CRDDirectoryPaths, func(p string) bool { return strings.HasSuffix(p, "testdata") })
 		// The kube-apiserver dials endpoint addresses: envtest has no kube-proxy.
 		args := e.ControlPlane.GetAPIServer().Configure().Set("enable-aggregator-routing", "true")
@@ -158,7 +161,7 @@ func run(m *testing.M) int {
 }
 
 func zapLevel() int8 {
-	if os.Getenv("VALENCE_TEST_DEBUG") != "" {
+	if os.Getenv("EPITAXY_TEST_DEBUG") != "" {
 		return -1
 	}
 	return 2
@@ -199,7 +202,7 @@ func freePorts(n int) ([]int, error) {
 // setupCluster creates the namespaces and the Services of the chart, with endpoints on this host.
 func setupCluster(ctx context.Context) error {
 	for _, ns := range append(slices.Clone(protected), appNS, "gateways", "other") {
-		if ns == "valence-system" {
+		if ns == "epitaxy-system" {
 			continue
 		}
 		if err := admin.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}}); client.IgnoreAlreadyExists(err) != nil {
@@ -249,8 +252,27 @@ func setEndpoints(ctx context.Context, name string, target map[string]int) error
 	return admin.Create(ctx, slice)
 }
 
-// certManager signs CertificateRequests with the CA issuers and issues the
-// intermediate CA Certificates of the PodCertificateRequest signer.
+// injected are the objects whose caBundle cert-manager writes.
+var injected = map[string]string{
+	"MutatingWebhookConfiguration": admission.MutatingName, "ValidatingWebhookConfiguration": admission.ValidatingName, "APIService": admission.APIServiceName,
+}
+
+// installChart applies the webhook configurations and the APIService as an installation or an upgrade does.
+func installChart(t *testing.T, args ...string) {
+	t.Helper()
+	objs, err := testenv.RenderWebhooks(args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range objs {
+		if err := admin.Apply(context.Background(), client.ApplyConfigurationFromUnstructured(o), client.FieldOwner("helm")); err != nil {
+			t.Fatalf("apply %s: %v", o.GetName(), err)
+		}
+	}
+}
+
+// certManager signs CertificateRequests with the CA issuers, issues the intermediate CA
+// Certificates of the PodCertificateRequest signer, and injects the CA bundle.
 func certManager(ctx context.Context) {
 	for ctx.Err() == nil {
 		cas := issuers.snapshot()
@@ -258,8 +280,15 @@ func certManager(ctx context.Context) {
 		if err := k.Settle(ctx, admission.Namespace, appNS); err != nil && ctx.Err() == nil {
 			ctrl.Log.Error(err, "cert-manager stand-in")
 		}
-		if err := intermediates(ctx, cas); err != nil && ctx.Err() == nil {
+		if err := intermediates(ctx); err != nil && ctx.Err() == nil {
 			ctrl.Log.Error(err, "intermediate stand-in")
+		}
+		if !injectorDown.Load() {
+			for kind, name := range injected {
+				if err := testenv.InjectCA(ctx, admin, kind, name); err != nil && ctx.Err() == nil {
+					ctrl.Log.Error(err, "cainjector stand-in")
+				}
+			}
 		}
 		if ca := cas[issuerCA]; ca != nil {
 			key, _ := ca.KeyPEM()
@@ -276,13 +305,13 @@ func certManager(ctx context.Context) {
 	}
 }
 
-// fakeAPIServer stands in for valence-apiserver: it serves the certificate of
-// Secret valence-apiserver-tls, read at each handshake as a mounted file would be.
+// fakeAPIServer stands in for epitaxy-apiserver: it serves the certificate of
+// Secret epitaxy-apiserver-tls, read at each handshake as a mounted file would be.
 func fakeAPIServer(ctx context.Context) {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/apis/agility.valence.io/v1alpha1", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("/apis/agility.epitaxy.isochore.github.io/v1alpha1", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"kind":"APIResourceList","apiVersion":"v1","groupVersion":"agility.valence.io/v1alpha1","resources":[]}`))
+		_, _ = w.Write([]byte(`{"kind":"APIResourceList","apiVersion":"v1","groupVersion":"agility.epitaxy.isochore.github.io/v1alpha1","resources":[]}`))
 	})
 	srv := &http.Server{Addr: fmt.Sprintf("0.0.0.0:%d", apiPort), Handler: mux, ReadHeaderTimeout: 5 * time.Second, TLSConfig: &tls.Config{
 		MinVersion: tls.VersionTLS12,
@@ -305,13 +334,14 @@ type opts struct {
 	gates  featuregate.Gates
 }
 
-// startOperator runs the admission components and the signer of the operator
-// with the generated operator RBAC, as cmd/operator wires them.
+// startOperator installs the chart objects, and runs the admission components and the signer of the
+// operator with the generated operator RBAC, as cmd/operator wires them.
 func startOperator(t *testing.T, o opts) (client.Client, func()) {
 	t.Helper()
 	if o.sunset == "" {
 		o.sunset = admissionregistrationv1.Fail
 	}
+	installChart(t, "--set=webhooks.sunset.failurePolicy="+string(o.sunset))
 	scheme := runtime.NewScheme()
 	if err := operator.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -330,7 +360,7 @@ func startOperator(t *testing.T, o opts) (client.Client, func()) {
 		t.Fatal(err)
 	}
 	err = admission.Setup(mgr, admission.Config{
-		Protected: protected, Gates: o.gates, SunsetPolicy: o.sunset, CASecret: issuerCA, ClusterDomain: "cluster.local",
+		Protected: protected, Gates: o.gates, CASecret: issuerCA, ClusterDomain: "cluster.local",
 		Issuer:   &v1alpha1.ExternalIssuerReference{Name: issuerCA, Kind: "Issuer", Group: "cert-manager.io"},
 		Duration: 24 * time.Hour, Overlap: 15 * time.Second, Timeout: 20 * time.Second, Retry: time.Hour,
 		CanaryAddr: fmt.Sprintf("0.0.0.0:%d", canaryPort), Source: src,

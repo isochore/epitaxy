@@ -16,12 +16,13 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
-	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
-	"github.com/isoyuki/valence/internal/admission"
-	"github.com/isoyuki/valence/internal/featuregate"
-	"github.com/isoyuki/valence/internal/rollout"
-	agilityv1 "github.com/isoyuki/valence/proto/valence/agility/v1"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/admission"
+	"github.com/isochore/epitaxy/internal/featuregate"
+	"github.com/isochore/epitaxy/internal/rollout"
+	agilityv1 "github.com/isochore/epitaxy/proto/epitaxy/agility/v1"
 )
 
 // holds waits for a condition while the soak passes again and again, and
@@ -130,7 +131,7 @@ func TestPreFlightStopsUnsupportedPolicies(t *testing.T) {
 			p.Spec.TargetProfile = profile("PureMLDSA", "ML-DSA-65", true)
 		})},
 		{"mtc-podcert", "CredentialDelivery", "DeliveryModeUnsupported", false, native("ControlPlanePodCertificateRequest", profile("CompactMerkleTreeCertExperimental", "ML-DSA-44", false))},
-		{"composite-rsa", "CredentialDelivery", "AgentKeyUnsupported", false, native("ValenceCsiEphemeral", profile("CompositeMLDSA", "id-MLDSA65-RSA3072-PSS-SHA512", false))},
+		{"composite-rsa", "CredentialDelivery", "AgentKeyUnsupported", false, native("EpitaxyCsiEphemeral", profile("CompositeMLDSA", "id-MLDSA65-RSA3072-PSS-SHA512", false))},
 		{"socketreset-envoy", "KernelGuard", "SocketResetNeedsNativePods", true, noChecks(func(p *v1alpha1.CryptoMigrationPolicy) {
 			p.Spec.DowngradeProtection = v1alpha1.DowngradeProtectionSpec{Mode: "SocketReset"}
 		})},
@@ -178,6 +179,43 @@ func TestProxyProtocolListener(t *testing.T) {
 	}))
 	if pol := holds(t, p, key, nss, rollout.HybridCanary, rollout.CondProgressing, rollout.ReasonProxyProtocol, ns+"/selected"); pol.Status.StepIndex != 1 {
 		t.Fatalf("step %d", pol.Status.StepIndex)
+	}
+}
+
+// One policy moves two listeners of a port. A second policy for the same Gateway gets a conflict, also
+// for another listener: the Envoy pods are the same, and the certificate broker refuses a pod with two policies.
+func TestTwoListenersOfOneGateway(t *testing.T) {
+	ns := "two-listeners"
+	nss := []string{ns, envoyNamespace}
+	admin2 := gwapiv1.LocalPolicyTargetReferenceWithSectionName{
+		LocalPolicyTargetReference: gwapiv1.LocalPolicyTargetReference{Group: gwapiv1.GroupName, Kind: "Gateway", Name: "edge"},
+		SectionName:                ptr.To(gwapiv1.SectionName("admin")),
+	}
+	key := gatewayFixture(t, ns, func(p *v1alpha1.CryptoMigrationPolicy) { p.Spec.TargetRefs = append(p.Spec.TargetRefs, admin2) })
+	// HTTP/3 of one listener gives every listener of the port a chain on the QUIC listener.
+	create(t, trafficPolicy(ns, "h3", map[string]any{
+		"targetRefs": []any{map[string]any{"group": "gateway.networking.k8s.io", "kind": "Gateway", "name": "edge", "sectionName": "admin"}}, "http3": map[string]any{},
+	}))
+	p := startOperator(t, featuregate.Gates{featuregate.EnvoyMLDSACertificates: true})
+	connectAgents(t, p)
+	first := reach(t, p, key, nss, rollout.HybridCanary, 1)
+	spec := eppSpec(t, ns, key.Name)
+	for _, s := range []string{"epitaxy-canary-gw-0", "epitaxy-canary-gw-1", ns + "/edge/admin", ns + "/edge/https-quic"} {
+		if !strings.Contains(spec, s) {
+			t.Errorf("the patch lacks %s: %s", s, spec)
+		}
+	}
+
+	second := first.DeepCopy()
+	second.ObjectMeta = metav1.ObjectMeta{Namespace: ns, Name: "second"}
+	second.Status = v1alpha1.CryptoMigrationPolicyStatus{}
+	second.Spec.TargetRefs = []gwapiv1.LocalPolicyTargetReferenceWithSectionName{admin2}
+	create(t, second)
+	pol := drive(t, p, client.ObjectKeyFromObject(second), nss, func(pol *v1alpha1.CryptoMigrationPolicy) bool {
+		return meta.IsStatusConditionTrue(pol.Status.Conditions, rollout.CondConflict)
+	}, nil)
+	if pol.Status.TargetPodSelector != nil {
+		t.Errorf("the policy in conflict still selects pods: %v", pol.Status.TargetPodSelector)
 	}
 }
 
@@ -252,10 +290,10 @@ func TestMissedCanaryPodHoldsTheStep(t *testing.T) {
 	ns := "missed-canary"
 	nss := []string{ns}
 	key := deploymentFixture(t, ns, 2, replicaPolicy)
-	injectWithWebhook(t, key, func(pod *corev1.Pod) bool { return strings.Contains(pod.Name, "valence-canary") })
+	injectWithWebhook(t, key, func(pod *corev1.Pod) bool { return strings.Contains(pod.Name, "epitaxy-canary") })
 	p := startOperator(t, nil)
 	connectAgents(t, p)
-	holds(t, p, key, nss, rollout.HybridCanary, rollout.CondProgressing, rollout.ReasonCanaryNotInjected, "shop-valence-canary-")
+	holds(t, p, key, nss, rollout.HybridCanary, rollout.CondProgressing, rollout.ReasonCanaryNotInjected, "shop-epitaxy-canary-")
 }
 
 // Issuers that cannot serve an alpha strategy hold the policy before PurePQCCanary, with the reason.
@@ -297,7 +335,7 @@ func TestCompositeRequestRejected(t *testing.T) {
 				Rule:       admissionregistrationv1.Rule{APIGroups: []string{"cert-manager.io"}, APIVersions: []string{"v1"}, Resources: []string{"certificaterequests"}},
 			}}}},
 			Validations: []admissionregistrationv1.Validation{{
-				Expression: "object.metadata.annotations['valence.io/slot'] != 'pqc'", Message: "x509: cannot verify signature: algorithm unimplemented",
+				Expression: "object.metadata.annotations['epitaxy.isochore.github.io/slot'] != 'pqc'", Message: "x509: cannot verify signature: algorithm unimplemented",
 			}},
 		}},
 		&admissionregistrationv1.ValidatingAdmissionPolicyBinding{ObjectMeta: metav1.ObjectMeta{Name: ns}, Spec: admissionregistrationv1.ValidatingAdmissionPolicyBindingSpec{
@@ -313,7 +351,7 @@ func TestCompositeRequestRejected(t *testing.T) {
 	// The API server starts to enforce a new admission policy some time after its creation.
 	probe := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "cert-manager.io/v1", "kind": "CertificateRequest",
-		"metadata": map[string]any{"namespace": ns, "name": "probe", "annotations": map[string]any{"valence.io/slot": "pqc"}},
+		"metadata": map[string]any{"namespace": ns, "name": "probe", "annotations": map[string]any{"epitaxy.isochore.github.io/slot": "pqc"}},
 		"spec":     map[string]any{"request": "AAAA", "issuerRef": map[string]any{"name": "pqc-ca"}},
 	}}
 	if !waitUntil(t, 60*time.Second, func() bool {

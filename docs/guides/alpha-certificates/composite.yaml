@@ -8,7 +8,7 @@ metadata:
     # The cert-manager webhook cannot verify a composite signature and rejects each request.
     cert-manager.io/disable-validation: "true"
 ---
-apiVersion: reference-ca.valence.io/v1alpha1
+apiVersion: reference-ca.epitaxy.isochore.github.io/v1alpha1
 kind: ReferenceClusterIssuer
 metadata: {name: composite}
 spec: {mode: X509, algorithm: id-MLDSA65-ECDSA-P256-SHA512, trustAnchorID: "32473.20"}
@@ -37,8 +37,7 @@ spec:
       volumes:
       - name: credentials
         csi:
-          driver: csi.valence.io
-          readOnly: true
+          driver: csi.epitaxy.isochore.github.io
           volumeAttributes: {mode: files, policy: composite/web}
 ---
 # Its own identity: TrustSync checks all pods of the service account of a caller.
@@ -67,12 +66,12 @@ spec:
           sources:
           - configMap: {name: classical-ca, items: [{key: ca.crt, path: classical.crt}]}
           - clusterTrustBundle:
-              signerName: valence.io/workload
-              labelSelector: {matchLabels: {valence.io/trust: composite}}
+              signerName: epitaxy.isochore.github.io/workload
+              labelSelector: {matchLabels: {epitaxy.isochore.github.io/policy-namespace: composite}}
               path: pqc.crt
               optional: true
 ---
-apiVersion: valence.io/v1alpha1
+apiVersion: epitaxy.isochore.github.io/v1alpha1
 kind: CryptoMigrationPolicy
 metadata: {name: web, namespace: composite}
 spec:
@@ -81,10 +80,9 @@ spec:
     certificateStrategy: CompositeMLDSA
     targetSignatureAlgorithm: id-MLDSA65-ECDSA-P256-SHA512
   credentialBindings:
-    deliveryMode: ValenceCsiEphemeral
+    deliveryMode: EpitaxyCsiEphemeral
     classicalFallbackIssuerRef: {name: classical-ca, kind: ClusterIssuer, group: cert-manager.io}
-    pqcIssuerRef: {name: composite, kind: ReferenceClusterIssuer, group: reference-ca.valence.io}
-    trustBundleSelector: {matchLabels: {valence.io/trust: composite}}
+    pqcIssuerRef: {name: composite, kind: ReferenceClusterIssuer, group: reference-ca.epitaxy.isochore.github.io}
   rolloutStrategy:
     executionMode: ReplicaCanary
     canaryStepsPercent: [50]

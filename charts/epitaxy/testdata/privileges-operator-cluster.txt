@@ -1,0 +1,9 @@
+# What the operator can change with an empty operator.namespaces, in addition to privileges.txt.
+epitaxy-operator rbac cluster patch pods
+epitaxy-operator rbac cluster create,patch services
+epitaxy-operator rbac cluster create,patch deployments.apps
+epitaxy-operator rbac cluster patch httproutes.gateway.networking.k8s.io
+epitaxy-operator rbac cluster create,patch envoypatchpolicies.gateway.envoyproxy.io
+epitaxy-operator rbac cluster create,delete certificaterequests.cert-manager.io
+epitaxy-operator rbac cluster update cryptomigrationpolicies.epitaxy.isochore.github.io
+epitaxy-operator rbac cluster update cryptomigrationpolicies/finalizers.epitaxy.isochore.github.io

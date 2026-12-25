@@ -44,6 +44,8 @@ fn pod(i: usize, ns: &str, name: String, sa: String, workload: WorkloadKey) -> P
         )),
         secrets: vec!["workload-tls".into()],
         sa_token: true,
+        mirror: false,
+        started: 0,
     }
 }
 
@@ -53,6 +55,10 @@ fn memory_at_the_default_caps() {
     let limits = Limits::default();
     let before = rss_kib();
     let mut m = Model::new(limits, "cluster.local");
+    let services = ("10.96.0.0".parse().unwrap(), 12);
+    m.cluster
+        .service_ranges
+        .insert("kubernetes".into(), vec![services]);
     let peers = 2_000;
     for i in 0..peers {
         let w = WorkloadKey::new("callers", "Deployment", &format!("caller-{i}"));
@@ -135,6 +141,10 @@ fn memory_at_the_default_caps() {
                         .collect();
                 }
                 rejected += u64::from(m.ingest_flow(&node, &f, now + minute * 60).is_err());
+                f.role = Role::Client as i32;
+                f.peer_address = vec![203, 0, e as u8, 9];
+                f.server_certificates.clear();
+                rejected += u64::from(m.ingest_flow(&node, &f, now + minute * 60).is_err());
             }
         }
     }
@@ -181,6 +191,10 @@ fn memory_at_the_default_caps() {
 #[ignore = "measures memory: run in a release build on Linux"]
 fn memory_of_a_hostile_node() {
     let mut m = Model::new(Limits::default(), "cluster.local");
+    let services = ("10.96.0.0".parse().unwrap(), 12);
+    m.cluster
+        .service_ranges
+        .insert("kubernetes".into(), vec![services]);
     let workloads = 110;
     for i in 0..workloads {
         let w = WorkloadKey::new("shop", "Deployment", &format!("service-{i}"));
@@ -194,7 +208,7 @@ fn memory_of_a_hostile_node() {
         for i in 0..workloads {
             for e in 0..200usize {
                 let long = |n: usize| format!("{e:0n$}");
-                let f = FlowCryptoSummary {
+                let mut f = FlowCryptoSummary {
                     workload_namespace: "shop".into(),
                     workload_name: format!("service-{i}"),
                     workload_kind: "Deployment".into(),
@@ -221,6 +235,9 @@ fn memory_of_a_hostile_node() {
                     }],
                     ..Default::default()
                 };
+                let _ = m.ingest_flow("evil", &f, now + slot * 120);
+                f.role = Role::Client as i32;
+                f.peer_address = vec![203, 0, 113, 9];
                 let _ = m.ingest_flow("evil", &f, now + slot * 120);
             }
         }

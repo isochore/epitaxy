@@ -8,7 +8,7 @@
 //! | `datapath` | each run of the kernel programs, and the capture traffic of a connection |
 //! | `application` | handshake latency, handshake rate and throughput with and without the probe |
 //!
-//! `datapath` and `application` need root, and `VALENCE_GOPEER` with the Go peer.
+//! `datapath` and `application` need root, and `EPITAXY_GOPEER` with the Go peer.
 
 #[path = "../probe/peers.rs"]
 mod peers;
@@ -17,7 +17,7 @@ mod rig;
 
 #[allow(clippy::all, clippy::pedantic, unsafe_code, unused_imports, dead_code)]
 mod skel {
-    include!(concat!(env!("OUT_DIR"), "/valence_timing.skel.rs"));
+    include!(concat!(env!("OUT_DIR"), "/epitaxy_timing.skel.rs"));
 }
 
 use std::mem::MaybeUninit;
@@ -33,7 +33,7 @@ use rig::{Rig, T, pod, until};
 use serde_json::{Value, json};
 use wire::{QuicDir, quic::QuicFlow};
 
-const NAME: &str = "wt-suites-bench";
+const NAME: &str = "epitaxy-bench";
 const SERVER: &str = "11111111-2222-4333-8444-000000000001";
 const CLIENT: &str = "11111111-2222-4333-8444-000000000002";
 const ADDR: &str = "10.235.0.1";
@@ -170,7 +170,7 @@ impl Node {
             format!("ip -n {c} addr add 10.235.0.2/24 dev eth0 && ip -n {c} link set eth0 up"),
         ];
         let mut rig = Rig::new(NAME, &links, &pods())?;
-        let peer = std::env::var("VALENCE_GOPEER").map_err(|_| "VALENCE_GOPEER is not set")?;
+        let peer = std::env::var("EPITAXY_GOPEER").map_err(|_| "EPITAXY_GOPEER is not set")?;
         let (crt, key) = rig.pki.server("server", &["server.test"]);
         let at = format!("{ADDR}:8443");
         let tls = [
@@ -234,7 +234,7 @@ impl Node {
 
 /// Times each run of one BPF program.
 struct Timer {
-    skel: skel::ValenceTimingSkel<'static>,
+    skel: skel::EpitaxyTimingSkel<'static>,
     _links: [libbpf_rs::Link; 2],
 }
 
@@ -243,7 +243,7 @@ impl Timer {
     fn attach(target: BorrowedFd<'_>, function: &str, min_len: Option<u32>) -> T<Self> {
         let e = |e: libbpf_rs::Error| format!("time {function}: {e:#}");
         let storage = Box::leak(Box::new(MaybeUninit::uninit()));
-        let mut open = skel::ValenceTimingSkelBuilder::default()
+        let mut open = skel::EpitaxyTimingSkelBuilder::default()
             .open(storage)
             .map_err(e)?;
         if let Some(r) = open.maps.rodata_data.as_deref_mut() {
@@ -350,30 +350,30 @@ fn datapath() -> T {
         .iter()
         .map(|p| {
             Ok((
-                format!("valence_{p}"),
-                pinned(&node.rig.pins.join(format!("links/valence_{p}")))?,
+                format!("epitaxy_{p}"),
+                pinned(&node.rig.pins.join(format!("links/epitaxy_{p}")))?,
             ))
         })
         .collect::<T<_>>()?;
 
     // The measurement of a program that does nothing, on the same packets.
     let storage = Box::leak(Box::new(MaybeUninit::uninit()));
-    let mut nothing = skel::ValenceTimingSkelBuilder::default()
+    let mut nothing = skel::EpitaxyTimingSkelBuilder::default()
         .open(storage)
         .map_err(|e| e.to_string())?;
     for mut p in nothing.open_object_mut().progs_mut() {
-        p.set_autoload(p.name() == "valence_nothing");
+        p.set_autoload(p.name() == "epitaxy_nothing");
     }
     let nothing = nothing.load().map_err(|e| e.to_string())?;
-    let root = std::fs::File::open(format!("/sys/fs/cgroup/valence-test-{NAME}"))
+    let root = std::fs::File::open(format!("/sys/fs/cgroup/epitaxy-test-{NAME}"))
         .map_err(|e| e.to_string())?;
     let _link = nothing
         .progs
-        .valence_nothing
+        .epitaxy_nothing
         .attach_cgroup(root.as_raw_fd())
         .map_err(|e| e.to_string())?;
 
-    // The ring buffers wrap once. In a guest, the first write to a page can fault in the hypervisor.
+    // The capture ring buffer wraps once. In a guest, the first write to a page can fault in the hypervisor.
     node.handshakes(6_000, 2)?;
     // Data packets, with at least 20 bytes after the headers. The rest is the TCP handshake and ACKs.
     let data = Some(72);
@@ -381,8 +381,8 @@ fn datapath() -> T {
         let mut timers = vec![(
             "nothing".to_owned(),
             Timer::attach(
-                nothing.progs.valence_nothing.as_fd(),
-                "valence_nothing",
+                nothing.progs.epitaxy_nothing.as_fd(),
+                "epitaxy_nothing",
                 min_len,
             )?,
         )];
@@ -410,7 +410,7 @@ fn datapath() -> T {
 
     // The records of the capture ring buffer have a fixed size.
     let p = probe::Probe::load(&probe::Options {
-        cgroup: format!("/sys/fs/cgroup/valence-test-{NAME}").into(),
+        cgroup: format!("/sys/fs/cgroup/epitaxy-test-{NAME}").into(),
         pin_root: node.rig.pins.clone(),
         skip_own_cgroup: true,
     })

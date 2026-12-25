@@ -22,9 +22,9 @@ use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
 use tokio_stream::wrappers::{ReceiverStream, TcpListenerStream, UnixListenerStream};
 use tonic::{Request, Response, Status, Streaming};
 
-pub const ENGINE_NAME: &str = "valence-cbom-engine.valence-system.svc";
-pub const AGENT_NAME: &str = "valence-credential-agent.valence-system.svc";
-pub const OPERATOR_NAME: &str = "valence-operator.valence-system.svc";
+pub const ENGINE_NAME: &str = "epitaxy-cbom-engine.epitaxy-system.svc";
+pub const AGENT_NAME: &str = "epitaxy-credential-agent.epitaxy-system.svc";
+pub const OPERATOR_NAME: &str = "epitaxy-operator.epitaxy-system.svc";
 
 /// A CA and server certificates for both names, written to `dir`.
 pub struct Pki {
@@ -41,7 +41,7 @@ impl Pki {
         let mut ca = CertificateParams::new(Vec::new()).unwrap();
         ca.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
         ca.distinguished_name
-            .push(rcgen::DnType::CommonName, "valence probe test CA");
+            .push(rcgen::DnType::CommonName, "epitaxy probe test CA");
         let ca_key = KeyPair::generate().unwrap();
         let ca_pem = ca.self_signed(&ca_key).unwrap().pem();
         let issuer = Issuer::new(ca, ca_key);

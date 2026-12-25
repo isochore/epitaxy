@@ -57,9 +57,9 @@ impl Event {
             return Err(EventError::AbiVersion(version));
         }
         let want = match abi::EventKind(u32::from(kind)) {
-            abi::EventKind::VALENCE_EV_CONN_SUMMARY => mem::size_of::<ConnSummary>(),
-            abi::EventKind::VALENCE_EV_CAPTURE_CHUNK => mem::size_of::<CaptureChunk>(),
-            abi::EventKind::VALENCE_EV_QUIC_DGRAM => mem::size_of::<QuicDatagram>(),
+            abi::EventKind::EPITAXY_EV_CONN_SUMMARY => mem::size_of::<ConnSummary>(),
+            abi::EventKind::EPITAXY_EV_CAPTURE_CHUNK => mem::size_of::<CaptureChunk>(),
+            abi::EventKind::EPITAXY_EV_QUIC_DGRAM => mem::size_of::<QuicDatagram>(),
             _ => return Err(EventError::Kind(kind)),
         };
         if len as usize != want || b.len() < want {
@@ -67,10 +67,10 @@ impl Event {
         }
         let short = || EventError::Short(b.len());
         Ok(match abi::EventKind(u32::from(kind)) {
-            abi::EventKind::VALENCE_EV_CONN_SUMMARY => {
+            abi::EventKind::EPITAXY_EV_CONN_SUMMARY => {
                 Self::Summary(abi::from_bytes(b).ok_or_else(short)?)
             }
-            abi::EventKind::VALENCE_EV_CAPTURE_CHUNK => {
+            abi::EventKind::EPITAXY_EV_CAPTURE_CHUNK => {
                 let c: CaptureChunk = abi::from_bytes(b).ok_or_else(short)?;
                 if c.data_len == 0 || usize::from(c.data_len) > c.data.len() {
                     return Err(EventError::Field("data_len"));
@@ -213,7 +213,7 @@ mod tests {
     fn parse_checks_headers_and_lengths() {
         let s = record(
             ConnSummary::default(),
-            abi::EventKind::VALENCE_EV_CONN_SUMMARY,
+            abi::EventKind::EPITAXY_EV_CONN_SUMMARY,
             |s| s.local_port = 443,
         );
         assert!(matches!(Event::parse(&s), Ok(Event::Summary(x)) if x.local_port == 443));
@@ -233,7 +233,7 @@ mod tests {
         bad[0] = 2;
         assert!(matches!(Event::parse(&bad), Err(EventError::Length { .. })));
 
-        let kind = abi::EventKind::VALENCE_EV_CAPTURE_CHUNK;
+        let kind = abi::EventKind::EPITAXY_EV_CAPTURE_CHUNK;
         let c = record(CaptureChunk::default(), kind, |c| c.data_len = 3);
         assert!(matches!(Event::parse(&c), Ok(Event::Chunk(x)) if x.data().len() == 3));
         let c = record(CaptureChunk::default(), kind, |c| c.data_len = 2049);
@@ -241,7 +241,7 @@ mod tests {
         let c = record(CaptureChunk::default(), kind, |c| c.data_len = 0);
         assert_eq!(Event::parse(&c).unwrap_err(), EventError::Field("data_len"));
 
-        let kind = abi::EventKind::VALENCE_EV_QUIC_DGRAM;
+        let kind = abi::EventKind::EPITAXY_EV_QUIC_DGRAM;
         let q = record(QuicDatagram::default(), kind, |q| q.copied_len = 1537);
         assert_eq!(
             Event::parse(&q).unwrap_err(),

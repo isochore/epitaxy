@@ -35,28 +35,29 @@ import (
 	"k8s.io/client-go/tools/events"
 	"k8s.io/utils/clock"
 	ctrl "sigs.k8s.io/controller-runtime"
-	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
-	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	"sigs.k8s.io/controller-runtime/pkg/source"
 
-	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
-	"github.com/isoyuki/valence/internal/agentsync"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/agentsync"
 )
 
-// Secrets in valence-system that the rotation writes.
+// Secrets in epitaxy-system that the rotation writes.
 const (
-	WebhookSecret   = "valence-operator-webhook-tls"
-	APIServerSecret = "valence-apiserver-tls"
-	StateSecret     = "valence-serving-state"
+	WebhookSecret   = "epitaxy-operator-webhook-tls"
+	APIServerSecret = "epitaxy-apiserver-tls"
+	StateSecret     = "epitaxy-serving-state"
+	// BundleSecret holds the CA bundle in key ca.crt. The cainjector of cert-manager copies it into the
+	// webhook configurations and the APIService, whose annotations name it.
+	BundleSecret = "epitaxy-serving-ca"
 
-	// ConditionRotationBlocked is set on APIService v1alpha1.agility.valence.io.
+	// ConditionRotationBlocked is set on APIService v1alpha1.agility.epitaxy.isochore.github.io.
 	ConditionRotationBlocked = "ServingCertificateRotationBlocked"
 
-	fieldOwner = client.FieldOwner("valence-operator")
+	fieldOwner = client.FieldOwner("epitaxy-operator")
 )
 
 // Keys of the state Secret.
@@ -69,7 +70,6 @@ const (
 	kNextCA      = "next-ca.crt"   // the CA of the new certificates, during the canary
 	kCanarySince = "canary-since"
 	kCanaryUID   = "canary-uid"
-	kActivated   = "activated" // when the servers got the certificates of the last rotation
 )
 
 type role struct{ name, secret, service string }
@@ -80,46 +80,31 @@ func nextKey(r role) string { return "next-" + r.name + ".key" }
 func nextCrt(r role) string { return "next-" + r.name + ".crt" }
 
 // Serving rotates the serving certificates of the webhooks and of APIService
-// v1alpha1.agility.valence.io through the canary APIService, and renders the webhook configurations and the APIService with the
-// trusted CA bundle. It runs on the leader.
+// v1alpha1.agility.epitaxy.isochore.github.io through the canary APIService. It writes the trusted CA
+// bundle to Secret epitaxy-serving-ca and only reads the objects that the cainjector writes. It runs on
+// the leader.
 type Serving struct {
 	Client client.Client
-	// APIReader reads the Secrets without a cache, so the CA keys in valence-system never enter an informer.
+	// APIReader reads the Secrets without a cache, so the CA keys in epitaxy-system never enter an informer.
 	APIReader client.Reader
 	Recorder  events.EventRecorder
 	Clock     clock.Clock
 	Log       logr.Logger
 
-	Protected     []string
-	SunsetPolicy  admissionregistrationv1.FailurePolicyType
-	Issuer        *v1alpha1.ExternalIssuerReference // the Valence internal CA, a cert-manager CA issuer
+	Issuer        *v1alpha1.ExternalIssuerReference // the Epitaxy internal CA, a cert-manager CA issuer
 	CASecret      string                            // the Secret of that issuer; a new CA in it starts a rotation
 	ClusterDomain string
 	Duration      time.Duration // lifetime of a serving certificate; renewal at two thirds
 	Overlap       time.Duration // old and new CA stay together this long
-	Timeout       time.Duration // the canary APIService must report Available=True within this time
+	Timeout       time.Duration // the kube-apiserver must accept and trust the new certificate within this time
 	Retry         time.Duration // a blocked rotation starts again after this time
-	// SourcePeriod is the poll period of the CertSource of every replica. The
-	// configurations are created only two periods after the first certificates exist.
-	SourcePeriod time.Duration
 }
 
 func (s *Serving) SetupWithManager(mgr ctrl.Manager) error {
 	one := handler.EnqueueRequestsFromMapFunc(func(context.Context, client.Object) []reconcile.Request {
 		return []reconcile.Request{{NamespacedName: client.ObjectKey{Name: "serving"}}}
 	})
-	named := func(names ...string) builder.Predicates {
-		return builder.WithPredicates(predicate.NewPredicateFuncs(func(o client.Object) bool { return slices.Contains(names, o.GetName()) }))
-	}
-	apis := &unstructured.Unstructured{}
-	apis.SetAPIVersion("apiregistration.k8s.io/v1")
-	apis.SetKind("APIService")
-	return ctrl.NewControllerManagedBy(mgr).Named("serving").
-		WatchesRawSource(sourceOnce(one)).
-		Watches(&admissionregistrationv1.MutatingWebhookConfiguration{}, one, named(MutatingName)).
-		Watches(&admissionregistrationv1.ValidatingWebhookConfiguration{}, one, named(ValidatingName)).
-		Watches(apis, one, named(APIServiceName, CanaryName)).
-		Complete(s)
+	return ctrl.NewControllerManagedBy(mgr).Named("serving").WatchesRawSource(sourceOnce(one)).Complete(s)
 }
 
 type secretData map[string][]byte
@@ -136,7 +121,10 @@ func (s *Serving) secret(ctx context.Context, name string) (secretData, error) {
 }
 
 func (s *Serving) writeSecret(ctx context.Context, name string, data secretData, typ corev1.SecretType) error {
-	ac := corev1ac.Secret(name, Namespace).WithType(typ).WithData(data).WithLabels(map[string]string{"app.kubernetes.io/managed-by": "valence-operator"})
+	ac := corev1ac.Secret(name, Namespace).WithType(typ).WithData(data).WithLabels(map[string]string{"app.kubernetes.io/managed-by": "epitaxy-operator"})
+	if name == BundleSecret {
+		ac.WithAnnotations(map[string]string{"cert-manager.io/allow-direct-injection": "true"})
+	}
 	if err := s.Client.Apply(ctx, ac, fieldOwner, client.ForceOwnership); err != nil {
 		return fmt.Errorf("apply Secret %s: %w", name, err)
 	}
@@ -176,7 +164,7 @@ func (s *Serving) Reconcile(ctx context.Context, _ reconcile.Request) (reconcile
 		next[kTrusted] = st[kKeep]
 		delete(next, kKeep)
 		delete(next, kRetireAfter)
-		s.event(corev1.EventTypeNormal, "OldCARemoved", "the caBundle values hold only the CA of the serving certificates")
+		s.event(corev1.EventTypeNormal, "OldCARemoved", "Secret "+BundleSecret+" holds only the CA of the serving certificates")
 	case now.Before(parseTime(st[kBlocked])):
 	default:
 		why, err := s.rotationDue(ctx, now, active)
@@ -203,14 +191,14 @@ func (s *Serving) Reconcile(ctx context.Context, _ reconcile.Request) (reconcile
 	}
 	// The bundle always holds the CA of the certificates that the servers have,
 	// so no write order or crash can leave a server with an untrusted certificate.
-	bundle := next[kTrusted]
+	bundle := Union(next[kTrusted], next[kNextCA])
 	for _, r := range roles {
 		bundle = Union(bundle, active[r.name]["ca.crt"])
 	}
-	// A new configuration waits until every replica serves the certificate; an existing one already trusts it.
-	create := len(active[roles[0].name]["tls.crt"]) > 0 && !now.Before(parseTime(next[kActivated]).Add(2*s.SourcePeriod))
-	if err := s.render(ctx, bundle, create); err != nil {
-		return reconcile.Result{}, err
+	if len(bundle) > 0 {
+		if err := s.writeSecret(ctx, BundleSecret, secretData{"ca.crt": bundle}, corev1.SecretTypeOpaque); err != nil {
+			return reconcile.Result{}, err
+		}
 	}
 	return reconcile.Result{RequeueAfter: requeue}, nil
 }
@@ -270,7 +258,7 @@ func (s *Serving) startIssue(ctx context.Context, next secretData) error {
 			return fmt.Errorf("encode serving key: %w", err)
 		}
 		sum := sha256.Sum256(der)
-		name := "valence-serving-" + r.name + "-" + hex.EncodeToString(sum[:])[:12]
+		name := "epitaxy-serving-" + r.name + "-" + hex.EncodeToString(sum[:])[:12]
 		cr := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{
 			"request":   base64.StdEncoding.EncodeToString(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der})),
 			"issuerRef": agentsync.IssuerRefObject(s.Issuer),
@@ -366,45 +354,79 @@ func (s *Serving) deleteRequests(ctx context.Context, names [][]byte) error {
 	return nil
 }
 
-// canaryStep moves the servers to the new certificate once the kube-apiserver accepted it on the canary, or holds on timeout.
+// canaryStep moves the servers to the new certificate once the kube-apiserver accepted it on the canary
+// and has the new CA in every caBundle, or holds on timeout.
 func (s *Serving) canaryStep(ctx context.Context, now time.Time, st, next secretData, active map[string]secretData) error {
 	available, why, err := s.canaryAvailable(ctx, st, next)
 	if err != nil {
 		return err
 	}
+	reason, why := "CanaryUnavailable", fmt.Sprintf("the canary APIService %s did not report Available=True within %s (%s)", CanaryName, s.Timeout, why)
 	if available {
-		trusted := Union(st[kTrusted], st[kNextCA])
-		bundle := trusted
-		for _, r := range roles {
-			bundle = Union(bundle, active[r.name]["ca.crt"])
-		}
-		// Old and new CA in every caBundle before any server changes its certificate.
-		if err := s.render(ctx, bundle, false); err != nil {
+		untrusting, err := s.untrusting(ctx, st[kNextCA])
+		if err != nil {
 			return err
 		}
-		for _, r := range roles {
-			data := secretData{"tls.crt": st[nextCrt(r)], "tls.key": st[nextKey(r)], "ca.crt": st[kNextCA]}
-			if err := s.writeSecret(ctx, r.secret, data, corev1.SecretTypeTLS); err != nil {
-				return err
-			}
-			active[r.name] = data
+		if untrusting == "" {
+			return s.switchServers(ctx, now, st, next, active)
 		}
-		next[kTrusted], next[kKeep] = trusted, st[kNextCA]
-		next[kRetireAfter] = []byte(now.Add(s.Overlap).UTC().Format(time.RFC3339))
-		next[kActivated] = []byte(now.UTC().Format(time.RFC3339Nano))
-		s.clearCanary(next)
-		s.event(corev1.EventTypeNormal, "Rotated", "the kube-apiserver accepted the new certificate; the old CA stays in the caBundle values until "+string(next[kRetireAfter]))
-		return s.setBlocked(ctx, metav1.ConditionFalse, "Rotated", "the last rotation finished")
+		reason, why = "CABundleNotInjected", fmt.Sprintf("cert-manager did not write the new CA into the caBundle of %s within %s", untrusting, s.Timeout)
 	}
 	if now.Sub(parseTime(st[kCanarySince])) < s.Timeout {
 		return nil
 	}
 	s.clearCanary(next)
 	next[kBlocked] = []byte(now.Add(s.Retry).UTC().Format(time.RFC3339))
-	msg := fmt.Sprintf("the canary APIService %s did not report Available=True within %s (%s); the servers keep the old certificate, and the rotation starts again after %s",
-		CanaryName, s.Timeout, why, string(next[kBlocked]))
+	msg := fmt.Sprintf("%s; the servers keep the old certificate, and the rotation starts again after %s", why, string(next[kBlocked]))
 	s.event(corev1.EventTypeWarning, ConditionRotationBlocked, msg)
-	return s.setBlocked(ctx, metav1.ConditionTrue, "CanaryUnavailable", msg)
+	return s.setBlocked(ctx, metav1.ConditionTrue, reason, msg)
+}
+
+func (s *Serving) switchServers(ctx context.Context, now time.Time, st, next secretData, active map[string]secretData) error {
+	for _, r := range roles {
+		data := secretData{"tls.crt": st[nextCrt(r)], "tls.key": st[nextKey(r)], "ca.crt": st[kNextCA]}
+		if err := s.writeSecret(ctx, r.secret, data, corev1.SecretTypeTLS); err != nil {
+			return err
+		}
+		active[r.name] = data
+	}
+	next[kTrusted], next[kKeep] = Union(st[kTrusted], st[kNextCA]), st[kNextCA]
+	next[kRetireAfter] = []byte(now.Add(s.Overlap).UTC().Format(time.RFC3339))
+	s.clearCanary(next)
+	s.event(corev1.EventTypeNormal, "Rotated", "the kube-apiserver accepted the new certificate; the old CA stays in Secret "+BundleSecret+" until "+string(next[kRetireAfter]))
+	return s.setBlocked(ctx, metav1.ConditionFalse, "Rotated", "the last rotation finished")
+}
+
+// untrusting names an object whose caBundle does not hold every certificate of ca yet, or returns "".
+// A missing object does not count, because the kube-apiserver then calls no server for it.
+func (s *Serving) untrusting(ctx context.Context, ca []byte) (string, error) {
+	var m admissionregistrationv1.MutatingWebhookConfiguration
+	var v admissionregistrationv1.ValidatingWebhookConfiguration
+	api := newAPIService()
+	for _, o := range []struct {
+		name string
+		into client.Object
+	}{{MutatingName, &m}, {ValidatingName, &v}, {APIServiceName, api}} {
+		if err := s.APIReader.Get(ctx, client.ObjectKey{Name: o.name}, o.into); client.IgnoreNotFound(err) != nil {
+			return "", fmt.Errorf("get the caBundle of %s: %w", o.name, err)
+		}
+	}
+	lacks := func(bundle []byte) bool { return !bytes.Equal(Union(bundle, ca), bundle) }
+	if slices.ContainsFunc(m.Webhooks, func(w admissionregistrationv1.MutatingWebhook) bool { return lacks(w.ClientConfig.CABundle) }) {
+		return "MutatingWebhookConfiguration " + MutatingName, nil
+	}
+	if slices.ContainsFunc(v.Webhooks, func(w admissionregistrationv1.ValidatingWebhook) bool { return lacks(w.ClientConfig.CABundle) }) {
+		return "ValidatingWebhookConfiguration " + ValidatingName, nil
+	}
+	encoded, _, _ := unstructured.NestedString(api.Object, "spec", "caBundle")
+	bundle, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return "", fmt.Errorf("decode the caBundle of APIService %s: %w", APIServiceName, err)
+	}
+	if api.GetName() != "" && lacks(bundle) {
+		return "APIService " + APIServiceName, nil
+	}
+	return "", nil
 }
 
 func (s *Serving) clearCanary(next secretData) {
@@ -422,9 +444,7 @@ func (s *Serving) clearCanary(next secretData) {
 // it is not. Only the object that this rotation created counts, so an old
 // status cannot pass the check.
 func (s *Serving) canaryAvailable(ctx context.Context, st, next secretData) (bool, string, error) {
-	got := &unstructured.Unstructured{}
-	got.SetAPIVersion("apiregistration.k8s.io/v1")
-	got.SetKind("APIService")
+	got := newAPIService()
 	err := s.APIReader.Get(ctx, client.ObjectKey{Name: CanaryName}, got)
 	if err == nil && string(got.GetUID()) != string(st[kCanaryUID]) {
 		if err := s.Client.Delete(ctx, got); client.IgnoreNotFound(err) != nil {
@@ -433,7 +453,7 @@ func (s *Serving) canaryAvailable(ctx context.Context, st, next secretData) (boo
 		err = apierrors.NewNotFound(metav1.SchemeGroupVersion.WithResource("apiservices").GroupResource(), CanaryName)
 	}
 	if apierrors.IsNotFound(err) {
-		obj := apiService(CanaryName, CanaryGroup, ServiceName, CanaryPort, st[kNextCA])
+		obj := canaryAPIService(st[kNextCA])
 		owner, err := s.owner(ctx)
 		if err != nil {
 			return false, "", err
@@ -460,8 +480,8 @@ func (s *Serving) canaryAvailable(ctx context.Context, st, next secretData) (boo
 // deleteCanary removes the canary APIService outside a rotation: an
 // unavailable APIService breaks discovery and blocks namespace deletion.
 func (s *Serving) deleteCanary(ctx context.Context) error {
-	obj := apiService(CanaryName, CanaryGroup, ServiceName, CanaryPort, nil)
-	if err := s.Client.Get(ctx, client.ObjectKeyFromObject(obj), obj); apierrors.IsNotFound(err) {
+	obj := canaryAPIService(nil)
+	if err := s.APIReader.Get(ctx, client.ObjectKeyFromObject(obj), obj); apierrors.IsNotFound(err) {
 		return nil
 	}
 	if err := s.Client.Delete(ctx, obj); client.IgnoreNotFound(err) != nil {
@@ -472,11 +492,9 @@ func (s *Serving) deleteCanary(ctx context.Context) error {
 
 // setBlocked sets condition ServingCertificateRotationBlocked on the LiveCBOM APIService.
 func (s *Serving) setBlocked(ctx context.Context, status metav1.ConditionStatus, reason, msg string) error {
-	u := &unstructured.Unstructured{}
-	u.SetAPIVersion("apiregistration.k8s.io/v1")
-	u.SetKind("APIService")
+	u := newAPIService()
 	if err := s.APIReader.Get(ctx, client.ObjectKey{Name: APIServiceName}, u); err != nil {
-		// Before the first rotation there is no APIService; the event carries the message.
+		// Without the APIService, only the event carries the message.
 		return client.IgnoreNotFound(err)
 	}
 	conds, _, _ := unstructured.NestedSlice(u.Object, "status", "conditions")
@@ -505,74 +523,15 @@ func (s *Serving) setBlocked(ctx context.Context, status metav1.ConditionStatus,
 	return nil
 }
 
-// render writes both webhook configurations and the LiveCBOM APIService with
-// bundle, and repairs any drift. Without a bundle nothing exists yet, and the
-// cluster runs as if Valence had no webhooks. create false only updates objects that exist.
-func (s *Serving) render(ctx context.Context, bundle []byte, create bool) error {
-	if len(bundle) == 0 {
-		return nil
-	}
-	owner, err := s.owner(ctx)
-	if err != nil {
-		return err
-	}
-	mwc := MutatingConfig(bundle, s.Protected)
-	var gotM admissionregistrationv1.MutatingWebhookConfiguration
-	if err := s.ensure(ctx, create, owner, mwc, &gotM, func() bool { return equality.Semantic.DeepEqual(gotM.Webhooks, mwc.Webhooks) }, func() { gotM.Webhooks = mwc.Webhooks }); err != nil {
-		return err
-	}
-	vwc := ValidatingConfig(bundle, s.Protected, s.SunsetPolicy)
-	var gotV admissionregistrationv1.ValidatingWebhookConfiguration
-	if err := s.ensure(ctx, create, owner, vwc, &gotV, func() bool { return equality.Semantic.DeepEqual(gotV.Webhooks, vwc.Webhooks) }, func() { gotV.Webhooks = vwc.Webhooks }); err != nil {
-		return err
-	}
-	api := apiService(APIServiceName, "agility.valence.io", APIServerName, 443, bundle)
-	gotA := &unstructured.Unstructured{}
-	gotA.SetGroupVersionKind(api.GroupVersionKind())
-	want, _, _ := unstructured.NestedMap(api.Object, "spec")
-	return s.ensure(ctx, create, owner, api, gotA, func() bool {
-		have, _, _ := unstructured.NestedMap(gotA.Object, "spec")
-		return equality.Semantic.DeepEqual(have, want)
-	}, func() { _ = unstructured.SetNestedMap(gotA.Object, want, "spec") })
-}
-
-// owner makes the ClusterRole of the operator the owner of the webhook configurations and the
-// APIServices. An uninstall deletes the ClusterRole, and the garbage collector then deletes
-// these objects, also one that a stopping operator creates again. A configuration without the
-// operator behind it would reject or delay requests of the whole cluster.
+// owner makes the ClusterRole of the operator the owner of the canary APIService. An uninstall
+// deletes the ClusterRole, and the garbage collector then deletes the canary, also one that a
+// stopping operator creates again. An APIService without a server breaks discovery.
 func (s *Serving) owner(ctx context.Context) ([]metav1.OwnerReference, error) {
 	role := &metav1.PartialObjectMetadata{TypeMeta: metav1.TypeMeta{APIVersion: "rbac.authorization.k8s.io/v1", Kind: "ClusterRole"}}
 	if err := s.APIReader.Get(ctx, client.ObjectKey{Name: ServiceName}, role); err != nil {
-		return nil, fmt.Errorf("get ClusterRole %s, the owner of the webhook configurations: %w", ServiceName, err)
+		return nil, fmt.Errorf("get ClusterRole %s, the owner of the canary APIService: %w", ServiceName, err)
 	}
 	return []metav1.OwnerReference{{APIVersion: role.APIVersion, Kind: role.Kind, Name: role.Name, UID: role.UID}}, nil
-}
-
-// ensure creates desired with owner, or updates the object in got when it has
-// another owner or same reports a difference.
-func (s *Serving) ensure(ctx context.Context, create bool, owner []metav1.OwnerReference, desired, got client.Object, same func() bool, copySpec func()) error {
-	desired.SetOwnerReferences(owner)
-	err := s.Client.Get(ctx, client.ObjectKeyFromObject(desired), got)
-	switch {
-	case apierrors.IsNotFound(err) && !create:
-		return nil
-	case apierrors.IsNotFound(err):
-		if err := s.Client.Create(ctx, desired); err != nil {
-			return fmt.Errorf("create %s: %w", desired.GetName(), err)
-		}
-		return nil
-	case err != nil:
-		return fmt.Errorf("get %s: %w", desired.GetName(), err)
-	case same() && equality.Semantic.DeepEqual(got.GetOwnerReferences(), owner):
-		return nil
-	}
-	copySpec()
-	got.SetOwnerReferences(owner)
-	if err := s.Client.Update(ctx, got); err != nil {
-		return fmt.Errorf("repair %s: %w", desired.GetName(), err)
-	}
-	s.Log.Info("repaired drift", "object", desired.GetName())
-	return nil
 }
 
 func (s *Serving) event(typ, reason, note string) {

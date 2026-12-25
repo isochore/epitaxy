@@ -124,7 +124,7 @@ func issue(parent *pki, key crypto.Signer, cn string, ca bool) (*pki, error) {
 	}
 	tmpl := &x509.Certificate{
 		SerialNumber:          serial,
-		Subject:               pkix.Name{CommonName: cn, Organization: []string{"Valence test"}},
+		Subject:               pkix.Name{CommonName: cn, Organization: []string{"Epitaxy test"}},
 		NotBefore:             time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 		NotAfter:              time.Date(2036, 1, 1, 0, 0, 0, 0, time.UTC),
 		BasicConstraintsValid: true,
@@ -134,7 +134,7 @@ func issue(parent *pki, key crypto.Signer, cn string, ca bool) (*pki, error) {
 	if ca {
 		tmpl.KeyUsage |= x509.KeyUsageCertSign | x509.KeyUsageCRLSign
 	} else {
-		tmpl.DNSNames = []string{"server.valence.test"}
+		tmpl.DNSNames = []string{"server.epitaxy.test"}
 		tmpl.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}
 	}
 	signer, parentCert := key, tmpl
@@ -151,15 +151,15 @@ func issue(parent *pki, key crypto.Signer, cn string, ca bool) (*pki, error) {
 
 // chain issues a root and the given keys below it, each signed by the one before.
 func chain(root crypto.Signer, keys ...crypto.Signer) ([]*pki, error) {
-	p, err := issue(nil, root, "Valence test root", true)
+	p, err := issue(nil, root, "Epitaxy test root", true)
 	if err != nil {
 		return nil, err
 	}
 	out := []*pki{p}
 	for i, k := range keys {
-		cn := "Valence test intermediate"
+		cn := "Epitaxy test intermediate"
 		if i == len(keys)-1 {
-			cn = "server.valence.test"
+			cn = "server.epitaxy.test"
 		}
 		if p, err = issue(p, k, cn, i < len(keys)-1); err != nil {
 			return nil, err
@@ -253,7 +253,7 @@ func tlsFixtures() error {
 	if err != nil {
 		return err
 	}
-	ecClient, err := issue(ec[1], ecKey(elliptic.P256()), "client.valence.test", false)
+	ecClient, err := issue(ec[1], ecKey(elliptic.P256()), "client.epitaxy.test", false)
 	if err != nil {
 		return err
 	}
@@ -281,7 +281,7 @@ func tlsFixtures() error {
 	client := func(groups ...tls.CurveID) *tls.Config {
 		// The fixtures must show what a default client offers, and that includes TLS 1.2.
 		return &tls.Config{
-			RootCAs: pool(ec), ServerName: "server.valence.test", CurvePreferences: groups,
+			RootCAs: pool(ec), ServerName: "server.epitaxy.test", CurvePreferences: groups,
 			NextProtos: []string{"h2", "http/1.1"}, MinVersion: tls.VersionTLS12,
 		}
 	}
@@ -315,7 +315,7 @@ func tlsFixtures() error {
 		MinVersion:   tls.VersionTLS12, MaxVersion: tls.VersionTLS12,
 	}
 	rsaClient := &tls.Config{
-		RootCAs: pool(rsaChain), ServerName: "server.valence.test",
+		RootCAs: pool(rsaChain), ServerName: "server.epitaxy.test",
 		CurvePreferences: []tls.CurveID{tls.CurveP256}, MinVersion: tls.VersionTLS12, MaxVersion: tls.VersionTLS12,
 	}
 	cases = append(cases, tc{"tls12-rsa.bin", rsaClient, rsaServer})
@@ -379,7 +379,7 @@ func quicFlight(name string, ec []*pki, version quic.Version, retry bool) error 
 		tr.VerifySourceAddress = func(net.Addr) bool { return true }
 	}
 	conf := &quic.Config{Versions: []quic.Version{version}}
-	ln, err := tr.Listen(&tls.Config{Certificates: []tls.Certificate{tlsCert(ec)}, NextProtos: []string{"valence"}, MinVersion: tls.VersionTLS13}, conf)
+	ln, err := tr.Listen(&tls.Config{Certificates: []tls.Certificate{tlsCert(ec)}, NextProtos: []string{"epitaxy"}, MinVersion: tls.VersionTLS13}, conf)
 	if err != nil {
 		return err
 	}
@@ -425,7 +425,7 @@ func quicFlight(name string, ec []*pki, version quic.Version, retry bool) error 
 		errc <- errors.Join(err, str.Close())
 	}()
 	conn, err := quic.DialAddr(ctx, relay.LocalAddr().String(),
-		&tls.Config{RootCAs: pool(ec), ServerName: "server.valence.test", NextProtos: []string{"valence"}, MinVersion: tls.VersionTLS13}, conf)
+		&tls.Config{RootCAs: pool(ec), ServerName: "server.epitaxy.test", NextProtos: []string{"epitaxy"}, MinVersion: tls.VersionTLS13}, conf)
 	if err != nil {
 		return err
 	}

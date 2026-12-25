@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Parsers for the handshake bytes that the Valence kernel sensor captures.
+//! Parsers for the handshake bytes that the Epitaxy kernel sensor captures.
 //! The crate does no I/O.
 //!
 //! All input is untrusted network data. The parsers do not panic, check every length
@@ -53,7 +53,7 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// The capture direction of a TCP connection, as `enum valence_dir` of the kernel ABI.
+/// The capture direction of a TCP connection, as `enum epitaxy_dir` of the kernel ABI.
 /// For TLS, C2S is the direction of the ClientHello. For SSH it is the direction of the
 /// first banner that the kernel saw, which is not always the client.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -74,7 +74,7 @@ pub enum Outcome {
     Unknown,
 }
 
-/// The capture of one TCP connection, filled from `struct valence_capture_chunk` records.
+/// The capture of one TCP connection, filled from `struct epitaxy_capture_chunk` records.
 ///
 /// Chunks can arrive in any order, more than once and with gaps. Each direction keeps the
 /// first 16 KiB of stream bytes. The first copy of a byte wins. The parsers read only the

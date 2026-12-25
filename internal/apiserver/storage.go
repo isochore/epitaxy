@@ -21,8 +21,8 @@ import (
 	"k8s.io/apiserver/pkg/registry/rest"
 	restclient "k8s.io/client-go/rest"
 
-	agilityv1alpha1 "github.com/isoyuki/valence/api/agility/v1alpha1"
-	valencev1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
+	agilityv1alpha1 "github.com/isochore/epitaxy/api/agility/v1alpha1"
+	epitaxyv1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
 )
 
 // listConcurrency bounds the document loads of one list request.
@@ -30,7 +30,7 @@ const listConcurrency = 8
 
 // hostNamespace is where the engine writes the summaries of nodes. A node has no namespace, and its
 // document names none. A summary in another namespace must not give access to the document of a node.
-const hostNamespace = "valence-system"
+const hostNamespace = "epitaxy-system"
 
 var livecbomResource = agilityv1alpha1.SchemeGroupVersion.WithResource("livecboms").GroupResource()
 
@@ -62,7 +62,7 @@ func (s *storage) summariesRequest() *restclient.Request {
 
 func (s *storage) Get(ctx context.Context, name string, opts *metav1.GetOptions) (runtime.Object, error) {
 	ns := genericapirequest.NamespaceValue(ctx)
-	var w valencev1alpha1.WorkloadCryptoSummary
+	var w epitaxyv1alpha1.WorkloadCryptoSummary
 	err := s.summariesRequest().Namespace(ns).Name(name).VersionedParams(opts, s.params).Do(ctx).Into(&w)
 	if apierrors.IsNotFound(err) {
 		return nil, apierrors.NewNotFound(livecbomResource, name)
@@ -94,12 +94,12 @@ func (s *storage) List(ctx context.Context, opts *metainternalversion.ListOption
 		lo.FieldSelector = opts.FieldSelector.String()
 	}
 	ns := genericapirequest.NamespaceValue(ctx)
-	var wl valencev1alpha1.WorkloadCryptoSummaryList
+	var wl epitaxyv1alpha1.WorkloadCryptoSummaryList
 	err := s.summariesRequest().Namespace(ns).VersionedParams(&lo, s.params).Do(ctx).Into(&wl)
 	if err != nil {
 		return nil, summaryError(err)
 	}
-	var ws []*valencev1alpha1.WorkloadCryptoSummary
+	var ws []*epitaxyv1alpha1.WorkloadCryptoSummary
 	for i := range wl.Items {
 		if published(&wl.Items[i]) {
 			ws = append(ws, &wl.Items[i])
@@ -124,14 +124,14 @@ func (s *storage) List(ctx context.Context, opts *metainternalversion.ListOption
 	}, nil
 }
 
-func published(w *valencev1alpha1.WorkloadCryptoSummary) bool {
+func published(w *epitaxyv1alpha1.WorkloadCryptoSummary) bool {
 	return w.Status.LatestCbomDigest != "" && w.Status.LatestCbomOciUri != ""
 }
 
 // build returns the LiveCBOM of w. Each object stands alone: a document that
 // fails verification gives an object without bom and with Verified=False,
 // so one bad artifact does not hide the others.
-func (s *storage) build(ctx context.Context, w *valencev1alpha1.WorkloadCryptoSummary) *agilityv1alpha1.LiveCBOM {
+func (s *storage) build(ctx context.Context, w *epitaxyv1alpha1.WorkloadCryptoSummary) *agilityv1alpha1.LiveCBOM {
 	c := &agilityv1alpha1.LiveCBOM{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:              w.Name,

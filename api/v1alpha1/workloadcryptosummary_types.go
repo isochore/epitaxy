@@ -4,12 +4,13 @@ package v1alpha1
 
 import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-// WorkloadCryptoSummary holds the observed cryptography of one workload. valence-cbom-engine writes it.
+// WorkloadCryptoSummary holds the observed cryptography of one workload. epitaxy-cbom-engine writes it.
 // Short name: wcs.
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Namespaced,shortName=wcs
 // +kubebuilder:printcolumn:name="KEM-Level",type="integer",JSONPath=".status.minObservedKemQuantumLevel"
+// +kubebuilder:printcolumn:name="Outbound-KEM-Level",type="integer",JSONPath=".status.minOutboundKemQuantumLevel"
 // +kubebuilder:printcolumn:name="Signature-Level",type="integer",JSONPath=".status.minObservedSignatureQuantumLevel"
 // +kubebuilder:printcolumn:name="QUIC",type="boolean",JSONPath=".status.hasQuicListener"
 // +kubebuilder:printcolumn:name="Tunnels",type="string",JSONPath=".status.tunnels[*].type"
@@ -52,9 +53,15 @@ type WorkloadReference struct {
 
 // WorkloadCryptoSummaryStatus is what the engine observed in its summary window.
 type WorkloadCryptoSummaryStatus struct {
-	// Lowest NIST quantum level of the key exchange of any connection. 0 means classical.
+	// Lowest NIST quantum level of the key exchanges inside the cluster and of the accepted ones. For a verified caller, only its newest connection counts. 0 means classical or unknown.
 	MinObservedKemQuantumLevel int32 `json:"minObservedKemQuantumLevel"`
-	// Lowest NIST quantum level of the certificate signature of any connection.
+	// Lowest NIST quantum level of the key exchanges of connections that the workload opened to a
+	// destination outside the cluster. Unset when the engine knows no such connection.
+	// +optional
+	// +kubebuilder:validation:Minimum=0
+	MinOutboundKemQuantumLevel *int32 `json:"minOutboundKemQuantumLevel,omitempty"`
+	// Lowest NIST quantum level of the certificates, the SSH host keys and the tokens of the workload.
+	// 0 means classical or unknown.
 	MinObservedSignatureQuantumLevel int32 `json:"minObservedSignatureQuantumLevel"`
 	// Smallest maximum segment size of the caller connections.
 	MinObservedPathMssBytes int32 `json:"minObservedPathMssBytes,omitempty"`
@@ -82,8 +89,8 @@ type WorkloadCryptoSummaryStatus struct {
 	// Server handshakes by class of the negotiated group.
 	// +optional
 	HandshakesByGroupClass *GroupClassCounts `json:"handshakesByGroupClass,omitempty"`
-	// Server handshakes of callers that offered no hybrid and no pure ML-KEM group. Enforcement cuts
-	// these callers off. Unset when the summary window has no server handshake.
+	// Server handshakes of callers that offered no hybrid and no pure ML-KEM group in the summary
+	// window. Unset when the window has no server handshake. See callerEvidence for a longer time.
 	// +optional
 	// +kubebuilder:validation:Minimum=0
 	HandshakesWithoutHybridOffer *int64 `json:"handshakesWithoutHybridOffer,omitempty"`
@@ -96,10 +103,20 @@ type WorkloadCryptoSummaryStatus struct {
 	// Callers that block enforcement, at most 10.
 	// +kubebuilder:validation:MaxItems=10
 	TopBlockingLegacyCallers []LegacyCaller `json:"topBlockingLegacyCallers,omitempty"`
+	// Callers that enforcement would cut off. Unset before the first server handshake.
+	// +optional
+	CallerEvidence *CallerEvidence `json:"callerEvidence,omitempty"`
+	// Destinations outside the cluster that got a classical key exchange, at most 10, the most used first.
+	// +kubebuilder:validation:MaxItems=10
+	TopClassicalDestinations []ClassicalPeer `json:"topClassicalDestinations,omitempty"`
 	// Highest levels of authenticated edges that latestCbomOciUri does not hold yet. A new engine leader
 	// restores them, so a crash between two publications does not lose a mark.
 	// +kubebuilder:validation:MaxItems=16
 	PendingRatchetMarks []RatchetMark `json:"pendingRatchetMarks,omitempty"`
+	// Age of the postures in the CBOM. A new engine leader restores it, so a posture ends 24 hours after
+	// its last handshake.
+	// +optional
+	PostureLastSeen *PostureLastSeen `json:"postureLastSeen,omitempty"`
 	// Posture digest of the last published CBOM.
 	// +kubebuilder:validation:Pattern=`^sha256:[0-9a-f]{64}$`
 	LatestCbomDigest string `json:"latestCbomDigest,omitempty"`
@@ -109,6 +126,19 @@ type WorkloadCryptoSummaryStatus struct {
 	ObservedAt *metav1.Time `json:"observedAt,omitempty"`
 	// Conditions of the summary.
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
+}
+
+// PostureLastSeen has the time of the last handshake of each posture in a compact form for the engine.
+type PostureLastSeen struct {
+	// Identifies the sorted list of postures.
+	Postures string `json:"postures"`
+	// Start of step A.
+	Since metav1.Time `json:"since"`
+	// Length of a step.
+	StepSeconds int64 `json:"stepSeconds"`
+	// One character for each posture: the step of its last handshake, from A.
+	// +kubebuilder:validation:MaxLength=2048
+	Steps string `json:"steps"`
 }
 
 // GroupClassCounts counts handshakes by class of the negotiated group.
@@ -179,4 +209,46 @@ type LegacyCaller struct {
 	Handshakes int64 `json:"handshakes"`
 	// Part of the handshakes in which the caller offered no hybrid and no pure ML-KEM group.
 	WithoutHybridOffer int64 `json:"withoutHybridOffer,omitempty"`
+}
+
+// CallerEvidence names the callers that offered no hybrid and no pure ML-KEM group. The rollout enters
+// an enforced stage of mode ProxyReject or SocketReset after a full period without such a caller.
+type CallerEvidence struct {
+	// The engine knows every such caller since this time. It starts again at each gap: no engine ran
+	// for more than two minutes, more than two minutes of telemetry from a node of the workload are
+	// missing in one period, or the probe of such a node lost events.
+	Since metav1.Time `json:"since"`
+	// The list is complete until this time. The engine updates it about every ten minutes, and only
+	// for the workload of a policy.
+	// +optional
+	Until *metav1.Time `json:"until,omitempty"`
+	// How long a caller counts after its last handshake.
+	// +kubebuilder:validation:Minimum=1
+	PeriodSeconds int64 `json:"periodSeconds"`
+	// The callers, at most 10, the most used first.
+	// +kubebuilder:validation:MaxItems=10
+	Callers []ClassicalPeer `json:"callers,omitempty"`
+	// Last handshake of a caller that is not in the full list. Unset when the list is complete.
+	// +optional
+	OmittedLastSeen *metav1.Time `json:"omittedLastSeen,omitempty"`
+	// Time of the last gap. Unset when there was none.
+	// +optional
+	LastGap *metav1.Time `json:"lastGap,omitempty"`
+	// Nodes of the workload that send no telemetry now.
+	// +kubebuilder:validation:MaxItems=64
+	UnobservedNodes []string `json:"unobservedNodes,omitempty"`
+}
+
+// ClassicalPeer is a peer of classical handshakes.
+type ClassicalPeer struct {
+	// SPIFFE ID, or the address prefix of a peer without one.
+	Identity string `json:"identity"`
+	// Negotiated TLS group. 0 for SSH.
+	NamedGroup int32 `json:"namedGroup"`
+	// TLS version as a wire value. 0 for SSH.
+	TlsVersion int32 `json:"tlsVersion"`
+	// Handshakes with this peer since the engine knows it.
+	Handshakes int64 `json:"handshakes"`
+	// Time of the last handshake.
+	LastSeen metav1.Time `json:"lastSeen"`
 }

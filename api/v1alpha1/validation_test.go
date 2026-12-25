@@ -21,8 +21,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	"sigs.k8s.io/yaml"
 
-	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
-	"github.com/isoyuki/valence/internal/testenv"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/testenv"
 )
 
 const ns = "default"
@@ -103,7 +103,7 @@ func defaultedSpec() v1alpha1.CryptoMigrationPolicySpec {
 		},
 		CredentialBindings: v1alpha1.CredentialBindingsSpec{
 			DeliveryMode:                  "EnvoySds",
-			PodCertificateSignerName:      "valence.io/workload",
+			PodCertificateSignerName:      "epitaxy.isochore.github.io/workload",
 			RotateSessionTicketsOnEnforce: ptr.To(true),
 			StekDrainDuration:             metav1.Duration{Duration: 20 * time.Minute},
 		},
@@ -131,7 +131,7 @@ func defaultedSpec() v1alpha1.CryptoMigrationPolicySpec {
 func TestMinimalPolicyGetsDefaults(t *testing.T) {
 	var u unstructured.Unstructured
 	readYAMLString(t, `
-apiVersion: valence.io/v1alpha1
+apiVersion: epitaxy.isochore.github.io/v1alpha1
 kind: CryptoMigrationPolicy
 metadata: {name: minimal}
 spec:
@@ -184,7 +184,7 @@ func TestTypedClientKeepsExplicitZeroValues(t *testing.T) {
 func TestSunsetRuleDefaults(t *testing.T) {
 	var u unstructured.Unstructured
 	readYAMLString(t, `
-apiVersion: valence.io/v1alpha1
+apiVersion: epitaxy.isochore.github.io/v1alpha1
 kind: CryptoSunsetRule
 metadata: {name: defaults}
 spec:
@@ -222,6 +222,10 @@ func TestCryptoMigrationPolicySpecRejects(t *testing.T) {
 		{
 			"no target", func(p *v1alpha1.CryptoMigrationPolicy) { p.Spec.TargetRefs = nil },
 			"set workloadSelector or at least one targetRef",
+		},
+		{
+			"targetRefs that no mode reads", ro(func(r *v1alpha1.CanaryRolloutSpec) { r.ExecutionMode = "ReplicaCanary" }),
+			"only DownstreamListenerWeighted uses targetRefs",
 		},
 		{"pod certificate request without replica canary", func(p *v1alpha1.CryptoMigrationPolicy) {
 			p.Spec.CredentialBindings.DeliveryMode = "ControlPlanePodCertificateRequest"
@@ -272,6 +276,21 @@ func TestCryptoMigrationPolicySpecRejects(t *testing.T) {
 			"delivery mode enum", func(p *v1alpha1.CryptoMigrationPolicy) { p.Spec.CredentialBindings.DeliveryMode = "Files" },
 			`spec.credentialBindings.deliveryMode: Unsupported value: "Files"`,
 		},
+		{"existing certificate with a new one", func(p *v1alpha1.CryptoMigrationPolicy) {
+			p.Spec.CredentialBindings = v1alpha1.CredentialBindingsSpec{DeliveryMode: "ExistingCertificate"}
+		}, "ExistingCertificate requires certificateStrategy ClassicalCertWithHybridKEM"},
+		{"existing certificate with an issuer", func(p *v1alpha1.CryptoMigrationPolicy) {
+			p.Spec.TargetProfile.CertificateStrategy = "ClassicalCertWithHybridKEM"
+			p.Spec.CredentialBindings.DeliveryMode = "ExistingCertificate"
+		}, "ExistingCertificate uses no issuer"},
+		{"reserved label in trustBundleSelector", func(p *v1alpha1.CryptoMigrationPolicy) {
+			p.Spec.CredentialBindings.TrustBundleSelector = &metav1.LabelSelector{MatchLabels: map[string]string{"epitaxy.isochore.github.io/policy-namespace": "shop"}}
+		}, "only the operator sets the label epitaxy.isochore.github.io/policy-namespace"},
+		{"reserved label in an expression of trustBundleSelector", func(p *v1alpha1.CryptoMigrationPolicy) {
+			p.Spec.CredentialBindings.TrustBundleSelector = &metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{
+				{Key: "epitaxy.isochore.github.io/policy-namespace", Operator: metav1.LabelSelectorOpExists},
+			}}
+		}, "only the operator sets the label epitaxy.isochore.github.io/policy-namespace"},
 		{
 			"alert cap above handshake cap", ro(func(r *v1alpha1.CanaryRolloutSpec) { r.CallerPrefixAlertCap = 51 }),
 			"callerPrefixAlertCap must not exceed callerPrefixHandshakeCap",
@@ -361,6 +380,35 @@ func TestCryptoMigrationPolicySpecRejects(t *testing.T) {
 	}
 }
 
+func TestDeliveryModeTransitions(t *testing.T) {
+	base := createSample(t, "cryptomigrationpolicy-downstream-listener-weighted.yaml", &v1alpha1.CryptoMigrationPolicy{})
+	const kept = "ExistingCertificate"
+	for i, tt := range []struct{ name, execution, from, to, want string }{
+		{"Gateway to a new certificate", "DownstreamListenerWeighted", kept, "EnvoySds", ""},
+		{"Gateway to its own certificate", "DownstreamListenerWeighted", "EnvoySds", kept, "a policy cannot change to ExistingCertificate"},
+		{"pods to a new certificate", "ReplicaCanary", kept, "EpitaxyCsiEphemeral", "only a policy of a Gateway can change from it"},
+		{"between modes with an issuer", "ReplicaCanary", "EpitaxyCsiEphemeral", "ControlPlanePodCertificateRequest", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			p := fresh(base, i)
+			p.Spec.TargetProfile.CertificateStrategy = "ClassicalCertWithHybridKEM"
+			p.Spec.CredentialBindings = v1alpha1.CredentialBindingsSpec{DeliveryMode: tt.from}
+			p.Spec.RolloutStrategy.ExecutionMode = tt.execution
+			if tt.execution != "DownstreamListenerWeighted" {
+				p.Spec.TargetRefs, p.Spec.WorkloadSelector = nil, &metav1.LabelSelector{}
+			}
+			createTyped(t, p)
+			p.Spec.CredentialBindings.DeliveryMode = tt.to
+			err := c.Update(t.Context(), p)
+			if tt.want != "" {
+				expectInvalid(t, err, tt.want)
+			} else if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 // A typed client omits empty lists, so these cases send the JSON that a user writes.
 func TestCryptoMigrationPolicyEmptyListsRejected(t *testing.T) {
 	base := createSample(t, "cryptomigrationpolicy-downstream-listener-weighted.yaml", &v1alpha1.CryptoMigrationPolicy{})
@@ -443,6 +491,7 @@ func TestWorkloadCryptoSummaryStatusRejects(t *testing.T) {
 		PathMssP1Bytes:             1380, HandshakeRetransPerMille: 4, QuicServerHandshakes: 10, QuicRetries: 10,
 		HandshakesByGroupClass: &v1alpha1.GroupClassCounts{Classical: 3, HybridMLKEM: 7},
 		KernelGuard:            &v1alpha1.KernelGuardStatus{PassedNodes: 2, UnreportedNodes: []string{"node-c"}},
+		CallerEvidence:         &v1alpha1.CallerEvidence{Since: metav1.Now(), PeriodSeconds: 86400},
 	}
 	if err := c.Status().Update(t.Context(), valid); err != nil {
 		t.Fatal(err)
@@ -466,6 +515,10 @@ func TestWorkloadCryptoSummaryStatusRejects(t *testing.T) {
 		{
 			"too many legacy callers", func(s *v1alpha1.WorkloadCryptoSummaryStatus) { s.TopBlockingLegacyCallers = callers },
 			"status.topBlockingLegacyCallers: Too many: 11: must have at most 10 items",
+		},
+		{
+			"evidence without a period", func(s *v1alpha1.WorkloadCryptoSummaryStatus) { s.CallerEvidence.PeriodSeconds = 0 },
+			"status.callerEvidence.periodSeconds: Invalid value: 0",
 		},
 		{
 			"negative retransmissions", func(s *v1alpha1.WorkloadCryptoSummaryStatus) { s.HandshakeRetransPerMille = -1 },

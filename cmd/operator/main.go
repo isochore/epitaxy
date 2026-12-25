@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Command valence-operator runs the rollout controller, the cluster breaker,
+// Command epitaxy-operator runs the rollout controller, the cluster breaker,
 // the AgentSync server, the credential broker, the admission webhooks, the
 // serving certificate rotation and the PodCertificateRequest signer.
 package main
@@ -31,19 +31,19 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
-	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
-	"github.com/isoyuki/valence/internal/admission"
-	"github.com/isoyuki/valence/internal/agentsync"
-	"github.com/isoyuki/valence/internal/operator"
-	"github.com/isoyuki/valence/internal/podcert"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/admission"
+	"github.com/isochore/epitaxy/internal/agentsync"
+	"github.com/isochore/epitaxy/internal/operator"
+	"github.com/isochore/epitaxy/internal/podcert"
 )
 
-// Leader election uses a Lease and records events in valence-system.
-// +kubebuilder:rbac:groups=coordination.k8s.io,namespace=valence-system,resources=leases,verbs=get;create;update
-// +kubebuilder:rbac:groups="",namespace=valence-system,resources=events,verbs=create;patch
+// Leader election uses a Lease and records events in epitaxy-system.
+// +kubebuilder:rbac:groups=coordination.k8s.io,namespace=epitaxy-system,resources=leases,verbs=get;create;update
+// +kubebuilder:rbac:groups="",namespace=epitaxy-system,resources=events,verbs=create;patch
 
 var defaultProtected = []string{
-	"kube-system", "kube-public", "kube-node-lease", "valence-system", "cert-manager", "spire-system",
+	"kube-system", "kube-public", "kube-node-lease", "epitaxy-system", "cert-manager", "spire-system",
 	"spire", "istio-system", "envoy-gateway-system", "gke-managed-system",
 }
 
@@ -53,7 +53,7 @@ func main() {
 		start = func() error { return runHook(hooks[os.Args[1]]) }
 	}
 	if err := start(); err != nil {
-		fmt.Fprintln(os.Stderr, "valence-operator:", err)
+		fmt.Fprintln(os.Stderr, "epitaxy-operator:", err)
 		os.Exit(1)
 	}
 }
@@ -61,12 +61,11 @@ func main() {
 func run() error {
 	var (
 		o                      operator.Options
-		protected              string
+		protected, namespaces  string
 		minMSS                 int
 		metricsAddr, probeAddr string
 		webhookPort            int
 		leaderElect            bool
-		sunsetPolicy           string
 		canaryAddr             string
 		servingDuration        time.Duration
 		servingOverlap         time.Duration
@@ -74,44 +73,37 @@ func run() error {
 	)
 	flag.Var(&o.Gates, "feature-gates", "comma-separated Name=true|false pairs of alpha gates")
 	flag.StringVar(&protected, "protected-namespaces", "", "comma-separated namespaces to protect in addition to the default list")
+	flag.StringVar(&namespaces, "namespaces", "", "comma-separated namespaces that the operator may change; empty permits all namespaces that are not protected")
+	flag.StringVar(&o.EnvoyGatewayNamespace, "envoy-gateway-namespace", "envoy-gateway-system", "namespace of the Envoy Gateway controller and its proxies; it is protected too")
 	flag.IntVar(&minMSS, "preflight-min-mss", 1360, "minimum 1st percentile of the caller MSS for PreFlight check PathMss")
 	flag.Float64Var(&o.MaxRetransRatio, "preflight-max-retrans-ratio", 0.02, "maximum retransmitted segments per handshake for PreFlight check PathMss")
 	flag.DurationVar(&o.STEKRotation, "stek-rotation-interval", 24*time.Hour, "session ticket key rotation interval")
 	flag.StringVar(&o.TrustDomain, "trust-domain", "cluster.local", "SPIFFE trust domain of workload URI names")
 	flag.StringVar(&o.ClusterDomain, "cluster-domain", "cluster.local", "cluster DNS domain of Service names")
-	flag.StringVar(&o.InternalCAIssuer, "internal-ca-issuer", "valence-internal-ca", "cert-manager Issuer of the Valence internal CA in valence-system")
+	flag.StringVar(&o.InternalCAIssuer, "internal-ca-issuer", "epitaxy-internal-ca", "cert-manager Issuer of the Epitaxy internal CA in epitaxy-system")
 	flag.StringVar(&o.GRPCAddr, "grpc-bind-address", ":8443", "address of the AgentSync gRPC server")
-	flag.StringVar(&o.TLSDir, "tls-cert-dir", "/var/run/valence/tls", "directory with tls.crt, tls.key and ca.crt from the internal CA")
-	flag.StringVar(&o.EngineAddr, "cbom-engine-address", "valence-cbom-engine.valence-system.svc:8443", "CohortFeed address; empty disables the cluster breaker feed")
-	flag.StringVar(&o.EngineTokenFile, "cbom-engine-token-file", "/var/run/secrets/valence/cbom-engine/token", "projected token with audience valence-cbom-engine")
+	flag.StringVar(&o.TLSDir, "tls-cert-dir", "/var/run/epitaxy/tls", "directory with tls.crt, tls.key and ca.crt from the internal CA")
+	flag.StringVar(&o.EngineAddr, "cbom-engine-address", "epitaxy-cbom-engine.epitaxy-system.svc:8443", "CohortFeed address; empty disables the cluster breaker feed")
+	flag.StringVar(&o.EngineTokenFile, "cbom-engine-token-file", "/var/run/secrets/epitaxy/cbom-engine/token", "projected token with audience epitaxy-cbom-engine")
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":9090", "Prometheus metrics address")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "health probe address")
 	flag.IntVar(&webhookPort, "webhook-port", 9443, "admission webhook port")
-	flag.StringVar(&sunsetPolicy, "sunset-failure-policy", "Ignore", "failurePolicy of webhook sunset.valence.io: Ignore or Fail")
 	flag.StringVar(&canaryAddr, "canary-bind-address", fmt.Sprintf(":%d", admission.CanaryPort), "address of the canary API group endpoint of the serving certificate rotation")
-	flag.DurationVar(&servingDuration, "serving-cert-duration", 24*time.Hour, "lifetime of the webhook and valence-apiserver serving certificates")
-	flag.DurationVar(&servingOverlap, "serving-ca-overlap", time.Hour, "time that the old and the new CA stay together in the caBundle values after a rotation")
-	flag.StringVar(&internalCASecret, "internal-ca-secret", "valence-internal-ca", "Secret in valence-system of the internal CA issuer; a new CA in it starts a rotation")
-	flag.BoolVar(&leaderElect, "leader-elect", true, "elect a leader with Lease valence-operator in valence-system")
+	flag.DurationVar(&servingDuration, "serving-cert-duration", 24*time.Hour, "lifetime of the webhook and epitaxy-apiserver serving certificates")
+	flag.DurationVar(&servingOverlap, "serving-ca-overlap", time.Hour, "time that the old and the new CA stay together in Secret epitaxy-serving-ca after a rotation")
+	flag.StringVar(&internalCASecret, "internal-ca-secret", "epitaxy-internal-ca", "Secret in epitaxy-system of the internal CA issuer; a new CA in it starts a rotation")
+	flag.BoolVar(&leaderElect, "leader-elect", true, "elect a leader with Lease epitaxy-operator in epitaxy-system")
 	zapOpts := zap.Options{}
 	zapOpts.BindFlags(flag.CommandLine)
 	flag.Parse()
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&zapOpts)))
 
 	o.MinMSS = int32(minMSS)
-	o.Protected = slices.Clone(defaultProtected)
-	for ns := range strings.SplitSeq(protected, ",") {
-		if ns = strings.TrimSpace(ns); ns == "" || slices.Contains(o.Protected, ns) {
-			continue
-		}
-		// The names go into the CEL match conditions of the webhooks.
-		if errs := validation.IsDNS1123Label(ns); len(errs) > 0 {
-			return fmt.Errorf("--protected-namespaces %q: %s", ns, strings.Join(errs, "; "))
-		}
-		o.Protected = append(o.Protected, ns)
+	var err error
+	if o.Protected, err = addNamespaces(defaultProtected, append(strings.Split(protected, ","), o.EnvoyGatewayNamespace)...); err != nil {
+		return err
 	}
-	fp, err := admission.ParseFailurePolicy(sunsetPolicy)
-	if err != nil {
+	if o.Namespaces, err = addNamespaces(nil, strings.Split(namespaces, ",")...); err != nil {
 		return err
 	}
 	shutdown, err := setupMetrics()
@@ -126,7 +118,7 @@ func run() error {
 		operator.Setup,
 		func(mgr ctrl.Manager, o operator.Options) error {
 			return admission.Setup(mgr, admission.Config{
-				Protected: o.Protected, Gates: o.Gates, SunsetPolicy: fp, CASecret: internalCASecret, ClusterDomain: o.ClusterDomain,
+				Protected: o.Protected, Gates: o.Gates, CASecret: internalCASecret, ClusterDomain: o.ClusterDomain,
 				Issuer:   &v1alpha1.ExternalIssuerReference{Name: o.InternalCAIssuer, Kind: "Issuer", Group: "cert-manager.io"},
 				Duration: servingDuration, Overlap: servingOverlap, Timeout: 5 * time.Minute, Retry: 30 * time.Minute,
 				CanaryAddr: canaryAddr, Source: src,
@@ -143,8 +135,8 @@ func run() error {
 		Metrics:                       metricsserver.Options{BindAddress: metricsAddr},
 		HealthProbeBindAddress:        probeAddr,
 		LeaderElection:                leaderElect,
-		LeaderElectionID:              "valence-operator",
-		LeaderElectionNamespace:       "valence-system",
+		LeaderElectionID:              "epitaxy-operator",
+		LeaderElectionNamespace:       "epitaxy-system",
 		LeaderElectionReleaseOnCancel: true,
 		// The webhook certificate comes from the Secret that the serving rotation writes.
 		WebhookServer: webhook.NewServer(webhook.Options{Port: webhookPort, TLSOpts: []func(*tls.Config){func(c *tls.Config) { c.GetCertificate = src.GetWebhookCertificate }}}),
@@ -165,6 +157,21 @@ func run() error {
 		return err
 	}
 	return mgr.Start(ctrl.SetupSignalHandler())
+}
+
+// addNamespaces returns list with the valid names in more that it does not have yet.
+func addNamespaces(list []string, more ...string) ([]string, error) {
+	out := slices.Clone(list)
+	for _, ns := range more {
+		if ns = strings.TrimSpace(ns); ns == "" || slices.Contains(out, ns) {
+			continue
+		}
+		if errs := validation.IsDNS1123Label(ns); len(errs) > 0 {
+			return nil, fmt.Errorf("namespace %q: %s", ns, strings.Join(errs, "; "))
+		}
+		out = append(out, ns)
+	}
+	return out, nil
 }
 
 // setupSigner registers the PodCertificateRequest signer when the cluster serves
@@ -203,7 +210,7 @@ func setupMetrics() (func(), error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := mp.Shutdown(ctx); err != nil && !errors.Is(err, context.Canceled) {
-			fmt.Fprintln(os.Stderr, "valence-operator: shut down metrics:", err)
+			fmt.Fprintln(os.Stderr, "epitaxy-operator: shut down metrics:", err)
 		}
 	}, nil
 }

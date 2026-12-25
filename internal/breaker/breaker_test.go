@@ -4,13 +4,15 @@ package breaker
 
 import (
 	"errors"
+	"fmt"
 	"math"
+	"math/rand/v2"
 	"testing"
 	"time"
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	agilityv1 "github.com/isoyuki/valence/proto/valence/agility/v1"
+	agilityv1 "github.com/isochore/epitaxy/proto/epitaxy/agility/v1"
 )
 
 // Newcombe (1998), method 10, example (a): 56/70 against 48/80 at 95 percent two-sided.
@@ -36,8 +38,22 @@ func TestEvaluate(t *testing.T) {
 		steps []step
 	}{
 		{
-			name:  "canary below the minimum sample",
-			steps: []step{{base: Counts{10000, 10}, canary: Counts{499, 499}, want: NotEnoughData}},
+			name: "canary below the minimum sample",
+			steps: []step{
+				{base: Counts{10000, 10}, canary: Counts{499, 0}, want: NotEnoughData},
+				{base: Counts{10000, 10}, canary: Counts{4, 4}, want: NotEnoughData},
+				{base: Counts{10000, 10}, canary: Counts{400, 5}, want: NotEnoughData},
+				{base: Counts{10000, 10}, canary: Counts{5, 5}, want: Trip, reason: ReasonClusterBound},
+				{at: time.Minute, base: Counts{20, 0}, canary: Counts{5, 5}, want: Trip, reason: ReasonEwmaBound},
+			},
+		},
+		{
+			name: "both cohorts below the minimum sample",
+			steps: []step{
+				{base: Counts{}, canary: Counts{5, 5}, want: Trip, reason: ReasonAbsoluteCeiling},
+				{base: Counts{100, 1}, canary: Counts{5, 5}, want: Trip, reason: ReasonAbsoluteCeiling},
+				{base: Counts{100, 90}, canary: Counts{100, 90}, want: NotEnoughData},
+			},
 		},
 		{
 			name:  "equal failure rates hold",
@@ -92,6 +108,63 @@ func TestEvaluate(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestFalseTripsBelowTheMinimumSample counts how many healthy canaries trip in 30 minutes before
+// they have the minimum sample. The breaker looks at the window each second, so the error
+// probability of one look says little about a step.
+func TestFalseTripsBelowTheMinimumSample(t *testing.T) {
+	const runs, seconds, window = 500, 1800, 300
+	for _, traffic := range []struct{ rate, weight float64 }{{0.2, 0.05}, {0.2, 0.5}, {1, 0.05}, {1, 0.5}, {1, 0.98}, {10, 0.05}, {10, 0.25}, {100, 0.05}} {
+		for _, failures := range []float64{0, 0.01, 0.05, 0.2} {
+			if traffic.weight == 0.98 && failures > defaults.MaxAbsolute {
+				continue // the step starts without a baseline, and the absolute ceiling trips by design
+			}
+			t.Run(fmt.Sprintf("%g per second/%g%%/%g%% failures", traffic.rate, 100*traffic.weight, 100*failures), func(t *testing.T) {
+				t.Parallel()
+				r := rand.New(rand.NewPCG(1, 2))
+				trips := 0
+				for range runs {
+					b := Breaker{P: defaults}
+					var slices [window][2]Counts
+					var sum [2]Counts
+					next := r.ExpFloat64() / traffic.rate
+					for second := range seconds {
+						s := &slices[second%window]
+						for i := range s {
+							sum[i].Handshakes -= s[i].Handshakes
+							sum[i].Failures -= s[i].Failures
+						}
+						*s = [2]Counts{}
+						for ; next < float64(second+1); next += r.ExpFloat64() / traffic.rate {
+							c := &s[0]
+							if r.Float64() < traffic.weight {
+								c = &s[1]
+							}
+							c.Handshakes++
+							if r.Float64() < failures {
+								c.Failures++
+							}
+						}
+						for i := range s {
+							sum[i].Handshakes += s[i].Handshakes
+							sum[i].Failures += s[i].Failures
+						}
+						if v, _ := b.Evaluate(time.Unix(int64(second), 0), sum[0], sum[1]); v == Trip {
+							if sum[1].Handshakes < defaults.MinCanary {
+								trips++
+							}
+							break
+						}
+					}
+				}
+				t.Logf("%d of %d", trips, runs)
+				if trips > runs/50 {
+					t.Errorf("%d of %d healthy canaries tripped, want at most 2 percent", trips, runs)
+				}
+			})
+		}
 	}
 }
 

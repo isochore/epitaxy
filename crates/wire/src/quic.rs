@@ -44,10 +44,12 @@ pub const EXPIRY_NS: u64 = 10_000_000_000;
 const CRYPTO_CAP: usize = 16 * 1024;
 const PENDING_CAP: usize = 32 * 1024;
 const MAX_KEY_DCIDS: usize = 4;
+/// The rest of a datagram is dropped after this many packets that no key fits.
+const MAX_MISSES: usize = 4;
 const CLIENT: usize = 0;
 const SERVER: usize = 1;
 
-/// The direction of a datagram relative to the local socket, as `struct valence_quic_dgram`.
+/// The direction of a datagram relative to the local socket, as `struct epitaxy_quic_dgram`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum QuicDir {
     Ingress = 0,
@@ -119,7 +121,7 @@ pub struct QuicFlow {
     crypto: [Reassembler; 2],
     largest_pn: [Option<u64>; 2],
     versions: [Option<(u64, u32)>; 2],
-    pending: Vec<(QuicDir, Vec<u8>)>,
+    pending: Vec<Parked>,
     pending_bytes: usize,
     dropped: u32,
     malformed: u32,
@@ -127,6 +129,13 @@ pub struct QuicFlow {
     vn: Option<Vec<u32>>,
     short: [bool; 2],
     close: [Option<ConnectionClose>; 2],
+}
+
+struct Parked {
+    dir: QuicDir,
+    pkt: Vec<u8>,
+    /// The first DCID that was not tried yet.
+    next: usize,
 }
 
 impl QuicFlow {
@@ -152,11 +161,21 @@ impl QuicFlow {
 
     /// Adds one datagram. It can hold coalesced packets.
     pub fn push(&mut self, dir: QuicDir, datagram: &[u8]) {
-        let keys = self.dcids.len();
+        let known = self.dcids.len();
+        let mut keys = KeyCache::default();
         let mut rest = datagram;
+        let mut dcid = None;
+        let mut misses = 0;
         while !rest.is_empty() {
-            match self.packet(dir, rest) {
-                Ok(Some(len)) => rest = &rest[len..],
+            match self.packet(dir, rest, &mut dcid, &mut keys) {
+                Ok(Some((len, fits))) => {
+                    rest = &rest[len..];
+                    misses += usize::from(!fits);
+                    if misses == MAX_MISSES && !rest.is_empty() {
+                        self.dropped = self.dropped.saturating_add(1);
+                        break;
+                    }
+                }
                 Ok(None) => break,
                 Err(_) => {
                     self.malformed = self.malformed.saturating_add(1);
@@ -164,8 +183,8 @@ impl QuicFlow {
                 }
             }
         }
-        if self.dcids.len() > keys {
-            self.retry_pending();
+        if self.dcids.len() > known {
+            self.retry_pending(&mut keys);
         }
     }
 
@@ -204,9 +223,15 @@ impl QuicFlow {
         })
     }
 
-    /// Handles the packet at the start of `b`. Returns its length when another
-    /// coalesced packet can follow.
-    fn packet(&mut self, dir: QuicDir, b: &[u8]) -> Result<Option<usize>, Error> {
+    /// Handles the packet at the start of `b`. When another coalesced packet can follow, returns
+    /// its length and whether a key fitted. `dcid` is the one of the datagram.
+    fn packet<'a>(
+        &mut self,
+        dir: QuicDir,
+        b: &'a [u8],
+        dcid: &mut Option<&'a [u8]>,
+        keys: &mut KeyCache,
+    ) -> Result<Option<(usize, bool)>, Error> {
         let h = match header(b)? {
             Header::Short => {
                 self.short[dir as usize] = true;
@@ -218,36 +243,46 @@ impl QuicFlow {
             }
             Header::Long(h) => h,
         };
+        // All packets of a datagram have one DCID (RFC 9000 section 12.2).
+        if *dcid.get_or_insert(h.dcid) != h.dcid {
+            return Ok(None);
+        }
+        let mut fits = true;
         if h.kind == Kind::Initial || h.kind == Kind::Retry {
             let pkt = &b[..h.end];
-            if !self.keyed(dir, pkt)? {
-                self.park(dir, pkt);
+            fits = self.own_key(dir, pkt, &h, keys)? || self.known_key(dir, pkt, &h, 0, keys)?;
+            if !fits {
+                self.park(dir, pkt.to_vec());
             }
         }
-        Ok((h.kind != Kind::Retry).then_some(h.end))
+        Ok((h.kind != Kind::Retry).then_some((h.end, fits)))
     }
 
-    fn park(&mut self, dir: QuicDir, pkt: &[u8]) {
+    fn park(&mut self, dir: QuicDir, pkt: Vec<u8>) {
         if self.pending_bytes + pkt.len() > PENDING_CAP {
             self.dropped = self.dropped.saturating_add(1);
             return;
         }
         self.pending_bytes += pkt.len();
-        self.pending.push((dir, pkt.to_vec()));
+        let next = self.client.map_or(0, |_| self.dcids.len());
+        self.pending.push(Parked { dir, pkt, next });
     }
 
-    fn retry_pending(&mut self) {
+    fn retry_pending(&mut self, keys: &mut KeyCache) {
         loop {
-            let keys = self.dcids.len();
+            let known = self.dcids.len();
             self.pending_bytes = 0;
-            for (dir, pkt) in std::mem::take(&mut self.pending) {
-                match self.keyed(dir, &pkt) {
+            for p in std::mem::take(&mut self.pending) {
+                let Ok(Header::Long(h)) = header(&p.pkt) else {
+                    continue;
+                };
+                match self.known_key(p.dir, &p.pkt, &h, p.next, keys) {
                     Ok(true) => {}
-                    Ok(false) => self.park(dir, &pkt),
+                    Ok(false) => self.park(p.dir, p.pkt),
                     Err(_) => self.malformed = self.malformed.saturating_add(1),
                 }
             }
-            if self.dcids.len() == keys {
+            if self.dcids.len() == known {
                 return;
             }
         }
@@ -259,32 +294,48 @@ impl QuicFlow {
         }
     }
 
-    /// Decrypts an Initial packet or verifies a Retry packet. Returns false when no
-    /// known key or ODCID fits yet.
-    fn keyed(&mut self, dir: QuicDir, pkt: &[u8]) -> Result<bool, Error> {
-        let Header::Long(h) = header(pkt)? else {
+    /// A client Initial decrypts with keys from its own DCID until the client takes a server
+    /// connection ID. Every later packet needs a DCID that is already known.
+    fn own_key(
+        &mut self,
+        dir: QuicDir,
+        pkt: &[u8],
+        h: &Long,
+        keys: &mut KeyCache,
+    ) -> Result<bool, Error> {
+        if h.kind == Kind::Retry || self.client == Some(dir.other()) {
+            return Ok(false);
+        }
+        let key = keys.get(h.version, h.dcid, CLIENT);
+        let Some((pn, payload)) = key.and_then(|k| open(pkt, h, k, self.largest_pn[CLIENT])) else {
             return Ok(false);
         };
+        self.client = Some(dir);
+        self.add_dcid(h.dcid);
+        self.payload(CLIENT, pn, h.version, &payload)?;
+        Ok(true)
+    }
+
+    /// Decrypts an Initial packet or verifies a Retry packet with the known DCIDs from `next` on.
+    /// Returns false when none fits yet.
+    fn known_key(
+        &mut self,
+        dir: QuicDir,
+        pkt: &[u8],
+        h: &Long,
+        next: usize,
+        keys: &mut KeyCache,
+    ) -> Result<bool, Error> {
         if h.kind == Kind::Retry {
-            return Ok(self.retry_packet(dir, pkt, &h));
-        }
-        // A client Initial decrypts with keys from its own DCID until the client takes a
-        // server connection ID. Every later packet needs a DCID that is already known.
-        if self.client != Some(dir.other())
-            && let Some((pn, payload)) = open(pkt, &h, CLIENT, h.dcid, self.largest_pn[CLIENT])
-        {
-            self.client = Some(dir);
-            self.add_dcid(h.dcid);
-            self.payload(CLIENT, pn, h.version, &payload)?;
-            return Ok(true);
+            return Ok(self.retry_packet(dir, pkt, h, next));
         }
         let Some(client) = self.client else {
             return Ok(false);
         };
         let role = if dir == client { CLIENT } else { SERVER };
-        for i in 0..self.dcids.len() {
-            if let Some((pn, payload)) = open(pkt, &h, role, &self.dcids[i], self.largest_pn[role])
-            {
+        for dcid in self.dcids.iter().skip(next) {
+            let key = keys.get(h.version, dcid, role);
+            if let Some((pn, payload)) = key.and_then(|k| open(pkt, h, k, self.largest_pn[role])) {
                 self.payload(role, pn, h.version, &payload)?;
                 return Ok(true);
             }
@@ -292,7 +343,7 @@ impl QuicFlow {
         Ok(false)
     }
 
-    fn retry_packet(&mut self, dir: QuicDir, pkt: &[u8], h: &Long) -> bool {
+    fn retry_packet(&mut self, dir: QuicDir, pkt: &[u8], h: &Long, next: usize) -> bool {
         if self.client != Some(dir.other()) || pkt.len() < h.end_of_ids + 16 {
             return false;
         }
@@ -305,7 +356,7 @@ impl QuicFlow {
         let Ok(key) = UnboundKey::new(&AES_128_GCM, &key).map(LessSafeKey::new) else {
             return false;
         };
-        let valid = self.dcids.iter().any(|odcid| {
+        let valid = self.dcids.iter().skip(next).any(|odcid| {
             let aad = [&[odcid.len() as u8], &odcid[..], body].concat();
             key.seal_in_place_separate_tag(
                 Nonce::assume_unique_for_key(nonce),
@@ -463,6 +514,8 @@ struct Keys {
 
 /// Initial keys (RFC 9001 section 5.2, RFC 9369 section 3.3).
 fn keys(version: u32, dcid: &[u8], role: usize) -> Option<Keys> {
+    #[cfg(test)]
+    tests::DERIVED.set(tests::DERIVED.get() + 1);
     let (salt, labels) = if version == VERSION_2 {
         (&SALT_V2, ["quicv2 key", "quicv2 iv", "quicv2 hp"])
     } else {
@@ -485,6 +538,23 @@ fn keys(version: u32, dcid: &[u8], role: usize) -> Option<Keys> {
     })
 }
 
+/// The keys of one datagram. A flow does not keep them, because they need more memory than its
+/// packets.
+#[derive(Default)]
+struct KeyCache(Vec<(u32, Vec<u8>, usize, Option<Keys>)>);
+
+impl KeyCache {
+    fn get(&mut self, version: u32, dcid: &[u8], role: usize) -> Option<&Keys> {
+        let known = |k: &(u32, Vec<u8>, usize, _)| (k.0, &k.1[..], k.2) == (version, dcid, role);
+        let i = self.0.iter().position(known).unwrap_or(self.0.len());
+        if i == self.0.len() {
+            self.0
+                .push((version, dcid.to_vec(), role, keys(version, dcid, role)));
+        }
+        self.0[i].3.as_ref()
+    }
+}
+
 struct Len(usize);
 
 impl hkdf::KeyType for Len {
@@ -503,16 +573,9 @@ fn expand_label<const N: usize>(prk: &hkdf::Prk, label: &str) -> Option<[u8; N]>
 }
 
 /// Removes header protection and decrypts. Returns the packet number and the plaintext.
-fn open(
-    pkt: &[u8],
-    h: &Long,
-    role: usize,
-    dcid: &[u8],
-    largest: Option<u64>,
-) -> Option<(u64, Vec<u8>)> {
+fn open(pkt: &[u8], h: &Long, k: &Keys, largest: Option<u64>) -> Option<(u64, Vec<u8>)> {
     let pkt = pkt.get(..h.end)?;
     let sample = pkt.get(h.pn_offset + 4..h.pn_offset + 20)?;
-    let k = keys(h.version, dcid, role)?;
     let mask = k.hp.new_mask(sample).ok()?;
     let mut buf = pkt.to_vec();
     buf[0] ^= mask[0] & 0x0f;
@@ -554,6 +617,10 @@ fn decode_pn(largest: Option<u64>, truncated: u64, bits: u32) -> u64 {
 mod tests {
     use super::*;
 
+    thread_local! {
+        pub static DERIVED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
     /// The client and server packets of RFC 9001 appendix A.2 and A.3.
     fn rfc9001() -> (Vec<u8>, Vec<u8>) {
         let b = include_bytes!("../testdata/quic-rfc9001-initial.bin");
@@ -565,16 +632,30 @@ mod tests {
         let Ok(Header::Long(h)) = header(pkt) else {
             panic!("not a long header")
         };
-        open(pkt, &h, role, dcid, None).unwrap().1
+        let k = keys(h.version, dcid, role).unwrap();
+        open(pkt, &h, &k, None).unwrap().1
     }
 
     /// Protects an Initial packet with a 4-byte packet number.
     fn seal(version: u32, key_dcid: &[u8], role: usize, scid: &[u8], payload: &[u8]) -> Vec<u8> {
+        seal_to(version, key_dcid, &[], role, scid, payload)
+    }
+
+    fn seal_to(
+        version: u32,
+        key_dcid: &[u8],
+        dcid: &[u8],
+        role: usize,
+        scid: &[u8],
+        payload: &[u8],
+    ) -> Vec<u8> {
         let k = keys(version, key_dcid, role).unwrap();
         let bits = if version == VERSION_2 { 1 } else { 0 };
         let mut h = vec![0xc3 | bits << 4];
         h.extend(version.to_be_bytes());
-        h.extend([0, scid.len() as u8]);
+        h.push(dcid.len() as u8);
+        h.extend(dcid);
+        h.push(scid.len() as u8);
         h.extend(scid);
         h.push(0);
         h.extend((0x4000 | (4 + payload.len() + 16) as u16).to_be_bytes());
@@ -709,6 +790,42 @@ mod tests {
         f.push_short(QuicDir::Egress);
         let r = f.poll(0).expect("both hellos and both short headers");
         assert_eq!((r.outcome, r.malformed_packets), (Outcome::Ok, 0));
+    }
+
+    #[test]
+    fn junk_does_not_multiply_the_key_derivations() {
+        // The smallest Initial that reaches the keys, with a chosen DCID.
+        let junk = |dcid: u8| {
+            let mut p = vec![0xc0, 0, 0, 0, 1, 1, dcid, 0, 0, 20];
+            p.extend([0; 20]);
+            p
+        };
+        let ping = seal_to(VERSION_1, &[200], &[200], CLIENT, &[], &[1; 4]);
+        let start = DERIVED.get();
+        let mut f = QuicFlow::new(0);
+        for i in 0..4 {
+            f.push(QuicDir::Ingress, &junk(i).repeat(50));
+        }
+        assert_eq!(DERIVED.get() - start, 4, "one for each datagram");
+        for i in 0..4u8 {
+            let dcid = [200 + i];
+            let valid = seal_to(VERSION_1, &dcid, &dcid, CLIENT, &[], &[1; 4]);
+            f.push(
+                QuicDir::Ingress,
+                &[valid, junk(200 + i).repeat(49)].concat(),
+            );
+        }
+        assert_eq!(f.dcids.len(), MAX_KEY_DCIDS);
+        assert!(
+            DERIVED.get() - start <= 4 + 4 * (1 + MAX_KEY_DCIDS) + 5,
+            "{} derivations",
+            DERIVED.get() - start
+        );
+        assert!(f.pending.len() <= 8 * MAX_MISSES);
+        // A packet with another DCID than the datagram is ignored.
+        let mut f = QuicFlow::new(0);
+        f.push(QuicDir::Ingress, &[junk(1), ping].concat());
+        assert_eq!((f.client, f.pending.len()), (None, 1));
     }
 
     #[test]

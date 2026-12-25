@@ -5,8 +5,8 @@
 # the variables.
 set -eu
 cd "$(dirname "$0")/../.."
-: "${REFERENCE_KIND_CLUSTER:?}" "${REFERENCE_CA_IMAGE:?}" "${REFERENCE_PEER_IMAGE:?}" "${CERT_MANAGER_VERSION:?}" "${KIND_NODE_IMAGE:?}" "${VALENCE_AGENT_CSR:?}"
-export KUBECONFIG="$HOME/.kube/$REFERENCE_KIND_CLUSTER" VALENCE_AGENT_CSR
+: "${REFERENCE_KIND_CLUSTER:?}" "${REFERENCE_CA_IMAGE:?}" "${REFERENCE_PEER_IMAGE:?}" "${CERT_MANAGER_VERSION:?}" "${KIND_NODE_IMAGE:?}" "${EPITAXY_AGENT_CSR:?}"
+export KUBECONFIG="$HOME/.kube/$REFERENCE_KIND_CLUSTER" EPITAXY_AGENT_CSR
 archive=$(mktemp)
 trap 'rm -f "$archive"; kind delete cluster --name "$REFERENCE_KIND_CLUSTER" --kubeconfig "$KUBECONFIG"' EXIT
 kind create cluster --name "$REFERENCE_KIND_CLUSTER" --image "$KIND_NODE_IMAGE" --kubeconfig "$KUBECONFIG" --wait 120s
@@ -23,6 +23,21 @@ for d in cert-manager cert-manager-webhook; do
 	kubectl -n cert-manager patch deployment "$d" --type=json \
 		-p '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--feature-gates=MLDSAPrivateKeys=true"}]'
 	kubectl -n cert-manager rollout status deployment/"$d" --timeout=180s
+done
+# The API server rejects the webhook certificate until cainjector writes the CA.
+kubectl wait --for=jsonpath='{.webhooks[0].clientConfig.caBundle}' --timeout=180s \
+	mutatingwebhookconfiguration/cert-manager-webhook validatingwebhookconfiguration/cert-manager-webhook
+# The Service can still send a call to the webhook pod that the patch replaced.
+n=0
+until kubectl create --dry-run=server -f - >/dev/null <<'EOF'; do
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata: {name: probe, namespace: default}
+spec: {selfSigned: {}}
+EOF
+	n=$((n + 1))
+	[ "$n" -lt 30 ] || { echo "the cert-manager webhook does not answer" >&2; exit 1; }
+	sleep 2
 done
 kubectl apply -f test/reference-peers/deploy/reference-ca.yaml
 kubectl -n reference-ca rollout status deployment/reference-ca --timeout=120s

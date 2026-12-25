@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package podcert is the PodCertificateRequest signer valence.io/workload of
+// Package podcert is the PodCertificateRequest signer epitaxy.isochore.github.io/workload of
 // delivery mode ControlPlanePodCertificateRequest. The
 // kubelet generates the pod key; the operator checks the request against the
 // pod, its node, its service account and the policy, and signs with an
-// intermediate CA that cert-manager issues into valence-system.
+// intermediate CA that cert-manager issues into epitaxy-system.
 package podcert
 
 import (
@@ -36,6 +36,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	certificatesv1ac "k8s.io/client-go/applyconfigurations/certificates/v1"
+	metav1ac "k8s.io/client-go/applyconfigurations/meta/v1"
 	"k8s.io/utils/clock"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
@@ -43,29 +44,29 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	v1alpha1 "github.com/isoyuki/valence/api/v1alpha1"
-	"github.com/isoyuki/valence/internal/admission"
-	"github.com/isoyuki/valence/internal/agentsync"
-	"github.com/isoyuki/valence/internal/featuregate"
-	"github.com/isoyuki/valence/internal/rollout"
+	v1alpha1 "github.com/isochore/epitaxy/api/v1alpha1"
+	"github.com/isochore/epitaxy/internal/admission"
+	"github.com/isochore/epitaxy/internal/agentsync"
+	"github.com/isochore/epitaxy/internal/featuregate"
+	"github.com/isochore/epitaxy/internal/rollout"
 )
 
 // +kubebuilder:rbac:groups=certificates.k8s.io,resources=podcertificaterequests,verbs=get;list;watch
 // +kubebuilder:rbac:groups=certificates.k8s.io,resources=podcertificaterequests/status,verbs=update
-// +kubebuilder:rbac:groups=certificates.k8s.io,resources=signers,resourceNames=valence.io/workload,verbs=sign;attest
-// +kubebuilder:rbac:groups=cert-manager.io,namespace=valence-system,resources=certificates,verbs=get;create
+// +kubebuilder:rbac:groups=certificates.k8s.io,resources=signers,resourceNames=epitaxy.isochore.github.io/workload,verbs=sign;attest
+// +kubebuilder:rbac:groups=cert-manager.io,namespace=epitaxy-system,resources=certificates,verbs=get;create
 
 const (
-	SignerName       = "valence.io/workload"
-	namespace        = "valence-system"
+	SignerName       = rollout.SignerName
+	namespace        = "epitaxy-system"
 	maxLifetime      = 86400 * time.Second
 	minLifetime      = 3600 * time.Second
 	intermediateLife = "720h"
-	fieldOwner       = client.FieldOwner("valence-operator")
+	fieldOwner       = client.FieldOwner("epitaxy-operator")
 
-	annotationRoot          = "valence.io/current-root"
-	annotationOldRoots      = "valence.io/previous-roots"
-	annotationOldRootsUntil = "valence.io/previous-roots-until"
+	annotationRoot          = "epitaxy.isochore.github.io/current-root"
+	annotationOldRoots      = "epitaxy.isochore.github.io/previous-roots"
+	annotationOldRootsUntil = "epitaxy.isochore.github.io/previous-roots-until"
 )
 
 // Denied reasons. UnsupportedKeyType and InvalidUnverifiedUserAnnotations are the reasons of the Kubernetes API.
@@ -80,7 +81,7 @@ const (
 
 var certificateGVK = schema.GroupVersionKind{Group: "cert-manager.io", Version: "v1", Kind: "Certificate"}
 
-// Signer reconciles PodCertificateRequests for signer valence.io/workload.
+// Signer reconciles PodCertificateRequests for signer epitaxy.isochore.github.io/workload.
 type Signer struct {
 	Client client.Client
 	// APIReader reads pods, the intermediate Certificates and their Secrets without a cache.
@@ -262,7 +263,7 @@ type signingCA struct {
 func IntermediateName(slot string, issuer *v1alpha1.ExternalIssuerReference, alg string) string {
 	ref := agentsync.IssuerRefObject(issuer)
 	sum := sha256.Sum256(fmt.Appendf(nil, "%s\x00%s\x00%s\x00%s", ref["group"], ref["kind"], ref["name"], alg))
-	return "valence-pcr-" + slot + "-" + hex.EncodeToString(sum[:])[:10]
+	return "epitaxy-pcr-" + slot + "-" + hex.EncodeToString(sum[:])[:10]
 }
 
 // intermediate returns the CA of the slot, creating its Certificate, or nil while cert-manager issues it.
@@ -278,8 +279,8 @@ func (s *Signer) intermediate(ctx context.Context, p *v1alpha1.CryptoMigrationPo
 	if issuer == nil {
 		return nil, &issuerError{ReasonIssuerMissing, fmt.Sprintf("policy %s/%s has no issuer for slot %s", p.Namespace, p.Name, slot)}
 	}
-	// The intermediate lives in valence-system, so a namespaced reference would
-	// resolve there: a policy author could name the Valence internal CA.
+	// The intermediate lives in epitaxy-system, so a namespaced reference would
+	// resolve there: a policy author could name the Epitaxy internal CA.
 	if !strings.HasSuffix(issuer.Kind, "ClusterIssuer") {
 		return nil, &issuerError{ReasonIssuerScope, fmt.Sprintf("slot %s of policy %s/%s needs a cluster-scoped issuer (kind ClusterIssuer), not kind %q", slot, p.Namespace, p.Name, issuer.Kind)}
 	}
@@ -316,17 +317,22 @@ func (s *Signer) intermediate(ctx context.Context, p *v1alpha1.CryptoMigrationPo
 	if len(root) == 0 {
 		root = sec.Data["tls.crt"]
 	}
-	if err := s.publish(ctx, name, slot, root); err != nil {
+	if err := s.publish(ctx, p.Namespace, name, slot, root); err != nil {
 		return nil, err
 	}
 	return ca, nil
 }
 
 // publish writes root into the signer-linked ClusterTrustBundle of the
-// intermediate. After a root change, the old root stays until every leaf under
-// it is expired, because running pods still present those leaves.
-func (s *Signer) publish(ctx context.Context, name, slot string, root []byte) error {
-	name = "valence.io:workload:" + name
+// intermediate for the policy namespace ns: the pods of a tenant must not trust the
+// issuer that another tenant selects. After a root change, the old root stays until every
+// leaf under it is expired, because running pods still present those leaves.
+func (s *Signer) publish(ctx context.Context, ns, name, slot string, root []byte) error {
+	name = "epitaxy.isochore.github.io:workload:" + ns + "." + name
+	var owner corev1.Namespace
+	if err := s.APIReader.Get(ctx, client.ObjectKey{Name: ns}, &owner); err != nil {
+		return fmt.Errorf("get Namespace %s: %w", ns, err)
+	}
 	var got certificatesv1.ClusterTrustBundle
 	if err := s.APIReader.Get(ctx, client.ObjectKey{Name: name}, &got); client.IgnoreNotFound(err) != nil {
 		return fmt.Errorf("get ClusterTrustBundle %s: %w", name, err)
@@ -344,7 +350,8 @@ func (s *Signer) publish(ctx context.Context, name, slot string, root []byte) er
 	if len(old) > 0 {
 		ann[annotationOldRoots], ann[annotationOldRootsUntil] = string(old), until
 	}
-	ctb := certificatesv1ac.ClusterTrustBundle(name).WithLabels(map[string]string{"valence.io/slot": slot}).WithAnnotations(ann).
+	ctb := certificatesv1ac.ClusterTrustBundle(name).WithLabels(map[string]string{"epitaxy.isochore.github.io/slot": slot, rollout.LabelPolicyNamespace: ns}).
+		WithOwnerReferences(metav1ac.OwnerReference().WithAPIVersion("v1").WithKind("Namespace").WithName(ns).WithUID(owner.UID)).WithAnnotations(ann).
 		WithSpec(certificatesv1ac.ClusterTrustBundleSpec().WithSignerName(SignerName).WithTrustBundle(string(admission.Union(root, old))))
 	if err := s.Client.Apply(ctx, ctb, fieldOwner, client.ForceOwnership); err != nil {
 		return fmt.Errorf("apply ClusterTrustBundle %s: %w", name, err)

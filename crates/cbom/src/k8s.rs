@@ -7,6 +7,7 @@
 //! read here: a cert-manager request maps to pods through `Certificate.spec.secretName`.
 
 use std::collections::{BTreeMap, HashSet};
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -17,11 +18,13 @@ use k8s_openapi::api::admissionregistration::v1::{
 };
 use k8s_openapi::api::certificates::v1::PodCertificateRequest;
 use k8s_openapi::api::core::v1::{Namespace, Pod, Service};
+use k8s_openapi::api::networking::v1::ServiceCIDR;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{LabelSelector, ObjectMeta};
 use k8s_openapi::kube_aggregator::pkg::apis::apiregistration::v1::APIService;
 use kube::api::{Api, ApiResource, DynamicObject};
 use kube::runtime::WatchStreamExt;
 use kube::runtime::watcher::{self, Event};
+use proto::discovery::serves;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tokio::sync::watch;
@@ -29,7 +32,7 @@ use tokio_stream::StreamExt;
 
 use crate::engine::{Engine, lock};
 use crate::model::{
-    CaBundle, IssuedCert, Model, PodInfo, Policy, Selector, SunsetRule, TokenAlg, WorkloadKey,
+    CaBundle, IssuedCert, Model, PodInfo, Policy, Secs, Selector, SunsetRule, TokenAlg, WorkloadKey,
 };
 
 const MAX_CHAIN_BYTES: usize = 64 << 10;
@@ -47,8 +50,25 @@ pub enum Change<K> {
 pub async fn watch<K>(
     api: Api<K>,
     what: &'static str,
-    mut shutdown: watch::Receiver<bool>,
+    shutdown: watch::Receiver<bool>,
     mut f: impl FnMut(Change<K>) + Send,
+) where
+    K: kube::Resource + Clone + DeserializeOwned + std::fmt::Debug + Send + 'static,
+{
+    events(api, what, shutdown, |ev| match ev {
+        Event::Init => f(Change::Restart),
+        Event::InitApply(o) | Event::Apply(o) => f(Change::Upsert(o)),
+        Event::Delete(o) => f(Change::Delete(o)),
+        Event::InitDone => {}
+    })
+    .await
+}
+
+async fn events<K>(
+    api: Api<K>,
+    what: &'static str,
+    mut shutdown: watch::Receiver<bool>,
+    mut f: impl FnMut(Event<K>) + Send,
 ) where
     K: kube::Resource + Clone + DeserializeOwned + std::fmt::Debug + Send + 'static,
 {
@@ -63,10 +83,12 @@ pub async fn watch<K>(
             Some(Err(e)) => {
                 tracing::warn!(resource = what, error = %e, "watch failed; retry with backoff")
             }
-            Some(Ok(Event::Init)) => f(Change::Restart),
-            Some(Ok(Event::InitApply(o) | Event::Apply(o))) => f(Change::Upsert(o)),
-            Some(Ok(Event::Delete(o))) => f(Change::Delete(o)),
-            Some(Ok(Event::InitDone)) => tracing::info!(resource = what, "watch synced"),
+            Some(Ok(ev)) => {
+                if matches!(ev, Event::InitDone) {
+                    tracing::info!(resource = what, "watch synced");
+                }
+                f(ev);
+            }
         }
     }
 }
@@ -102,17 +124,17 @@ fn selector_json(v: &Value) -> Option<Selector> {
         .map(|s| selector(&s))
 }
 
-/// The workload of a pod: the Deployment of its ReplicaSet (by the `pod-template-hash` label),
-/// its StatefulSet, DaemonSet or Job, or the pod itself.
+fn finished(p: &Pod) -> bool {
+    matches!(
+        p.status.as_ref().and_then(|s| s.phase.as_deref()),
+        Some("Succeeded" | "Failed")
+    )
+}
+
+/// The engine view of a pod.
 pub fn pod_info(p: &Pod) -> Option<PodInfo> {
     let m = &p.metadata;
     let spec = p.spec.as_ref()?;
-    if matches!(
-        p.status.as_ref().and_then(|s| s.phase.as_deref()),
-        Some("Succeeded" | "Failed")
-    ) {
-        return None;
-    }
     let (ns, name, uid) = (m.namespace.clone()?, m.name.clone()?, m.uid.clone()?);
     let labels = m.labels.clone().unwrap_or_default();
     let owner = m
@@ -128,19 +150,8 @@ pub fn pod_info(p: &Pod) -> Option<PodInfo> {
                 o.uid.clone(),
             )
         });
-    let workload = match &owner {
-        Some((_, kind, rs, _)) if kind == "ReplicaSet" => match labels
-            .get("pod-template-hash")
-            .and_then(|h| rs.strip_suffix(&format!("-{h}")))
-        {
-            Some(d) => WorkloadKey::new(&ns, "Deployment", d),
-            None => WorkloadKey::new(&ns, "Pod", &name),
-        },
-        Some((_, kind, n, _)) if matches!(kind.as_str(), "StatefulSet" | "DaemonSet" | "Job") => {
-            WorkloadKey::new(&ns, kind, n)
-        }
-        _ => WorkloadKey::new(&ns, "Pod", &name),
-    };
+    let (kind, workload) = proto::workload::of_pod(p);
+    let workload = WorkloadKey::new(&ns, kind, &workload);
     let mut secrets = Vec::new();
     let mut projected_token = false;
     for v in spec.volumes.iter().flatten() {
@@ -177,6 +188,15 @@ pub fn pod_info(p: &Pod) -> Option<PodInfo> {
         owner,
         secrets,
         sa_token: projected_token || spec.automount_service_account_token != Some(false),
+        mirror: m
+            .annotations
+            .as_ref()
+            .is_some_and(|a| a.contains_key("kubernetes.io/config.mirror")),
+        started: p
+            .status
+            .as_ref()
+            .and_then(|s| s.start_time.as_ref())
+            .map_or(Secs::MAX, |t| t.0.as_second().max(0) as Secs),
     })
 }
 
@@ -186,30 +206,46 @@ fn mark_workload(m: &mut Model, w: &WorkloadKey) {
     }
 }
 
+/// A relist keeps the pods until it is complete. Without them, the flows of its time would be lost.
 pub async fn pods(e: Arc<Engine>, client: kube::Client, shutdown: watch::Receiver<bool>) {
-    watch(Api::<Pod>::all(client), "pods", shutdown, |c| {
+    let mut listed = HashSet::new();
+    let mut node_ips = HashSet::new();
+    events(Api::<Pod>::all(client), "pods", shutdown, |ev| {
         let mut m = lock(&e.model);
-        match c {
-            Change::Restart => m.cluster.clear_pods(),
-            Change::Upsert(p) => match pod_info(&p) {
-                Some(info) => {
+        match ev {
+            Event::Init => {
+                listed.clear();
+                node_ips.clear();
+            }
+            Event::InitDone => {
+                m.cluster.end_other_pods(&listed, crate::engine::now());
+                m.cluster.node_ips = std::mem::take(&mut node_ips);
+                listed = HashSet::new();
+                m.cluster.synced = true;
+            }
+            Event::InitApply(p) | Event::Apply(p) => {
+                if let Some(info) = pod_info(&p) {
+                    let ips = p.status.iter().flat_map(|s| s.host_ips.iter().flatten());
+                    let ips = ips.filter_map(|i| i.ip.parse::<IpAddr>().ok());
+                    for ip in ips {
+                        node_ips.insert(ip);
+                        m.cluster.node_ips.insert(ip);
+                    }
+                    listed.insert(info.uid.clone());
                     let w = info.workload.clone();
-                    m.cluster.upsert_pod(info);
+                    if finished(&p) {
+                        m.cluster.finish_pod(info, crate::engine::now());
+                    } else {
+                        m.cluster.upsert_pod(info);
+                    }
                     mark_workload(&mut m, &w);
                 }
-                None => m
-                    .cluster
-                    .remove_pod(p.metadata.uid.as_deref().unwrap_or_default()),
-            },
-            Change::Delete(p) => {
+            }
+            Event::Delete(p) => {
                 let uid = p.metadata.uid.unwrap_or_default();
-                if let Some(w) = m.cluster.pods.get(&uid).map(|i| i.workload.clone()) {
-                    mark_workload(&mut m, &w);
-                }
-                m.cluster.remove_pod(&uid);
+                m.cluster.end_pod(&uid, true, crate::engine::now());
             }
         }
-        m.cluster.synced = true;
     })
     .await
 }
@@ -274,7 +310,7 @@ pub fn policy(o: &DynamicObject) -> Policy {
 pub async fn policies(e: Arc<Engine>, client: kube::Client, shutdown: watch::Receiver<bool>) {
     let api = dynamic(
         &client,
-        "valence.io",
+        "epitaxy.isochore.github.io",
         "v1alpha1",
         "CryptoMigrationPolicy",
         "cryptomigrationpolicies",
@@ -330,7 +366,7 @@ pub fn certificate_request(o: &DynamicObject) -> Option<IssuedCert> {
         pem.extend(ca);
     }
     let ann = o.metadata.annotations.clone().unwrap_or_default();
-    let pod_uid = ann.get("valence.io/pod-uid").cloned();
+    let pod_uid = ann.get("epitaxy.isochore.github.io/pod-uid").cloned();
     let certificate = o
         .metadata
         .owner_references
@@ -342,7 +378,9 @@ pub fn certificate_request(o: &DynamicObject) -> Option<IssuedCert> {
     let group = match (&pod_uid, &certificate) {
         (Some(uid), _) => format!(
             "pod/{uid}/{}",
-            ann.get("valence.io/slot").cloned().unwrap_or_default()
+            ann.get("epitaxy.isochore.github.io/slot")
+                .cloned()
+                .unwrap_or_default()
         ),
         (None, Some(c)) => format!("certificate/{ns}/{c}"),
         (None, None) => return None,
@@ -520,6 +558,44 @@ pub async fn cilium_nodes(e: Arc<Engine>, client: kube::Client, shutdown: watch:
     .await
 }
 
+/// The ranges of a `ServiceCIDR`.
+fn service_ranges(o: &ServiceCIDR) -> Vec<(IpAddr, u8)> {
+    let cidrs = o.spec.iter().flat_map(|s| s.cidrs.iter().flatten());
+    cidrs
+        .filter_map(|c| {
+            let (net, bits) = c.split_once('/')?;
+            let net: IpAddr = net.parse().ok()?;
+            let bits = bits.parse().ok()?;
+            (bits <= if net.is_ipv4() { 32 } else { 128 }).then_some((net, bits))
+        })
+        .collect()
+}
+
+pub async fn service_cidrs(e: Arc<Engine>, client: kube::Client, shutdown: watch::Receiver<bool>) {
+    watch(
+        Api::<ServiceCIDR>::all(client),
+        "servicecidrs",
+        shutdown,
+        |c| {
+            let mut m = lock(&e.model);
+            let r = &mut m.cluster.service_ranges;
+            match c {
+                Change::Restart => r.clear(),
+                Change::Upsert(o) => {
+                    r.insert(
+                        o.metadata.name.clone().unwrap_or_default(),
+                        service_ranges(&o),
+                    );
+                }
+                Change::Delete(o) => {
+                    r.remove(&o.metadata.name.unwrap_or_default());
+                }
+            }
+        },
+    )
+    .await
+}
+
 pub async fn namespaces(e: Arc<Engine>, client: kube::Client, shutdown: watch::Receiver<bool>) {
     watch(Api::<Namespace>::all(client), "namespaces", shutdown, |c| {
         let mut m = lock(&e.model);
@@ -592,7 +668,7 @@ pub fn sunset_rule(o: &DynamicObject) -> Option<SunsetRule> {
 pub async fn sunset_rules(e: Arc<Engine>, client: kube::Client, shutdown: watch::Receiver<bool>) {
     let api = dynamic(
         &client,
-        "valence.io",
+        "epitaxy.isochore.github.io",
         "v1alpha1",
         "CryptoSunsetRule",
         "cryptosunsetrules",
@@ -911,23 +987,18 @@ pub async fn tokens(
     }
 }
 
-/// True when the API server serves `group/version` with `plural`.
-pub async fn served(client: &kube::Client, group_version: &str, plural: &str) -> bool {
-    client
-        .list_api_group_resources(group_version)
-        .await
-        .is_ok_and(|l| l.resources.iter().any(|r| r.name == plural))
-}
-
 type Watch = fn(
     Arc<Engine>,
     kube::Client,
     watch::Receiver<bool>,
 ) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>>;
 
-/// Starts the watches of the optional APIs (cert-manager, `PodCertificateRequest`, Cilium) when
-/// the API server serves them, and looks again every `every`, so an API installed later is
-/// watched without a restart.
+const EPITAXY: &str = "epitaxy.isochore.github.io/v1alpha1";
+const DISCOVERY_RETRY: Duration = Duration::from_secs(2);
+
+/// Starts the watches of the optional APIs when the API server serves them, and looks again every
+/// `every`, so an API installed later is watched without a restart. An inventory-only
+/// installation has neither policies nor sunset rules.
 pub async fn optional_watches(
     e: Arc<Engine>,
     client: kube::Client,
@@ -935,6 +1006,12 @@ pub async fn optional_watches(
     mut shutdown: watch::Receiver<bool>,
 ) {
     let mut pending: Vec<(&str, &str, Watch)> = vec![
+        (EPITAXY, "cryptomigrationpolicies", |e, c, s| {
+            Box::pin(policies(e, c, s))
+        }),
+        (EPITAXY, "cryptosunsetrules", |e, c, s| {
+            Box::pin(sunset_rules(e, c, s))
+        }),
         ("cert-manager.io/v1", "certificaterequests", |e, c, s| {
             Box::pin(certificate_requests(e, c, s))
         }),
@@ -953,18 +1030,33 @@ pub async fn optional_watches(
     let mut tasks = tokio::task::JoinSet::new();
     loop {
         let mut still = Vec::new();
+        let mut wait = every;
         for (gv, plural, start) in pending {
-            if served(&client, gv, plural).await {
-                tracing::info!(api = %format!("{gv}/{plural}"), "the API is served; start its watch");
-                tasks.spawn(start(e.clone(), client.clone(), shutdown.clone()));
-            } else {
-                still.push((gv, plural, start));
+            let api = format!("{gv}/{plural}");
+            match serves(&client, gv, plural).await {
+                Ok(true) => {
+                    tracing::info!(api, "the API is served; start its watch");
+                    tasks.spawn(start(e.clone(), client.clone(), shutdown.clone()));
+                    continue;
+                }
+                Ok(false) => {}
+                // The summaries are in this group, so it is always there.
+                Err(kube::Error::Api(s)) if s.code == 404 && gv != EPITAXY => {}
+                Err(e) => {
+                    tracing::warn!(api, error = %e, "API discovery");
+                    wait = every.min(DISCOVERY_RETRY);
+                }
             }
+            still.push((gv, plural, start));
         }
         pending = still;
         tokio::select! {
-            _ = tokio::time::sleep(every) => {}
+            _ = tokio::time::sleep(wait) => {}
             _ = shutdown.wait_for(|s| *s) => break,
+            Some(r) = tasks.join_next() => {
+                tracing::error!(result = ?r, "a watch stopped");
+                return;
+            }
         }
     }
     while tasks.join_next().await.is_some() {}
@@ -1008,6 +1100,13 @@ mod tests {
                 .kind,
             "Pod"
         );
+        let mut mirror = pod(None, None);
+        assert!(!pod_info(&mirror).unwrap().mirror);
+        mirror.metadata.annotations = Some(std::collections::BTreeMap::from([(
+            "kubernetes.io/config.mirror".into(),
+            "0".into(),
+        )]));
+        assert!(pod_info(&mirror).unwrap().mirror);
     }
 
     #[test]
@@ -1060,7 +1159,7 @@ mod tests {
     #[test]
     fn sunset_rule_parse() {
         let o: DynamicObject = serde_json::from_value(serde_json::json!({
-            "apiVersion": "valence.io/v1alpha1", "kind": "CryptoSunsetRule", "metadata": {"name": "drafts"},
+            "apiVersion": "epitaxy.isochore.github.io/v1alpha1", "kind": "CryptoSunsetRule", "metadata": {"name": "drafts"},
             "spec": {"confirmed": true, "action": "Deny", "source": "x", "match": [{"groupCodepoints": [25497, 25498]}]},
         }))
         .unwrap();
@@ -1072,5 +1171,60 @@ mod tests {
         let mut o = o;
         o.data["spec"]["confirmed"] = false.into();
         assert!(sunset_rule(&o).is_none(), "an unconfirmed rule is ignored");
+    }
+
+    /// Policies and sunset rules appear at the switch from an inventory-only installation. An
+    /// error is not an absence: the engine looks again soon.
+    #[tokio::test(start_paused = true)]
+    async fn optional_types_are_watched_when_they_appear() {
+        let started = tokio::time::Instant::now();
+        let listed = Arc::new(std::sync::Mutex::new(BTreeMap::new()));
+        let seen = listed.clone();
+        let api = tower::service_fn(move |r: hyper::Request<kube::client::Body>| {
+            let (path, age) = (r.uri().path().to_owned(), started.elapsed().as_secs());
+            let types = |names: &[&str]| {
+                let resources: Vec<_> = names
+                    .iter()
+                    .map(|n| serde_json::json!({"name": n, "singularName": "", "namespaced": true, "kind": "X", "verbs": []}))
+                    .collect();
+                serde_json::json!({"kind": "APIResourceList", "groupVersion": "g/v1", "resources": resources})
+            };
+            let (code, body) = match path.as_str() {
+                "/apis/epitaxy.isochore.github.io/v1alpha1" if age < 1 => (503, Value::Null),
+                "/apis/epitaxy.isochore.github.io/v1alpha1" if age < 40 => (
+                    200,
+                    types(&["workloadcryptosummaries", "cryptosunsetrules"]),
+                ),
+                "/apis/epitaxy.isochore.github.io/v1alpha1" => {
+                    (200, types(&["cryptomigrationpolicies"]))
+                }
+                _ => {
+                    if let Some((_, plural)) = path.rsplit_once("/v1alpha1/") {
+                        lock(&seen).entry(plural.to_owned()).or_insert(age);
+                    }
+                    (404, Value::Null)
+                }
+            };
+            let mut body = body;
+            if body.is_null() {
+                body = serde_json::json!({"kind": "Status", "status": "Failure", "code": code});
+            }
+            let body = kube::client::Body::from(body.to_string().into_bytes());
+            let answer = hyper::Response::builder().status(code).body(body).unwrap();
+            std::future::ready(Ok::<_, std::convert::Infallible>(answer))
+        });
+        let engine = crate::engine::tests::engine();
+        let (_stop, shutdown) = watch::channel(false);
+        let every = Duration::from_secs(30);
+        tokio::spawn(optional_watches(
+            engine,
+            kube::Client::new(api, "default"),
+            every,
+            shutdown,
+        ));
+        tokio::time::sleep(every * 3).await;
+        let listed = lock(&listed).clone();
+        assert_eq!(listed["cryptosunsetrules"], 2, "after the error");
+        assert_eq!(listed["cryptomigrationpolicies"], 62, "after two intervals");
     }
 }
