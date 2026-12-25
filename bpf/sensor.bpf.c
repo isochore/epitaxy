@@ -199,6 +199,7 @@ struct ep_btf_enums {
 	enum epitaxy_dir dir;
 	enum epitaxy_close close;
 	enum epitaxy_quic_pkt quic_pkt;
+	enum epitaxy_quic_start quic_start;
 	enum epitaxy_counter counter;
 	enum epitaxy_flag flag;
 	enum epitaxy_chunk_flag chunk_flag;
@@ -405,20 +406,21 @@ EP_GLOBAL int ep_conn_skb(ep_ctx_t ctx, struct epitaxy_conn *conn, struct ep_pkt
 	return 0;
 }
 
-/* Port, family and padding go in one store, for the slot rule of struct ep_pkt. */
-static __always_inline void ep_quic_key(struct epitaxy_quic_key *key, const struct ep_pkt *p)
+/* Ports, family and padding go in one store, for the slot rule of struct ep_pkt. */
+static __always_inline void ep_quic_key(struct epitaxy_quic_key *key, const struct ep_pkt *p, __u64 cg)
 {
 	__u64 *k = (__u64 *)key;
 
 	_Static_assert(offsetof(struct epitaxy_quic_key, peer_port) == 24 &&
-		       offsetof(struct epitaxy_quic_key, family) == 26, "key layout");
-	k[0] = p->cookie;
+		       offsetof(struct epitaxy_quic_key, local_port) == 26 &&
+		       offsetof(struct epitaxy_quic_key, family) == 28, "key layout");
+	k[0] = cg;
 	__builtin_memcpy(&k[1], p->remote_addr, 16);
-	k[3] = p->remote_port | (__u64)p->family << 16;
+	k[3] = p->remote_port | (__u64)p->local_port << 16 | (__u64)p->family << 32;
 }
 
 static __always_inline void ep_quic_emit(ep_ctx_t ctx, struct ep_pkt *p, const struct epitaxy_quic_key *key,
-					 __u32 off, __u32 dlen, __u32 version, __u8 type, __u64 cg)
+					 __u32 off, __u32 dlen, __u32 version, __u8 type, __u8 start, __u64 cg)
 {
 	struct epitaxy_quic_dgram *q;
 	__u64 n;
@@ -449,7 +451,8 @@ static __always_inline void ep_quic_emit(ep_ctx_t ctx, struct ep_pkt *p, const s
 	q->local_port = p->local_port;
 	q->dir = p->egress;
 	q->pkt_type = type;
-	q->_pad[0] = q->_pad[1] = 0;
+	q->start = start;
+	q->_pad = 0;
 	bpf_ringbuf_submit(q, ep_wake(&quic));
 }
 
@@ -466,25 +469,60 @@ static __always_inline int ep_quic_type(__u32 version, __u8 b0)
 	return -1;
 }
 
+/* Reads the first 8 bytes of the destination and of the source connection ID of a long header. The
+ * value is 0 for a shorter ID: only a server can choose one (RFC 9000 section 7.2). */
+static __always_inline void ep_quic_ids(ep_ctx_t ctx, __u32 off, __u32 dlen, __u64 id[2])
+{
+	__u32 pos = 5, k;
+	__u8 n;
+
+#pragma unroll
+	for (k = 0; k < 2; k++) {
+		if (pos >= dlen || bpf_skb_load_bytes(ctx, off + pos, &n, 1) || n > 20)
+			return;
+		pos++;
+		if (n >= 8 && (pos + 8 > dlen || bpf_skb_load_bytes(ctx, off + pos, &id[k], 8)))
+			return;
+		pos += n;
+	}
+}
+
+/* An Initial packet belongs to the known connection when its destination connection ID is the first
+ * one of the client or the one that the other side chose. A client uses a random ID for each new
+ * connection, so another ID shows that the peer used its port again. */
+static __always_inline int ep_quic_reuse(struct epitaxy_quic_flow *fl, __u8 dir, __u64 dcid)
+{
+	if (!dcid || dcid == fl->odcid[0] || dcid == fl->odcid[1] || dcid == fl->scid[!dir])
+		return 0;
+	if (fl->new_dcid && !(fl->done[0] && fl->done[1])) {
+		fl->odcid[1] = fl->odcid[0];
+		fl->odcid[0] = dcid;
+		fl->new_dcid = 0;
+		return 0;
+	}
+	return 1;
+}
+
 /* Samples the datagram of dlen bytes at off. A global function: without CAP_PERFMON
  * the verifier cannot prune the paths of a loop over this body and rejects the program. */
 EP_GLOBAL int ep_quic_dgram(ep_ctx_t ctx, struct ep_pkt *p, __u64 cg, __u32 off, __u32 dlen)
 {
 	struct epitaxy_quic_flow init = {}, *fl;
 	struct epitaxy_quic_key key = {};
+	__u8 b0, dir, start = EPITAXY_QUIC_START_NONE;
+	__u64 id[2] = {};
 	__u32 version;
-	__u8 b0, dir;
 	int type;
 
 	if (!p || bpf_skb_load_bytes(ctx, off, &b0, 1))
 		return 0;
 	dir = p->egress & 1;
-	ep_quic_key(&key, p);
+	ep_quic_key(&key, p, cg);
 	fl = bpf_map_lookup_elem(&quic_flows, &key);
 	if (!(b0 & 0x80)) {
 		if (fl && !fl->done[dir]) {
 			fl->done[dir] = 1;
-			ep_quic_emit(ctx, p, &key, off, dlen, 0, EPITAXY_QUIC_SHORT, cg);
+			ep_quic_emit(ctx, p, &key, off, dlen, 0, EPITAXY_QUIC_SHORT, start, cg);
 		}
 		return 0;
 	}
@@ -494,23 +532,28 @@ EP_GLOBAL int ep_quic_dgram(ep_ctx_t ctx, struct ep_pkt *p, __u64 cg, __u32 off,
 	type = ep_quic_type(version, b0);
 	if (type < 0)
 		return 0;
-	if (!fl) {
-		if (type != EPITAXY_QUIC_INITIAL)
-			return 0;
-		init.first_ns = bpf_ktime_get_ns();
-		bpf_map_update_elem(&quic_flows, &key, &init, BPF_NOEXIST);
-		fl = bpf_map_lookup_elem(&quic_flows, &key);
+	if (type == EPITAXY_QUIC_INITIAL) {
+		ep_quic_ids(ctx, off, dlen, id);
 		if (!fl)
-			return 0;
+			start = EPITAXY_QUIC_START_NEW;
+		else if (ep_quic_reuse(fl, dir, id[0]))
+			start = EPITAXY_QUIC_START_REUSE;
 	}
+	if (start) {
+		init.odcid[0] = id[0];
+		bpf_map_update_elem(&quic_flows, &key, &init, start == EPITAXY_QUIC_START_NEW ? BPF_NOEXIST : BPF_ANY);
+		fl = bpf_map_lookup_elem(&quic_flows, &key);
+	}
+	if (!fl)
+		return 0;
+	if (id[1])
+		fl->scid[dir] = id[1];
+	if (type != EPITAXY_QUIC_INITIAL)
+		fl->new_dcid = 1;
 	if (fl->done[dir] || fl->n_init[dir] >= EPITAXY_QUIC_MAX_INIT)
 		return 0;
 	fl->n_init[dir]++;
-	if (type == EPITAXY_QUIC_RETRY)
-		fl->retry_seen = 1;
-	else if (type == EPITAXY_QUIC_VN)
-		fl->vn_seen = 1;
-	ep_quic_emit(ctx, p, &key, off, dlen, version, (__u8)type, cg);
+	ep_quic_emit(ctx, p, &key, off, dlen, version, (__u8)type, start, cg);
 	return 0;
 }
 

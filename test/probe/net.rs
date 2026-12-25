@@ -35,6 +35,7 @@ const IF_S: &str = "vpu0";
 const IF_C: &str = "vpu1";
 const ADDR_S: &str = "10.232.0.1";
 const ADDR_C: &str = "10.232.0.2";
+const QUIC_CLIENT_PORT: u16 = 24100;
 const ADDR6_S: &str = "fd00:232::1";
 const ADDR6_C: &str = "fd00:232::2";
 const WEB_UID: &str = "11111111-2222-4333-8444-000000000001";
@@ -623,7 +624,9 @@ fn aborts(env: &mut Env) -> T {
 }
 
 fn quic(env: &mut Env) -> T {
-    for (port, version) in [(env.ports.quic_v1, "1"), (env.ports.quic_v2, "2")] {
+    // The second connection to each server comes from the same port as the first one.
+    let servers = [(env.ports.quic_v1, "1"), (env.ports.quic_v2, "2")];
+    for (port, version) in servers.into_iter().chain(servers) {
         env.run(
             CLIENT_UID,
             "c",
@@ -633,6 +636,8 @@ fn quic(env: &mut Env) -> T {
                 "quic-client",
                 "-addr",
                 &format!("{ADDR_S}:{port}"),
+                "-src",
+                &format!("{ADDR_C}:{QUIC_CLIENT_PORT}"),
                 "-version",
                 version,
                 "-ca",
@@ -647,7 +652,7 @@ fn quic(env: &mut Env) -> T {
                 && f.role == Role::Server as i32
                 && f.workload_name == "web"
         },
-        |f| sum(f, |x| x.handshake_success_count) >= 2,
+        |f| sum(f, |x| x.handshake_success_count) >= 4,
     )?;
     check!(
         s.iter()
@@ -655,7 +660,7 @@ fn quic(env: &mut Env) -> T {
         "{s:?}"
     );
     check!(
-        sum(&s, |x| x.quic_retry_count) == 2 && sum(&s, |x| x.hello_retry_count) == 0,
+        sum(&s, |x| x.quic_retry_count) == 4 && sum(&s, |x| x.hello_retry_count) == 0,
         "{s:?}"
     );
     let versions: std::collections::BTreeSet<u32> = s.iter().map(|f| f.quic_version).collect();
@@ -666,7 +671,7 @@ fn quic(env: &mut Env) -> T {
     let c = env.wait(
         "quic client",
         |f| f.transport == Transport::Quic as i32 && f.role == Role::Client as i32,
-        |f| sum(f, |x| x.handshake_success_count) >= 2,
+        |f| sum(f, |x| x.handshake_success_count) >= 4,
     )?;
     check!(
         sum(&c, |x| x.quic_retry_count) == 0 && c.iter().all(|f| f.peer_identity == "shop/web-0"),

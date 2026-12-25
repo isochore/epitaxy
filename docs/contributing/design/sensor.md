@@ -107,14 +107,16 @@ These cases are known and accepted:
 
 ## QUIC
 
-One unconnected UDP socket serves all clients of a server. The state is therefore in an LRU map with the cookie, the peer address and the peer port as the key.
+One unconnected UDP socket serves all clients of a server, so socket storage cannot hold the state. It is in an LRU map with the cgroup, the peer address and the two ports as the key.
+The cookie is not usable, because a server such as HAProxy moves a connection from its listener to a connected socket.
 
 - Only an Initial packet creates a flow, so other UDP traffic cannot fill the map.
+- A client can use its port again for a new connection. The program finds this in the destination connection ID of an Initial packet: it is not the first ID of the client and not an ID from the server. The program then replaces the flow and marks the datagram.
 - The type bits of a long header differ between QUIC versions 1 and 2.
 - One skb can hold several datagrams through GSO or GRO. The program splits it by `gso_size`.
 - The program copies the first eight datagrams of each direction. Envoy sends separate ACK datagrams first, so its ServerHello can end in the fifth one. A short header marks the direction as complete.
 
-User space joins the datagrams by the cgroup and the two addresses. It cannot use the cookie, because a server such as HAProxy moves a connection from its listener to a connected socket.
+User space joins the datagrams by the cgroup and the two addresses. The mark of the kernel ends the earlier connection on the same addresses, and a packet that arrives after the result starts no new one.
 It derives the Initial keys from the connection ID of the client and decrypts. It finds the client direction by a trial decryption, because the probe can be on either side.
 A Retry changes the connection ID. The probe accepts one only with a valid integrity tag.
 With compatible version negotiation (RFC 9368), the version in the packet header selects the keys.

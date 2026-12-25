@@ -1770,10 +1770,12 @@ fn ssh_capture(r: &mut Rig) -> T {
 // ---------------------------------------------------------------- QUIC
 
 fn udp(r: &Rig, egress: bool, payload: &[u8], gso: Option<(u32, u32)>) {
+    // The key of a flow has the port, so each reset gives a new flow.
+    let port = 50000 + r.cookie as u16;
     let (src, dst, sport, dport) = if egress {
-        ([10, 0, 0, 1], [10, 0, 0, 2], 50000u16, 443u16)
+        ([10, 0, 0, 1], [10, 0, 0, 2], port, 443u16)
     } else {
-        ([10, 0, 0, 2], [10, 0, 0, 1], 443, 50000)
+        ([10, 0, 0, 2], [10, 0, 0, 1], 443, port)
     };
     let mut p = eth_ip(src, dst, 17, 8 + payload.len());
     p.extend_from_slice(&sport.to_be_bytes());
@@ -1883,6 +1885,67 @@ fn quic_sampling(r: &mut Rig) -> T {
     udp(r, false, &batch, Some((3, 1300)));
     let l: Vec<u16> = dgrams(r).iter().map(|q| q.dgram_len).collect();
     eq!(l, vec![1300, 1300, 700]);
+    Ok(())
+}
+
+/// A client port that a new connection uses again starts a new flow. A late packet of the earlier
+/// connection does not.
+fn quic_port_reuse(r: &mut Rig) -> T {
+    use abi::QuicStart as S;
+    const NONE: u8 = S::EPITAXY_QUIC_START_NONE.0 as u8;
+    const NEW: u8 = S::EPITAXY_QUIC_START_NEW.0 as u8;
+    const REUSE: u8 = S::EPITAXY_QUIC_START_REUSE.0 as u8;
+    const SHORT: [u8; 6] = [0x40, 1, 2, 3, 4, 5];
+    let pkt = |ty: u8, dcid: &[u8], scid: &[u8]| {
+        let mut v = vec![0xc0 | (ty << 4), 0, 0, 0, 1, dcid.len() as u8];
+        v.extend_from_slice(dcid);
+        v.push(scid.len() as u8);
+        v.extend_from_slice(scid);
+        v.resize(100, 0);
+        v
+    };
+    let send = |r: &mut Rig, egress: bool, p: &[u8]| -> Vec<u8> {
+        udp(r, egress, p, None);
+        dgrams(r).iter().map(|q| q.start).collect()
+    };
+    let (a, b, c, s) = ([0xa; 8], [0xb; 18], [0xc; 8], [0x5; 20]);
+    for client in [&c[..], &[]] {
+        r.reset(true);
+        eq!(send(r, false, &pkt(0, &a, client)), vec![NEW]);
+        eq!(send(r, true, &pkt(0, client, &s)), vec![NONE]);
+        eq!(send(r, false, &pkt(0, &s, client)), vec![NONE]);
+        for egress in [false, true] {
+            eq!(send(r, egress, &SHORT), vec![NONE]);
+        }
+        for late in [&a[..], &s] {
+            eq!(send(r, false, &pkt(0, late, client)), Vec::<u8>::new());
+        }
+        eq!(send(r, false, &pkt(0, &b, client)), vec![REUSE]);
+        eq!(send(r, false, &pkt(0, &b, client)), vec![NONE]);
+        eq!(send(r, true, &SHORT), vec![NONE]);
+    }
+    // The earlier connection has no result and used all its samples.
+    r.reset(true);
+    for _ in 0..9 {
+        send(r, false, &pkt(0, &a, &c));
+    }
+    eq!(send(r, false, &pkt(0, &b, &c)), vec![REUSE]);
+    // A server that keeps no state sends one Retry for each copy of the first packet.
+    r.reset(true);
+    let (r1, r2) = ([0x11; 16], [0x12; 16]);
+    eq!(send(r, false, &pkt(0, &a, &c)), vec![NEW]);
+    eq!(send(r, true, &pkt(3, &c, &r1)), vec![NONE]);
+    eq!(send(r, false, &pkt(0, &a, &c)), vec![NONE]);
+    eq!(send(r, true, &pkt(3, &c, &r2)), vec![NONE]);
+    eq!(send(r, false, &pkt(0, &r1, &c)), vec![NONE]);
+    eq!(send(r, true, &pkt(0, &c, &s)), vec![NONE]);
+    for id in [&r1[..], &a, &s] {
+        eq!(send(r, false, &pkt(0, id, &c)), vec![NONE]);
+    }
+    for egress in [false, true] {
+        eq!(send(r, egress, &SHORT), vec![NONE]);
+    }
+    eq!(send(r, false, &pkt(0, &b, &c)), vec![REUSE]);
     Ok(())
 }
 
@@ -2462,6 +2525,7 @@ fn main() {
         ("capture/caps", capture_caps),
         ("capture/ssh", ssh_capture),
         ("quic/sampling", quic_sampling),
+        ("quic/port_reuse", quic_port_reuse),
     ];
     let filter = std::env::args().nth(1).filter(|a| !a.starts_with('-'));
     let mut rig = Rig::new();

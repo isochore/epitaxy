@@ -228,6 +228,7 @@ fn feed(pipe: &mut Pipeline, ev: &Event, now: Instant) {
                 peer: q.peer(),
                 dir: q.dir,
                 pkt_type: q.pkt_type,
+                start: q.start,
                 data: q.data(),
             },
             now,
