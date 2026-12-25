@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-# epitaxy-cbom-engine with its least privileges: read-only discovery and two Secrets.
+# epitaxy-cbom-engine with its least privileges: read-only discovery, two Secrets and the
+# public keys.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -89,6 +90,10 @@ rules:
 - apiGroups: [""]
   resources: [secrets]
   resourceNames: [epitaxy-cbom-signing, epitaxy-cbom-registry]
+  verbs: [get]
+- apiGroups: [""]
+  resources: [configmaps]
+  resourceNames: [epitaxy-cbom-signing-pub]
   verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

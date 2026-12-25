@@ -11,8 +11,9 @@ use std::time::Duration;
 
 use aws_lc_rs::encoding::AsDer;
 use aws_lc_rs::signature::{
-    ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair, ML_DSA_44_SIGNING, ML_DSA_65_SIGNING,
-    ML_DSA_87_SIGNING, PqdsaKeyPair,
+    ECDSA_P256_SHA256_ASN1, ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair, ML_DSA_44,
+    ML_DSA_44_SIGNING, ML_DSA_65, ML_DSA_65_SIGNING, ML_DSA_87, ML_DSA_87_SIGNING, PqdsaKeyPair,
+    UnparsedPublicKey, VerificationAlgorithm,
 };
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -23,7 +24,7 @@ use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
 use rustls::pki_types::pem::PemObject;
-use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, SubjectPublicKeyInfoDer};
 use serde_json::{Value, json};
 
 use crate::cbom::Document;
@@ -42,6 +43,8 @@ const ANNOTATION_KEY: &str = "io.github.isochore.epitaxy.cbom.signing-key";
 /// Bounds on registry answers: the registry is outside the trust boundary.
 const MAX_RESPONSE: usize = 8 << 20;
 const TIMEOUT: Duration = Duration::from_secs(30);
+/// Attestations of one key that the engine reads for one document.
+const MAX_ATTESTATIONS: usize = 8;
 
 pub type Error = String;
 
@@ -51,8 +54,68 @@ pub type Error = String;
 /// these bundles; `epitaxy-apiserver` verifies both.
 pub struct Signer {
     key: Key,
+    public: PublicKey,
+}
+
+/// A public key that verifies attestations.
+#[derive(Clone)]
+pub struct PublicKey {
     spki: Vec<u8>,
     hint: String,
+}
+
+impl PublicKey {
+    fn new(spki: Vec<u8>) -> Self {
+        let hint = STANDARD.encode(aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, &spki));
+        Self { spki, hint }
+    }
+
+    /// The keys of `cosign.pub` in ConfigMap `epitaxy-cbom-signing-pub`.
+    pub fn from_pem(pem: &[u8]) -> Result<Vec<Self>, Error> {
+        SubjectPublicKeyInfoDer::pem_slice_iter(pem)
+            .map(|k| k.map(|k| Self::new(k.to_vec())))
+            .collect::<Result<_, _>>()
+            .map_err(|e| format!("public key PEM: {e}"))
+    }
+
+    /// Whether `bundle` is an attestation by this key of the artifact with the digest `subject`.
+    fn verifies(&self, bundle: &[u8], subject: &str) -> bool {
+        let bundle: Value = serde_json::from_slice(bundle).unwrap_or_default();
+        let envelope = &bundle["dsseEnvelope"];
+        let decode = |v: &Value| STANDARD.decode(v.as_str().unwrap_or_default());
+        let (Ok(statement), Ok(sig)) = (
+            decode(&envelope["payload"]),
+            decode(&envelope["signatures"][0]["sig"]),
+        ) else {
+            return false;
+        };
+        let algorithms: [&dyn VerificationAlgorithm; 4] =
+            [&ECDSA_P256_SHA256_ASN1, &ML_DSA_44, &ML_DSA_65, &ML_DSA_87];
+        let pae = pae(&statement);
+        if envelope["payloadType"] != PAYLOAD_IN_TOTO
+            || !algorithms.into_iter().any(|a| {
+                let key = UnparsedPublicKey::new(a, &self.spki);
+                key.verify(&pae, &sig).is_ok()
+            })
+        {
+            return false;
+        }
+        let statement: Value = serde_json::from_slice(&statement).unwrap_or_default();
+        let subjects = statement["subject"].as_array();
+        statement["predicateType"] == PREDICATE_CYCLONEDX
+            && subjects.into_iter().flatten().any(|s| {
+                let hex = s["digest"]["sha256"].as_str();
+                hex.is_some() && hex == subject.strip_prefix("sha256:")
+            })
+    }
+}
+
+/// The bytes that a DSSE signature covers.
+fn pae(statement: &[u8]) -> Vec<u8> {
+    let (kind, len) = (PAYLOAD_IN_TOTO.len(), statement.len());
+    let mut pae = format!("DSSEv1 {kind} {PAYLOAD_IN_TOTO} {len} ").into_bytes();
+    pae.extend_from_slice(statement);
+    pae
 }
 
 enum Key {
@@ -78,18 +141,22 @@ impl Signer {
             Key::MlDsa(k) => k.public_key().as_der().map(|d| d.as_ref().to_vec()),
         }
         .map_err(|_| "encode the public key".to_owned())?;
-        let hint = STANDARD.encode(aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, &spki));
-        Ok(Self { key, spki, hint })
+        let public = PublicKey::new(spki);
+        Ok(Self { key, public })
     }
 
     /// Base64 of the SHA-256 of the public key: the key hint of the bundles.
     pub fn hint(&self) -> &str {
-        &self.hint
+        &self.public.hint
+    }
+
+    pub fn public(&self) -> &PublicKey {
+        &self.public
     }
 
     /// PEM `PUBLIC KEY` of the key, the form of ConfigMap `epitaxy-cbom-signing-pub`.
     pub fn public_pem(&self) -> String {
-        let b64 = STANDARD.encode(&self.spki);
+        let b64 = STANDARD.encode(&self.public.spki);
         let lines: Vec<&str> = b64
             .as_bytes()
             .chunks(64)
@@ -103,13 +170,7 @@ impl Signer {
 
     /// The Sigstore bundle v0.3 with a DSSE envelope over `statement`.
     pub fn bundle(&self, statement: &[u8]) -> Result<Vec<u8>, Error> {
-        let mut pae = format!(
-            "DSSEv1 {} {PAYLOAD_IN_TOTO} {} ",
-            PAYLOAD_IN_TOTO.len(),
-            statement.len()
-        )
-        .into_bytes();
-        pae.extend_from_slice(statement);
+        let pae = pae(statement);
         let sig = match &self.key {
             Key::Ecdsa(k) => k
                 .sign(&aws_lc_rs::rand::SystemRandom::new(), &pae)
@@ -126,7 +187,7 @@ impl Signer {
         .map_err(|_| "sign the DSSE envelope".to_owned())?;
         serde_json::to_vec(&json!({
             "mediaType": MEDIA_BUNDLE,
-            "verificationMaterial": {"publicKey": {"hint": self.hint}},
+            "verificationMaterial": {"publicKey": {"hint": self.hint()}},
             "dsseEnvelope": {
                 "payload": STANDARD.encode(statement),
                 "payloadType": PAYLOAD_IN_TOTO,
@@ -612,7 +673,7 @@ impl Registry {
                 "dev.sigstore.bundle.content": "dsse-envelope",
                 "dev.sigstore.bundle.predicateType": PREDICATE_CYCLONEDX,
                 "org.opencontainers.image.created": created,
-                ANNOTATION_KEY: signer.hint,
+                ANNOTATION_KEY: signer.hint(),
             },
         });
         let (desc, processed) = self.manifest(repo, None, &referrer, MEDIA_MANIFEST).await?;
@@ -667,20 +728,40 @@ impl Registry {
         }
     }
 
-    /// Whether the artifact at `uri` has an attestation of `signer`. The annotation is not
-    /// signed: a registry that lies about it can only withhold the attestation, as it can anyway.
-    pub async fn attested_by(&self, uri: &str, signer: &Signer) -> Result<bool, Error> {
+    /// The key hint of the first of `keys` with an attestation of the artifact at `uri` that
+    /// verifies. The annotation is not signed and only selects the candidates: a registry that
+    /// lies about it can only withhold the attestation, as it can anyway.
+    pub async fn attested_by(
+        &self,
+        uri: &str,
+        keys: &[PublicKey],
+    ) -> Result<Option<String>, Error> {
         let (repo, digest) = parse_uri(uri)?;
-        let (index, _) = self.referrers(&repo, digest).await?;
-        Ok(index["manifests"].as_array().is_some_and(|l| {
-            l.iter().any(|m| {
-                m["artifactType"] == MEDIA_BUNDLE && m["annotations"][ANNOTATION_KEY] == signer.hint
-            })
-        }))
+        let bundles: Vec<(String, String)> = {
+            let (index, _) = self.referrers(&repo, digest).await?;
+            let list = index["manifests"].as_array().into_iter().flatten();
+            list.filter(|m| m["artifactType"] == MEDIA_BUNDLE)
+                .filter_map(|m| {
+                    let hint = m["annotations"][ANNOTATION_KEY].as_str()?;
+                    Some((hint.to_owned(), m["digest"].as_str()?.to_owned()))
+                })
+                .collect()
+        };
+        for key in keys {
+            let of_key = bundles.iter().filter(|(hint, _)| *hint == key.hint);
+            for (_, d) in of_key.take(MAX_ATTESTATIONS) {
+                let referrer = format!("{}@{d}", repo.name());
+                let (_, bundle) = self.fetch(&referrer, MEDIA_BUNDLE).await?;
+                if key.verifies(&bundle, digest) {
+                    return Ok(Some(key.hint.clone()));
+                }
+            }
+        }
+        Ok(None)
     }
 
-    /// Attaches an attestation of `signer` to the published artifact at `uri`. The digest in
-    /// `uri` binds the document, so the engine signs only what it published.
+    /// Attaches an attestation of `signer` to the artifact at `uri`. The digest in `uri` binds the
+    /// document. The caller must know that the engine made it.
     pub async fn attest_again(
         &self,
         uri: &str,
@@ -688,7 +769,7 @@ impl Registry {
         created: &str,
     ) -> Result<(), Error> {
         let (repo, _) = parse_uri(uri)?;
-        let (subject, json) = self.fetch(uri).await?;
+        let (subject, json) = self.fetch(uri, MEDIA_CYCLONEDX).await?;
         self.attest(&repo, signer, &subject, &json, created)
             .await
             .map(|_| ())
@@ -696,11 +777,11 @@ impl Registry {
 
     /// Fetches the CycloneDX layer of the artifact at `uri` and checks both digests.
     pub async fn fetch_document(&self, uri: &str) -> Result<Vec<u8>, Error> {
-        Ok(self.fetch(uri).await?.1)
+        Ok(self.fetch(uri, MEDIA_CYCLONEDX).await?.1)
     }
 
-    /// The descriptor and the document of the artifact at `uri`.
-    async fn fetch(&self, uri: &str) -> Result<(Value, Vec<u8>), Error> {
+    /// The descriptor and the first layer of the artifact at `uri`, which has the type `media`.
+    async fn fetch(&self, uri: &str, media: &str) -> Result<(Value, Vec<u8>), Error> {
         let (repo, digest) = parse_uri(uri)?;
         let scope = format!("repository:{}:pull", repo.path);
         let m = self
@@ -722,8 +803,8 @@ impl Registry {
             serde_json::from_slice(&m.body).map_err(|e| format!("manifest {uri}: {e}"))?;
         let layer = v["layers"][0]["digest"]
             .as_str()
-            .filter(|_| v["artifactType"] == MEDIA_CYCLONEDX)
-            .ok_or_else(|| format!("{uri} is not a CycloneDX artifact"))?;
+            .filter(|_| v["artifactType"] == media)
+            .ok_or_else(|| format!("{uri} is not an artifact of type {media}"))?;
         let b = self
             .send(
                 Method::GET,
@@ -735,7 +816,7 @@ impl Registry {
             .await?;
         if b.status != StatusCode::OK || sha256(&b.body) != layer {
             return Err(format!(
-                "document {layer}: status {} or digest mismatch",
+                "layer {layer}: status {} or digest mismatch",
                 b.status
             ));
         }
@@ -973,9 +1054,6 @@ pub(crate) mod tests {
 
     #[test]
     fn dsse_signature_verifies() {
-        use aws_lc_rs::signature::{
-            ECDSA_P256_SHA256_ASN1, ML_DSA_65, UnparsedPublicKey, VerificationAlgorithm,
-        };
         let ecdsa = EcdsaKeyPair::generate_pkcs8(
             &ECDSA_P256_SHA256_ASN1_SIGNING,
             &aws_lc_rs::rand::SystemRandom::new(),
@@ -1014,6 +1092,23 @@ pub(crate) mod tests {
                 .verify(pae.as_bytes(), &sig)
                 .unwrap();
             assert!(s.public_pem().starts_with("-----BEGIN PUBLIC KEY-----\n"));
+
+            let keys = PublicKey::from_pem(s.public_pem().repeat(2).as_bytes()).unwrap();
+            assert_eq!((keys.len(), &keys[1].hint), (2, &s.public().hint));
+            let statement = |predicate: &str| json!({"predicateType": predicate, "subject": [{"digest": {"sha256": "aa"}}]});
+            let good = statement(PREDICATE_CYCLONEDX).to_string();
+            let good = s.bundle(good.as_bytes()).unwrap();
+            let other = s.bundle(statement("x").to_string().as_bytes()).unwrap();
+            let mut forged: Value = serde_json::from_slice(&good).unwrap();
+            forged["dsseEnvelope"]["payload"] =
+                serde_json::from_slice::<Value>(&other).unwrap()["dsseEnvelope"]["payload"].clone();
+            let stranger = Signer::from_pem(signing_key().as_bytes()).unwrap();
+            assert!(keys[1].verifies(&good, "sha256:aa"));
+            assert!(!keys[1].verifies(&good, "sha256:bb"), "another artifact");
+            assert!(!keys[1].verifies(&other, "sha256:aa"), "another predicate");
+            assert!(!keys[1].verifies(forged.to_string().as_bytes(), "sha256:aa"));
+            assert!(!stranger.public().verifies(&good, "sha256:aa"));
+            assert!(!keys[1].verifies(b"[]", "sha256:aa"));
         }
         assert!(
             Signer::from_pem(b"-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n")

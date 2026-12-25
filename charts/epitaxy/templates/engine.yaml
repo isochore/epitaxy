@@ -93,6 +93,10 @@ rules:
   resources: [secrets]
   resourceNames: [epitaxy-cbom-signing, epitaxy-cbom-registry]
   verbs: [get]
+- apiGroups: [""]
+  resources: [configmaps]
+  resourceNames: [epitaxy-cbom-signing-pub]
+  verbs: [get]
 {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1

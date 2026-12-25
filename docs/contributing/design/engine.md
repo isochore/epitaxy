@@ -121,6 +121,7 @@ Registry annotations have no signature, so no verifier reads them for a decision
 
 The engine reads the signing key and the registry credential in each round. A rotation needs no restart.
 After a key change, the engine attaches new attestations to the existing documents, at most 16 in each round of 5 seconds. A cluster with 10,000 workloads needs 52 minutes. The document and the summary do not change.
+The engine signs only a document that this process published or restored. A reference in a status is not a proof, because the person who writes it can also write the correct workload and posture digest.
 cosign 3.1.7 verifies only the ECDSA key. An ML-DSA key works in the API server and loses the check with cosign.
 
 ## Change of the leader
@@ -132,7 +133,8 @@ If it cannot read the summaries, it exits, because its next status write would r
 The document has no times, so the summary holds the time of the last handshake of each posture in `postureLastSeen`. Without it, each change of the leader would extend an old posture by 24 hours.
 The times have steps of 45 minutes, so the status of an idle workload does not change, and a posture can end up to 45 minutes early after a change of the leader. When a posture changed after the last publication, the times do not fit the document, and its postures count from now.
 The engine loads a document only from the repository of the workload. It ignores another reference in a status and publishes a new document from the model.
-If a document does not load, the engine publishes nothing for its workload. A new document would lack the marks of the old one, and the loss would be permanent. After 20 attempts at intervals of 30 seconds, it logs the loss and publishes. A document that the registry lost must not stop the inventory.
+The document must have an attestation by the current key or by a key in the ConfigMap `epitaxy-cbom-signing-pub`. The model decides what the engine signs next, so a document without a verified signature must not enter it.
+If a document does not load, the engine publishes nothing for its workload. A new document would lack the marks of the old one, and the loss would be permanent. After 20 attempts at intervals of 30 seconds, it logs the loss, removes the reference and publishes a new document. A document that the registry lost must not stop the inventory.
 
 A leader that stops normally publishes its pending changes and releases the Lease. A leader that loses the Lease exits at once and publishes nothing, because another leader can already write.
 

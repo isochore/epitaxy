@@ -150,6 +150,8 @@ The order matters. When the new private key is active before the new public key,
 
    Before the engine has read the new key, `current` still means the old key, and `other` is 0. Wait until you saw the number of `other` go up and then down to 0, or wait at least two minutes after step 4.
 
+   Keep the old public key until then. A new leader accepts a document only with a signature of the current key or of a key in this ConfigMap. Otherwise it publishes a new document after 10 minutes, and the ratchet marks of the old one start again.
+
    Only the leader reports this metric. When you get no line, forward the port of the other pod. The rotation is complete when `other` is 0 again.
 
 6. Remove the old public key.

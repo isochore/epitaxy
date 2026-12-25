@@ -19,7 +19,7 @@ Give it to the person who approves the installation.
 | Probe with `inventoryOnly` | The same as the probe, but with the seccomp profile of the container runtime (`RuntimeDefault`) | The same | The same |
 | Probe with deep discovery | Adds host PID, `CAP_PERFMON`, `CAP_SYS_PTRACE` to the probe | The same | All private keys and service account tokens on the node |
 | Credential agent | Privileged container, because it mounts volumes into pods | Reads pods. No Secrets, cannot sign | All pods on the node, with their Secrets. Not other nodes |
-| CBOM engine | None | Reads workloads and certificates. Two Secrets by name: signing key, registry password | Forged CBOM documents |
+| CBOM engine | None | Reads workloads and certificates. Two Secrets by name: signing key, registry password. One ConfigMap by name: the public keys | Forged CBOM documents |
 | Operator | None | Changes Deployments, Services, HTTPRoutes, EnvoyPatchPolicies, pods. Creates `CertificateRequest`. Reads EndpointSlices and webhook configurations. Secrets in `epitaxy-system` only | The cluster. With the Helm value `operator.namespaces`, the listed namespaces and the powers in [A compromised operator](#a-compromised-operator) |
 | API server | None | Token and access reviews. No Secrets | False answers for `LiveCBOM` |
 
@@ -103,6 +103,7 @@ When tenants need their own `EnvoyProxy`, set `provider.kubernetes.deploy.type: 
 | A compromised node asks for certificates | Only for pods on this node, and not for mirror pods | The attacker already controls these pods |
 | A tenant gives a pod the labels of a Gateway proxy | A policy selects only pods of its own namespace and of the Envoy Gateway namespace | A person who can create pods in the Envoy Gateway namespace |
 | A changed document in the registry | Signature, digest and binding to the workload | A stolen signing key. Rotate it |
+| A person who can write the status of a summary names a false document | A new engine leader accepts a document only from the repository of the workload and with a signature of a CBOM key. It signs no other document | The pending ratchet marks and the caller evidence in this status have no signature. An older document of the same workload is also accepted |
 
 ## Protected namespaces
 

@@ -67,13 +67,15 @@ async fn publish_to_registry() {
 
     // After a key rotation, the same artifact gets a second attestation.
     let next = Signer::from_pem(&std::fs::read(env("NEXT_KEY")).unwrap()).unwrap();
-    assert!(registry.attested_by(&uri, &signer).await.unwrap());
-    assert!(!registry.attested_by(&uri, &next).await.unwrap());
+    let attested = async |s: &Signer| {
+        let keys = std::slice::from_ref(s.public());
+        registry.attested_by(&uri, keys).await.unwrap().is_some()
+    };
+    assert!(attested(&signer).await && !attested(&next).await);
     registry
         .attest_again(&uri, &next, "2026-12-20T09:00:00Z")
         .await
         .unwrap();
-    assert!(registry.attested_by(&uri, &next).await.unwrap());
-    assert!(registry.attested_by(&uri, &signer).await.unwrap());
+    assert!(attested(&signer).await && attested(&next).await);
     std::fs::write(env("OUT"), format!("{uri}\n{}\n", doc.digest)).unwrap();
 }

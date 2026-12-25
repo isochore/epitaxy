@@ -10,7 +10,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use k8s_openapi::api::apps::v1::ReplicaSet;
 use k8s_openapi::api::batch::v1::Job;
-use k8s_openapi::api::core::v1::Secret;
+use k8s_openapi::api::core::v1::{ConfigMap, Secret};
 use kube::api::{Api, ApiResource, DynamicObject, ListParams, Patch, PatchParams};
 use kube::core::NamespaceResourceScope;
 use proto::agility::v1::CohortSlice;
@@ -25,11 +25,14 @@ use crate::model::{MAX_GAP, Model, Owner, Secs, SunsetRule, WorkloadKey};
 type Unrestored = (String, String, Value);
 /// The first pod of a workload: (uid, name, owner).
 type PodRef = (String, String, Option<Owner>);
-use crate::oci::{self, Registry, Repository, Signer};
+use crate::oci::{self, PublicKey, Registry, Repository, Signer};
 use crate::slices::{Dedupe, Slices};
 use crate::status::{self, WritePolicy};
 
 pub const FIELD_MANAGER: &str = "epitaxy-cbom-engine";
+/// The public keys that verify attestations, in `cosign.pub`. During a rotation it has the
+/// previous key too.
+const PUBLIC_KEYS: &str = "epitaxy-cbom-signing-pub";
 
 pub fn now() -> Secs {
     SystemTime::now()
@@ -124,7 +127,8 @@ pub struct Engine {
     pub leading: AtomicBool,
     /// (`latestCbomDigest`, `latestCbomOciUri`) per workload.
     pub published: Mutex<HashMap<WorkloadKey, (String, String)>>,
-    /// The key hint of an attestation that each published document is known to have.
+    /// The key hint of an attestation that each published document is known to have. Only this
+    /// process or a verified signature adds an entry, so the engine made these documents.
     attested: Mutex<HashMap<WorkloadKey, String>>,
     debounce: Mutex<HashMap<WorkloadKey, Debounce>>,
     /// Published documents that a new leader could not load yet. Their workloads
@@ -270,6 +274,24 @@ impl Engine {
         Ok((signer, registry))
     }
 
+    /// The keys that a published document can have an attestation of, the current one first.
+    async fn trusted_keys(&self, kube: &kube::Client, signer: &Signer) -> Vec<PublicKey> {
+        let maps: Api<ConfigMap> = Api::namespaced(kube.clone(), &self.cfg.namespace);
+        let published = maps.get_opt(PUBLIC_KEYS).await;
+        let published = published.map_err(|e| e.to_string()).and_then(|m| {
+            let pem = m.and_then(|m| m.data?.remove("cosign.pub"));
+            PublicKey::from_pem(pem.unwrap_or_default().as_bytes())
+        });
+        let mut keys = vec![signer.public().clone()];
+        match published {
+            Ok(k) => keys.extend(k),
+            Err(e) => {
+                tracing::warn!(error = %e, "read ConfigMap {PUBLIC_KEYS}; trust only the current signing key");
+            }
+        }
+        keys
+    }
+
     fn repository(&self, k: &WorkloadKey) -> Result<Repository, String> {
         Repository::for_workload(
             &self.cfg.oci_repository,
@@ -384,7 +406,7 @@ impl Engine {
 
     /// Attaches an attestation of the current signing key to published documents that have none,
     /// at most [`ATTEST_PER_ROUND`] in one round. The posture and the document stay the same, so
-    /// the summary keeps its reference.
+    /// the summary keeps its reference. A document that only a status names gets no signature.
     async fn attest_stale(&self, kube: &kube::Client, keys: &mut KeyRotation) {
         let t = now();
         if t < keys.check_at && self.stale(&keys.hint).is_empty() {
@@ -407,7 +429,10 @@ impl Engine {
         keys.totals
             .attestations(documents.saturating_sub(stale.len()), stale.len());
         let created = crate::rfc3339(i64::try_from(t).unwrap_or(i64::MAX));
-        stale.retain(|(k, _)| !keys.retry_at.contains_key(k));
+        {
+            let made = lock(&self.attested);
+            stale.retain(|(k, _)| made.contains_key(k) && !keys.retry_at.contains_key(k));
+        }
         for (k, uri) in stale.into_iter().take(ATTEST_PER_ROUND) {
             let api = Api::<DynamicObject>::namespaced_with(
                 kube.clone(),
@@ -422,7 +447,8 @@ impl Engine {
                 {
                     return Ok(false); // The workload is gone, so nothing refers to the document.
                 }
-                if !registry.attested_by(&uri, &signer).await? {
+                let current = std::slice::from_ref(signer.public());
+                if registry.attested_by(&uri, current).await?.is_none() {
                     registry.attest_again(&uri, &signer, &created).await?;
                     metrics::publication("attested_again");
                     tracing::info!(workload = ?k, %uri, "attested the CBOM with the current signing key");
@@ -743,22 +769,29 @@ impl Engine {
         }
     }
 
-    /// Loads the documents of `unrestored`, eight at a time.
+    /// Loads the documents of `unrestored`, eight at a time. The model decides what the engine
+    /// signs next, so a document enters it only with an attestation of the engine.
     async fn restore_documents(&self, kube: &kube::Client) -> Result<(), String> {
         let mut iter = lock(&self.unrestored).clone().into_iter();
         if iter.len() == 0 {
             return Ok(());
         }
-        let (_, registry) = self.publisher(kube).await?;
+        let (signer, registry) = self.publisher(kube).await?;
+        let keys: Arc<[PublicKey]> = self.trusted_keys(kube, &signer).await.into();
         let mut set = tokio::task::JoinSet::new();
         loop {
             while set.len() < 8 {
                 let Some((key, (digest, uri, last_seen))) = iter.next() else {
                     break;
                 };
-                let r = registry.clone();
+                let (r, keys) = (registry.clone(), keys.clone());
                 set.spawn(async move {
-                    let doc = r.fetch_document(&uri).await;
+                    let doc = async {
+                        let by = r.attested_by(&uri, &keys).await?;
+                        let by = by.ok_or("no attestation of a CBOM signing key")?;
+                        Ok((by, r.fetch_document(&uri).await?))
+                    };
+                    let doc: Result<_, String> = doc.await;
                     (key, digest, uri, last_seen, doc)
                 });
             }
@@ -767,19 +800,18 @@ impl Engine {
             };
             let (key, digest, uri, last_seen, doc) =
                 res.map_err(|e| format!("fetch a CBOM: {e}"))?;
-            let entries = doc.and_then(|d| cbom::parse(&d)).and_then(|(w, d, e)| {
-                if (w.as_str(), &d) == (key.bom_ref().as_str(), &digest) {
-                    Ok(e)
-                } else {
-                    Err(format!("document describes {w} with posture {d}"))
+            let result = doc.and_then(|(by, d)| {
+                let (w, d, e) = cbom::parse(&d)?;
+                if (w.as_str(), &d) != (key.bom_ref().as_str(), &digest) {
+                    return Err(format!("document describes {w} with posture {d}"));
                 }
-            });
-            let result = entries.and_then(|e| {
                 let last_seen = status::last_seen(&last_seen, &e);
-                Ok(lock(&self.model).restore(&key, e, &last_seen, now())?)
+                lock(&self.model).restore(&key, e, &last_seen, now())?;
+                Ok(by)
             });
             match result {
-                Ok(()) => {
+                Ok(by) => {
+                    lock(&self.attested).insert(key.clone(), by);
                     lock(&self.unrestored).remove(&key);
                 }
                 Err(e) => tracing::warn!(%uri, error = %e, "restore the published CBOM"),
@@ -788,7 +820,7 @@ impl Engine {
     }
 
     /// Retries the documents that `hydrate` could not load. After `RESTORE_ATTEMPTS` the engine
-    /// publishes without them: a document that the registry lost must not stop the inventory.
+    /// publishes new ones: a document that the registry lost must not stop the inventory.
     pub async fn run_restore(
         self: Arc<Self>,
         kube: kube::Client,
@@ -806,8 +838,19 @@ impl Engine {
                 tracing::warn!(error = %e, "restore the published CBOM documents");
             }
         }
-        for (k, (_, uri, _)) in lock(&self.unrestored).drain() {
+        self.replace_unrestored();
+    }
+
+    fn replace_unrestored(&self) {
+        let lost = lock(&self.unrestored).clone();
+        for (k, (_, uri, _)) in lost {
             tracing::error!(workload = ?k, %uri, "the published CBOM is lost; its ratchet marks start again");
+            lock(&self.published).remove(&k);
+            lock(&self.debounce).remove(&k);
+            if let Some(w) = lock(&self.model).workloads.get_mut(&k) {
+                w.changed = true;
+            }
+            lock(&self.unrestored).remove(&k);
         }
     }
 }
@@ -1583,6 +1626,117 @@ pub(crate) mod tests {
             0x001D
         );
         assert_eq!(e.due(5000, false).len(), 1);
+    }
+
+    type Objects = Arc<Mutex<BTreeMap<String, Value>>>;
+
+    /// An API server that serves the objects by path.
+    fn kube_with(objects: &Objects) -> kube::Client {
+        let objects = objects.clone();
+        let api = tower::service_fn(move |r: hyper::Request<kube::client::Body>| {
+            let found = lock(&objects).get(r.uri().path()).cloned();
+            let code = if found.is_some() { 200 } else { 404 };
+            let body = found.unwrap_or_else(
+                || json!({"kind": "Status", "status": "Failure", "reason": "NotFound", "code": 404}),
+            );
+            let body = kube::client::Body::from(body.to_string().into_bytes());
+            let answer = hyper::Response::builder().status(code).body(body).unwrap();
+            std::future::ready(Ok::<_, std::convert::Infallible>(answer))
+        });
+        kube::Client::new(api, "default")
+    }
+
+    /// The signing key and the public keys of the cluster.
+    fn set_keys(objects: &Objects, private: &str, public: &[&Signer]) {
+        use base64::Engine as _;
+        let key = base64::engine::general_purpose::STANDARD.encode(private);
+        let core = "/api/v1/namespaces/epitaxy-system";
+        let mut objects = lock(objects);
+        let secret = json!({"metadata": {"name": "signing"}, "data": {"key.pem": key}});
+        objects.insert(format!("{core}/secrets/signing"), secret);
+        let pem: String = public.iter().map(|s| s.public_pem()).collect();
+        let map = json!({"metadata": {"name": PUBLIC_KEYS}, "data": {"cosign.pub": pem}});
+        objects.insert(format!("{core}/configmaps/{PUBLIC_KEYS}"), map);
+    }
+
+    /// A status can name a document that somebody else made, with the correct workload and posture
+    /// digest. The engine neither signs it nor lets it into the model.
+    #[tokio::test]
+    async fn only_documents_of_the_engine_are_restored_and_signed_again() {
+        let store = crate::oci::tests::FakeRegistry::start().await;
+        let new = || {
+            engine_with(Config {
+                oci_repository: store.host.clone(),
+                registry_ca: Some(store.ca.clone().into()),
+                ..config()
+            })
+        };
+        let pems = [(); 3].map(|()| crate::oci::tests::signing_key());
+        let [first, second, stranger] = pems.each_ref().map(|p| Signer::from_pem(p.as_bytes()));
+        let (first, second, stranger) = (first.unwrap(), second.unwrap(), stranger.unwrap());
+        let objects = Objects::default();
+        let kube = kube_with(&objects);
+        set_keys(&objects, &pems[0], &[&first]);
+        let k = envoy().workload;
+        let peer = "spiffe://c/ns/a/sa/b";
+        let path = "/apis/epitaxy.isochore.github.io/v1alpha1/namespaces/edge/workloadcryptosummaries/deployment-envoy";
+
+        let registry = store.client(&store.ca);
+        let signed_by = async |uri: &str, s: &Signer| {
+            let keys = std::slice::from_ref(s.public());
+            registry.attested_by(uri, keys).await.unwrap().is_some()
+        };
+        let uri = |e: &Engine| lock(&e.published)[&k].1.clone();
+        let known = |e: &Engine| lock(&e.attested).get(&k).cloned();
+        let e = new();
+        log(&e, peer, "X25519MLKEM768");
+        e.publish_due(&kube, true).await;
+        let own = summary(&e);
+        lock(&objects).insert(path.into(), serde_json::to_value(&own).unwrap());
+
+        // The leader changes in the middle of a rotation.
+        set_keys(&objects, &pems[1], &[&second, &first]);
+        let next = new();
+        next.restore_status(&own, true);
+        next.restore_documents(&kube).await.unwrap();
+        assert_eq!(known(&next).as_deref(), Some(first.hint()));
+        assert_eq!(log(&next, peer, "X25519"), 1, "the mark is there");
+        let mut keys = KeyRotation::default();
+        next.attest_stale(&kube, &mut keys).await;
+        assert_eq!(known(&next).as_deref(), Some(second.hint()));
+        assert_eq!(uri(&next), uri(&e), "the reference stays");
+        assert!(signed_by(&uri(&e), &second).await);
+
+        let mut doc = cbom::document(&Snapshot::of(&lock(&e.model), &k), now()).unwrap();
+        let mut json: Value = serde_json::from_slice(&doc.json).unwrap();
+        let forged = json!({"type": "library", "name": "forged"});
+        json["components"].as_array_mut().unwrap().push(forged);
+        doc.json = json.to_string().into();
+        let repo = next.repository(&k).unwrap();
+        let (forged, _) = registry.publish(&repo, &stranger, &doc).await.unwrap();
+        let mut o = own.clone();
+        o.data["status"]["latestCbomOciUri"] = forged.clone().into();
+        let victim = new();
+        victim.restore_status(&o, true);
+        victim.restore_documents(&kube).await.unwrap();
+        assert!(
+            lock(&victim.model)
+                .workloads
+                .get(&k)
+                .is_none_or(|w| w.edges.is_empty())
+        );
+        // The model has the posture digest of the forged document.
+        log(&victim, peer, "X25519MLKEM768");
+        for _ in 0..2 {
+            let mut keys = KeyRotation::default();
+            victim.attest_stale(&kube, &mut keys).await;
+            assert!(!signed_by(&forged, &second).await);
+            victim.replace_unrestored();
+        }
+        victim.publish_due(&kube, true).await;
+        assert_ne!(uri(&victim), forged);
+        assert!(signed_by(&uri(&victim), &second).await);
+        assert!(!signed_by(&forged, &second).await);
     }
 
     #[test]

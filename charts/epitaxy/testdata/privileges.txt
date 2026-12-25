@@ -54,6 +54,7 @@ epitaxy-cbom-engine rbac epitaxy-system create leases.coordination.k8s.io
 epitaxy-cbom-engine rbac epitaxy-system get,update leases.coordination.k8s.io/epitaxy-cbom-engine
 epitaxy-cbom-engine rbac epitaxy-system get secrets/epitaxy-cbom-signing
 epitaxy-cbom-engine rbac epitaxy-system get secrets/epitaxy-cbom-registry
+epitaxy-cbom-engine rbac epitaxy-system get configmaps/epitaxy-cbom-signing-pub
 
 # The API server has no Secret RBAC. The kubelet mounts what it needs.
 epitaxy-apiserver apiserver secret epitaxy-apiserver-tls ro
