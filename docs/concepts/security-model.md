@@ -75,7 +75,7 @@ A policy selects pods by their labels, but a label does not prove who made a pod
 The proxies of a Gateway are the one exception: they can also run in the namespace of the Envoy Gateway controller.
 
 A policy never selects a static pod. The kubelet of a node can create the API object of a static pod, a mirror pod, in every namespace and with every label. A compromised node would otherwise get the certificate of a workload that does not run there.
-Static pods stay in the inventory.
+Static pods stay in the inventory. The kernel guard never covers them, because a person can create a pod that claims to be the mirror pod of a static pod.
 
 ## The namespace of Envoy Gateway
 

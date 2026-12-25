@@ -17,7 +17,7 @@ use proto::discovery::serves;
 use serde::Deserialize;
 use tokio_stream::StreamExt;
 
-use crate::cluster::{Cluster, DEFAULT_ALERT_CAP, DEFAULT_HANDSHAKE_CAP, MIRROR, Pod, Policy};
+use crate::cluster::{Cluster, DEFAULT_ALERT_CAP, DEFAULT_HANDSHAKE_CAP, Pod, Policy};
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -166,7 +166,7 @@ pub fn pod(p: &KPod) -> Option<Pod> {
     };
     let (workload_kind, workload_name) = proto::workload::of_pod(p);
     Some(Pod {
-        uid: cgroup_uid(p)?,
+        uid: m.uid.clone()?,
         namespace: m.namespace.clone()?,
         name,
         labels,
@@ -228,19 +228,6 @@ fn cert_mounts(p: &KPod) -> Vec<(String, Vec<String>)> {
         .collect()
 }
 
-/// The UID in the cgroup path of a pod. For a static pod the kubelet uses the hash of its
-/// manifest, which the mirror pod carries in an annotation. Everyone can set this annotation. The
-/// UIDs of the API server have dashes and a hash has none, so it cannot name an ordinary pod.
-pub fn cgroup_uid(p: &KPod) -> Option<String> {
-    let m = &p.metadata;
-    m.annotations
-        .as_ref()
-        .and_then(|a| a.get(MIRROR))
-        .filter(|uid| !uid.contains('-'))
-        .cloned()
-        .or_else(|| m.uid.clone())
-}
-
 fn write(cluster: &RwLock<Cluster>) -> std::sync::RwLockWriteGuard<'_, Cluster> {
     cluster.write().unwrap_or_else(|e| e.into_inner())
 }
@@ -265,25 +252,30 @@ pub async fn watch_pods(
                 continue;
             }
         };
-        match ev {
-            Event::Init => init.clear(),
-            Event::InitApply(p) => init.extend(pod(&p)),
-            Event::InitDone => {
-                write(&cluster).set_pods(std::mem::take(&mut init), Instant::now());
-                synced.send_replace(true);
-            }
-            Event::Apply(p) => match (pod(&p), cgroup_uid(&p)) {
-                (Some(p), _) => write(&cluster).put_pod(p),
-                (None, Some(uid)) => write(&cluster).retire_pod(&uid, Instant::now()),
-                (None, None) => {}
-            },
-            Event::Delete(p) => {
-                if let Some(uid) = cgroup_uid(&p) {
-                    write(&cluster).retire_pod(&uid, Instant::now());
-                }
-            }
+        if pod_event(&mut write(&cluster), &mut init, ev, Instant::now()) {
+            synced.send_replace(true);
         }
     }
+}
+
+/// Applies one event of the pod watch. Returns true at the end of a complete list.
+fn pod_event(cluster: &mut Cluster, init: &mut Vec<Pod>, ev: Event<KPod>, now: Instant) -> bool {
+    match ev {
+        Event::Init => init.clear(),
+        Event::InitApply(p) => init.extend(pod(&p)),
+        Event::InitDone => {
+            cluster.set_pods(std::mem::take(init), now);
+            return true;
+        }
+        Event::Apply(p) => match pod(&p) {
+            Some(p) => cluster.put_pod(p),
+            None => cluster.retire_pod(p.metadata.uid.as_deref().unwrap_or_default(), now),
+        },
+        Event::Delete(p) => {
+            cluster.retire_pod(p.metadata.uid.as_deref().unwrap_or_default(), now);
+        }
+    }
+    false
 }
 
 /// How often the probe looks for the policy API while the cluster does not serve it.
@@ -354,6 +346,7 @@ pub async fn watch_policies(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cluster::MIRROR;
     use serde_json::json;
 
     #[test]
@@ -403,27 +396,139 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(pod(&bare).map(|p| p.workload_kind), Some("Pod"));
-        let mirror: KPod = serde_json::from_value(json!({
-            "metadata": {"name": "kube-apiserver-n", "namespace": "kube-system", "uid": "api-uid",
-                "annotations": {"kubernetes.io/config.mirror": "0123456789abcdef0123456789abcdef"}},
-            "spec": {"containers": [], "hostNetwork": true}
+    }
+
+    const HASH: &str = "0123456789abcdef0123456789abcdef";
+
+    fn mirror(ns: &str, name: &str, container: Option<&str>) -> KPod {
+        let status = container.map(|id| {
+            json!({"containerStatuses": [
+                {"name": "c", "containerID": format!("containerd://{id}"), "image": "", "imageID": "",
+                 "ready": true, "restartCount": 0}]})
+        });
+        serde_json::from_value(json!({
+            "metadata": {"name": name, "namespace": ns, "uid": format!("{ns}-{name}"),
+                "annotations": {MIRROR: HASH},
+                "labels": {crate::cluster::RATCHET_STRICT: "true"},
+                "ownerReferences": [{"apiVersion": "v1", "kind": "Node", "name": "n", "uid": "n", "controller": true}]},
+            "spec": {"containers": [{"name": "c"}], "hostNetwork": true, "nodeName": "n"},
+            "status": status
         }))
-        .unwrap();
+        .unwrap()
+    }
+
+    /// Everyone can create a pod with the mirror annotation of a static pod.
+    #[test]
+    fn a_forged_mirror_pod_never_takes_the_place_of_a_static_pod() {
+        let t0 = Instant::now();
+        let real = || mirror("kube-system", "kube-apiserver-n", None);
+        let fake = || mirror("attacker", "fake", None);
+        let mut finished = fake();
+        finished.status = serde_json::from_value(json!({"phase": "Failed"})).unwrap();
+        let relist = |pods: Vec<KPod>| -> Vec<Event<KPod>> {
+            let list = pods.into_iter().map(Event::InitApply);
+            [Event::Init]
+                .into_iter()
+                .chain(list)
+                .chain([Event::InitDone])
+                .collect()
+        };
+        let join = |a: Vec<Event<KPod>>, b: Vec<Event<KPod>>| a.into_iter().chain(b).collect();
+        let cases: Vec<(&str, Vec<Event<KPod>>)> = vec![
+            (
+                "fake last",
+                vec![Event::Apply(real()), Event::Apply(fake())],
+            ),
+            (
+                "fake first",
+                vec![Event::Apply(fake()), Event::Apply(real())],
+            ),
+            (
+                "fake updated",
+                vec![
+                    Event::Apply(fake()),
+                    Event::Apply(real()),
+                    Event::Apply(fake()),
+                ],
+            ),
+            (
+                "fake deleted",
+                vec![
+                    Event::Apply(real()),
+                    Event::Apply(fake()),
+                    Event::Delete(fake()),
+                ],
+            ),
+            (
+                "fake finished",
+                vec![Event::Apply(real()), Event::Apply(finished)],
+            ),
+            ("listed", relist(vec![real(), fake()])),
+            (
+                "relist without the fake",
+                join(relist(vec![real(), fake()]), relist(vec![real()])),
+            ),
+        ];
+        for (name, events) in cases {
+            let mut c = Cluster::new("n".into(), &[], "eg");
+            let mut init = Vec::new();
+            for ev in events {
+                pod_event(&mut c, &mut init, ev, t0);
+            }
+            for at in [t0, t0 + crate::cluster::POD_GRACE] {
+                c.expire(at);
+                let p = c
+                    .pod(HASH)
+                    .unwrap_or_else(|| panic!("{name}: no static pod"));
+                assert_eq!(p.namespace, "kube-system", "{name}");
+                assert_eq!(c.floor(p), None, "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_static_pod_outside_the_protected_namespaces_needs_a_clear_claim() {
+        let t0 = Instant::now();
+        let mut c = Cluster::new("n".into(), &[], "eg");
+        let name = |c: &Cluster| c.pod(HASH).map(|p| p.name.clone());
+        let apply = |c: &mut Cluster, ev| pod_event(c, &mut Vec::new(), ev, t0);
+        apply(&mut c, Event::Apply(mirror("edge", "lb-n", None)));
+        assert_eq!(name(&c).as_deref(), Some("lb-n"));
         assert_eq!(
-            pod(&mirror).map(|p| p.uid),
-            Some("0123456789abcdef0123456789abcdef".into()),
-            "static pod"
+            c.floor(c.pod(HASH).unwrap()),
+            None,
+            "no floor for a mirror pod"
         );
-        let mut fake = mirror;
-        fake.metadata.annotations = Some(std::collections::BTreeMap::from([(
-            MIRROR.into(),
-            "7b2a44a5-0c1e-4c0e-9d1f-3f0f5e2f9a10".into(),
-        )]));
+        apply(&mut c, Event::Apply(mirror("attacker", "fake", None)));
+        assert_eq!(name(&c), None, "either can be the static pod");
+        apply(&mut c, Event::Apply(mirror("edge", "lb-n", Some("c1"))));
         assert_eq!(
-            pod(&fake).map(|p| p.uid),
-            Some("api-uid".into()),
-            "the annotation names an ordinary pod"
+            name(&c).as_deref(),
+            Some("lb-n"),
+            "the kubelet reports its containers"
         );
+        apply(&mut c, Event::Apply(mirror("attacker", "fake", Some("c1"))));
+        assert_eq!(name(&c), None);
+        apply(&mut c, Event::Delete(mirror("attacker", "fake", None)));
+        c.expire(t0 + crate::cluster::POD_GRACE);
+        assert_eq!(name(&c).as_deref(), Some("lb-n"));
+
+        // The annotation cannot name an ordinary pod.
+        let mut other = mirror("attacker", "other", None);
+        let uid = "7b2a44a5-0c1e-4c0e-9d1f-3f0f5e2f9a10";
+        let annotations = other.metadata.annotations.as_mut().unwrap();
+        annotations.insert(MIRROR.into(), uid.into());
+        apply(&mut c, Event::Apply(other));
+        assert_eq!(c.pod(uid), None);
+
+        // The kubelet makes a deleted mirror pod again, with the same hash and a new UID.
+        apply(&mut c, Event::Delete(mirror("edge", "lb-n", Some("c1"))));
+        let mut again = mirror("edge", "lb-n", None);
+        again.metadata.uid = Some("new".into());
+        apply(&mut c, Event::Apply(again));
+        assert_eq!(name(&c).as_deref(), Some("lb-n"));
+        c.expire(t0 + crate::cluster::POD_GRACE);
+        assert_eq!(name(&c).as_deref(), Some("lb-n"));
     }
 
     #[test]

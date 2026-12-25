@@ -60,6 +60,7 @@ The kernel gives each socket the identifier of its cgroup. The probe maps the cg
 - A socket outside a pod belongs to the kind `Host` with the name of the node. Examples are the kubelet and an SSH daemon.
 - A socket whose owner the probe cannot find is counted in `epitaxy_probe_dropped_total{reason="owner_unknown"}` and not reported.
 - Pods with host networking keep their own cgroup, so the probe finds them.
+- The API object of a static pod, its mirror pod, names the cgroup in an annotation, and everyone can write this annotation. When several pods name the same cgroup, the probe uses the pod in a protected namespace, and then the pod whose containers the kubelet reports. If this does not give one pod, the owner is unknown.
 - A pod names only its Job. Kubernetes puts the scheduled time in minutes at the end of the name of each Job of a CronJob. When this number fits the creation time of the pod, the CronJob is the workload.
 - A peer pod appears with its identity. The probe knows the pods of its own node. For each other peer it sends the address to the engine, which knows all pods.
 - A peer that is no pod appears as a prefix, `/24` for IPv4 and `/48` for IPv6. Pods with host networking and clients behind source address translation have the address of a node, so they appear as a prefix too.
@@ -101,7 +102,7 @@ A connection without TLS passes, for example an HTTP health check on a different
 A client cannot add a second TCP connection to a Multipath TCP connection of a protected pod. The first connection continues alone.
 
 The guard covers TCP servers only. It covers pods with the injected groups in an enforced or canary cohort, and pods with the label `epitaxy.isochore.github.io/ratchet-strict: "true"`.
-It never covers a pod in a protected namespace.
+It never covers a pod in a protected namespace or a static pod. The label has no effect on them.
 At its start, each probe tests the guard on its own sockets. A node that fails this test blocks the policy in the stage `PreFlight`.
 
 The guard has these limits:

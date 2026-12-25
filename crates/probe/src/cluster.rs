@@ -3,6 +3,7 @@
 //! The pods of this node and the policies, and the rules that use them: attribution,
 //! policy and cohort, and the kernel guard floor.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, Instant};
@@ -66,6 +67,7 @@ pub struct Floor {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Pod {
+    /// The UID of the API object.
     pub uid: String,
     pub namespace: String,
     pub name: String,
@@ -81,6 +83,14 @@ pub struct Pod {
 }
 
 impl Pod {
+    /// The hash of its manifest, which the kubelet uses as the UID in the cgroup path of a static
+    /// pod. Everyone can set this annotation. The UIDs of the API server have dashes and a hash has
+    /// none, so it cannot name an ordinary pod, but it can name the static pod of another person.
+    fn mirror_hash(&self) -> Option<&str> {
+        let hash = self.annotations.get(MIRROR)?;
+        (!hash.contains('-')).then_some(hash)
+    }
+
     fn is_ztunnel(&self) -> bool {
         self.namespace == ZTUNNEL.0
             && self.labels.get(ZTUNNEL.1).map(String::as_str) == Some(ZTUNNEL.2)
@@ -232,7 +242,10 @@ pub struct PolicyView<'a> {
 #[derive(Debug, Default)]
 pub struct Cluster {
     pub node: String,
+    /// By the UID of the API object.
     pods: HashMap<String, Pod>,
+    /// The pods that claim each manifest hash.
+    mirrors: HashMap<String, HashSet<String>>,
     by_ip: HashMap<IpAddr, String>,
     /// Pods in their grace period and its end.
     retired: HashMap<String, Instant>,
@@ -261,8 +274,29 @@ impl Cluster {
         }
     }
 
-    pub fn pod(&self, uid: &str) -> Option<&Pod> {
-        self.pods.get(uid)
+    /// The pod with this UID in its cgroup path. Several pods can claim the hash of a static pod.
+    /// A protected namespace is the best proof. The next is a status with containers, which only
+    /// the kubelet writes, and only for its own mirror pods. Without one best claim, the static pod
+    /// is unknown.
+    pub fn pod(&self, cgroup_uid: &str) -> Option<&Pod> {
+        if let Some(p) = self.pods.get(cgroup_uid) {
+            return Some(p);
+        }
+        let claims = self.mirrors.get(cgroup_uid)?.iter();
+        let rank = |p: &Pod| {
+            let protected = self.protected.contains(&p.namespace);
+            (protected, !p.cert_mounts.is_empty())
+        };
+        let mut best = None;
+        let mut unique = false;
+        for p in claims.filter_map(|uid| self.pods.get(uid)) {
+            match best.map_or(Ordering::Greater, |b| rank(p).cmp(&rank(b))) {
+                Ordering::Greater => (best, unique) = (Some(p), true),
+                Ordering::Equal => unique = false,
+                Ordering::Less => {}
+            }
+        }
+        best.filter(|_| unique)
     }
 
     pub fn pods(&self) -> impl Iterator<Item = &Pod> {
@@ -276,6 +310,20 @@ impl Cluster {
 
     pub fn put_pod(&mut self, pod: Pod) {
         self.drop_pod(&pod.uid);
+        if let Some(hash) = pod.mirror_hash() {
+            // The kubelet makes a deleted mirror pod again, with a new UID.
+            let old = self.mirrors.get(hash).into_iter().flatten();
+            let old = old.filter(|uid| {
+                self.pods
+                    .get(*uid)
+                    .is_some_and(|p| (&p.namespace, &p.name) == (&pod.namespace, &pod.name))
+            });
+            for uid in old.cloned().collect::<Vec<_>>() {
+                self.drop_pod(&uid);
+            }
+            let claims = self.mirrors.entry(hash.to_owned()).or_default();
+            claims.insert(pod.uid.clone());
+        }
         for ip in &pod.ips {
             self.by_ip.insert(*ip, pod.uid.clone());
         }
@@ -316,6 +364,14 @@ impl Cluster {
             for ip in &old.ips {
                 if self.by_ip.get(ip).map(String::as_str) == Some(uid) {
                     self.by_ip.remove(ip);
+                }
+            }
+            if let Some(hash) = old.mirror_hash()
+                && let Some(claims) = self.mirrors.get_mut(hash)
+            {
+                claims.remove(uid);
+                if claims.is_empty() {
+                    self.mirrors.remove(hash);
                 }
             }
             self.generation += 1;
@@ -386,7 +442,7 @@ impl Cluster {
                 });
             }
         };
-        let Some(mut pod) = self.pods.get(&owner.pod_uid) else {
+        let Some(mut pod) = self.pod(&owner.pod_uid) else {
             return Attribution::PodUnknown;
         };
         let mut tunnel = Tunnel::None;
@@ -461,12 +517,12 @@ impl Cluster {
         }
     }
 
-    /// The kernel guard floor of a pod, or `None`. Pods of protected namespaces never
-    /// get one. A policy guards a pod only when the pod has the hybrid groups, because the
-    /// guard would block every connection of a pod without them. Envoy gets its groups through
-    /// xDS and not through the webhook.
+    /// The kernel guard floor of a pod, or `None`. Pods of protected namespaces and static pods
+    /// never get one: a mirror pod does not prove whose cgroup it names. A policy guards a pod only
+    /// when the pod has the hybrid groups, because the guard would block every connection of a pod
+    /// without them. Envoy gets its groups through xDS and not through the webhook.
     pub fn floor(&self, pod: &Pod) -> Option<Floor> {
-        if self.protected.contains(&pod.namespace) {
+        if self.protected.contains(&pod.namespace) || pod.annotations.contains_key(MIRROR) {
             return None;
         }
         let policy = self
