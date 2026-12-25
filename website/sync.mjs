@@ -35,7 +35,7 @@ const links =
   /^[ \t]*(`{3,}|~{3,}).*\n[^]*?^[ \t]*\1|(`+)(?!`)(?:(?!\n\n)[^])*?(?<!`)\2(?!`)|((!\[[^\]]*)?\]\(\s*<?|^ {0,3}\[(?!\^)[^\]]+\]:\s*<?)([^\s<>)]+)/gm;
 
 export function convert(file, markdown) {
-  const heading = /^(?:<!--[^]*?-->\s*)*# (.+)\n/.exec(markdown);
+  const heading = /^(?:<!--(?:(?!-->)[^])*-->\s*)*# (.+)\n/.exec(markdown);
   if (!heading) throw new Error(`${file}: the page does not start with an H1`);
   const body = markdown
     .slice(heading[0].length)
