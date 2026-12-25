@@ -32,13 +32,13 @@ A handshake has one outcome. The circuit breakers count outcomes, so their defin
 | `abort_server_alert` | The server stopped the handshake with an alert. | Yes |
 | `abort_close` | One side closed or reset the connection during the handshake. | Yes |
 | `blocked` | The kernel guard of Epitaxy dropped the connection. | No, it is not counted |
-| `unknown` | The sensor cannot tell. The connection timed out, it was older than the sensor, or the client closed it before the first answer of the server. The inventory does not list its key exchange. | No, it is not counted |
+| `unknown` | The sensor cannot tell. The TCP connection timed out, it was older than the sensor, or the client closed it before the first answer of the server. The inventory does not list its key exchange. | No, it is not counted |
 
 TLS 1.3 encrypts alerts after the ServerHello. The sensor recognizes such an alert by its size and its position, and reports the description 255.
 A first response of two bytes in its own record has the same size as an alert, and the sensor then reports a server alert. HTTP servers do not send such a response.
 
 For QUIC, the sensor reads at most 8 datagrams with Initial packets for each connection.
-It reports `ok` when both sides send packets with a short header within 10 seconds.
+It reports `ok` when both sides send packets with a short header within 10 seconds, and `abort_close` when that does not occur.
 QUIC encrypts the failure reason, so an alert description is available only when it is in an Initial packet.
 
 ## Group classes
@@ -117,6 +117,7 @@ The guard has these limits:
 An attacker can send handshakes to a public listener. Fixed limits keep the sensor and the breaker statistics stable.
 
 - Each prefix contributes at most 50 handshakes and 5 failures per second to the statistics of a cohort on a node (`callerPrefixHandshakeCap`, `callerPrefixAlertCap`).
+- The QUIC handshakes of a server count as one prefix, because their source address can be forged. After a Retry the address is real, and the handshake counts for its own prefix.
 - A node tracks 4,096 prefixes for each second. Further prefixes share one bucket.
 - The ring buffers have a fixed size. A lost event increments `epitaxy_probe_ringbuf_dropped_events_total`.
 - While the engine is away, the probe keeps a limited number of batches and drops the oldest ones.

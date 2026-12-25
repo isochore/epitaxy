@@ -194,7 +194,7 @@ A trip counts when its evidence comes from the current stage and is newer than t
 The fuse in the agent reads the outcomes of the probe on the same node. It needs no other component.
 
 - Distinct client prefixes count, and not failures. One broken client cannot trip it, and three prefixes are the minimum whatever the policy says.
-- Only an abort after the ServerHello counts. The source then completed a TCP handshake, so its address is real.
+- Only an abort after the ServerHello counts. The source then completed a TCP handshake, so its address is real. A QUIC server answers before it knows this, so a QUIC handshake counts only when the server sent a Retry and the client answered it.
 - A success is part of the denominator, and it never removes a failed prefix. Otherwise an attacker or a healthy client could hide a failure.
 - One generation trips at most once.
 - The fallback is a credential slot. In the hybrid stages, the slot of the canary and its fallback are both classical, so the trip only gives a report. The operator then sets the weight to 0. The groups are in the listener of Envoy or in the environment of the pod, and the agent writes neither.

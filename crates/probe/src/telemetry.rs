@@ -4,6 +4,7 @@
 //! window, the canary outcomes of the local fuse and the downgrade events of the kernel guard.
 
 use std::collections::HashMap;
+use std::net::{IpAddr, Ipv6Addr};
 use std::time::SystemTime;
 
 use proto::agility::v1::{
@@ -134,10 +135,21 @@ impl Telemetry {
                 && view
                     .policy
                     .is_some_and(crate::cluster::Policy::rejects_classical));
+        // A QUIC server answers an Initial packet before it knows that the source address is real. Only
+        // a ServerHello after a Retry shows it. The probe also sees connection IDs and packet types,
+        // but these are easy to forge.
+        let forgeable = o.role == Role::Server
+            && o.transport == Transport::Quic
+            && !(o.quic_retry && o.post_sh);
+        let source = if forgeable {
+            IpAddr::V6(Ipv6Addr::UNSPECIFIED)
+        } else {
+            o.remote.ip()
+        };
         let admitted = if handshake {
             self.quota.admit(
                 (policy_namespace.clone(), policy_name.clone(), view.cohort),
-                o.remote.ip(),
+                source,
                 caps,
                 o.outcome.is_failure(),
             )
@@ -148,7 +160,7 @@ impl Telemetry {
         if let Some(d) = downgrade(&o, local.pod, cluster, &peer, &callee) {
             fx.downgrades.push(d);
         }
-        if view.cohort == TrafficCohort::Canary && handshake {
+        if view.cohort == TrafficCohort::Canary && handshake && !forgeable {
             fx.outcomes.push(CanaryOutcome {
                 policy_namespace: policy_namespace.clone(),
                 policy_name: policy_name.clone(),
@@ -449,6 +461,34 @@ mod tests {
     }
 
     #[test]
+    fn quic_sources_without_a_retry_count_as_one_prefix() {
+        let c = cluster();
+        for (role, retry, prefixes) in [
+            (Role::Server, false, 1),
+            (Role::Server, true, 20),
+            (Role::Client, false, 20),
+        ] {
+            let mut t = Telemetry::new("node-a".into(), 4096, SystemTime::UNIX_EPOCH);
+            let mut fx = Effects::default();
+            for i in 0..20 {
+                let mut o = crate::window::tests::obs(Outcome::AbortClose);
+                (o.role, o.transport) = (role, Transport::Quic);
+                o.quic_retry = retry;
+                o.remote = format!("198.51.{i}.7:5000").parse().unwrap();
+                let f = t.observe(o, &c, &owner(), SystemTime::UNIX_EPOCH, &mut fx);
+                assert_eq!(f.unwrap().peer, format!("198.51.{i}.0/24"));
+            }
+            let b = t.close(SystemTime::UNIX_EPOCH, ProbeCounters::default());
+            let sum = |n: fn(&_) -> u64| b.flows.iter().map(n).sum::<u64>();
+            // One failure is the cap of a prefix in this policy.
+            assert_eq!(sum(|f| f.prefix_capped_failure_count), prefixes, "{role:?}");
+            assert_eq!(sum(|f| f.abort_close_count), 20);
+            let fuse = if prefixes == 1 { 0 } else { 20 };
+            assert_eq!(fx.outcomes.len(), fuse, "{role:?}");
+        }
+    }
+
+    #[test]
     fn downgrade_events_for_blocked_and_quic() {
         let c = cluster();
         let mut t = Telemetry::new("node-a".into(), 4096, SystemTime::UNIX_EPOCH);
@@ -476,8 +516,9 @@ mod tests {
             [("kernel", "SocketReset", 0, 3), ("quic", "Alert", 0, 3)]
         );
         assert_eq!(fx.downgrades[0].callee, "shop/web-epitaxy-canary");
-        // The blocked socket is no handshake and no canary outcome; the host flow has no policy.
-        assert_eq!(fx.outcomes.len(), 2);
+        // The blocked socket is no handshake, the QUIC sources can be forged, and the host flow has
+        // no policy.
+        assert_eq!(fx.outcomes.len(), 0);
         let b = t.close(SystemTime::UNIX_EPOCH, ProbeCounters::default());
         let blocked: u64 = b.flows.iter().map(|f| f.guard_blocked_count).sum();
         assert_eq!(blocked, 1);

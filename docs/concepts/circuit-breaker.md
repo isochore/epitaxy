@@ -66,6 +66,7 @@ An HTTP error does not count. A handshake that the kernel guard blocked does not
 [Sensor outcomes](sensor.md#outcomes) defines each value.
 
 A limit for each client prefix protects the statistics. One broken client that connects 1,000 times per second gives at most 50 handshakes and 5 failures per second and node.
+A QUIC server without Retry does not verify the address of a client, so an attacker can forge it. All QUIC handshakes of such a server therefore share the limit of one prefix on each node. To give each QUIC client prefix its own limit, enable QUIC Retry in the server.
 The limit does not prevent an attack. With the default values, failures from one prefix can stop the rollout of a service with up to 1,000 handshakes per second. The result is the safe state, and you decide when the rollout continues. See the [threat table](security-model.md#threats).
 
 A service with little traffic is more sensitive. Five failures from one client can stop a step that has no other canary traffic. It is also sensitive to scanners at the last step. Use a last step below 98 for it, so that the baseline shows the same failures.
@@ -77,7 +78,7 @@ The fuse of a node trips when, within `localEmergencyFuseWindow` (10 seconds):
 - failures came from at least `localEmergencyFuseDistinctPrefixes` prefixes (8), and
 - at least `localEmergencyFuseMinFailureRatioBps` of the canary handshakes failed (20 percent).
 
-It counts only aborts after the ServerHello, where the new certificate or the new group is the likely cause.
+It counts only aborts after the ServerHello, where the new certificate or the new group is the likely cause. It counts a QUIC handshake only when the server used Retry.
 
 After a trip, the agent reports it to the operator, and the operator ends the canary in the whole cluster. What the agent does on its own node depends on the stage:
 
