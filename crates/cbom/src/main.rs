@@ -16,6 +16,7 @@ use cbom::{k8s, parse_duration};
 use clap::Parser;
 use proto::channel::{self, Authenticator, BoxError};
 use tokio::sync::watch;
+use tokio::task::JoinSet;
 use tokio_stream::wrappers::TcpListenerStream;
 use tonic::transport::Server;
 
@@ -148,6 +149,18 @@ fn account(s: &str, flag: &str) -> Result<(String, String), BoxError> {
     Ok((ns.to_owned(), sa.to_owned()))
 }
 
+/// Waits until a background task ends. None ends before the shutdown, so its end is a failure:
+/// the process must stop, because the engine would keep the Lease without this function.
+async fn ended(tasks: &mut JoinSet<()>) -> BoxError {
+    format!("a background task stopped: {:?}", tasks.join_next().await).into()
+}
+
+/// Runs `work`, which can end early, as a task that ends only at the shutdown.
+async fn until_shutdown(work: impl Future<Output = ()>, mut shutdown: watch::Receiver<bool>) {
+    work.await;
+    let _ = shutdown.wait_for(|s| *s).await;
+}
+
 async fn run(a: Args) -> Result<(), BoxError> {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let metrics = Arc::new(Metrics::install());
@@ -183,7 +196,8 @@ async fn run(a: Args) -> Result<(), BoxError> {
         let _ = rx.wait_for(|s| *s).await;
     };
     let (ready_tx, ready) = watch::channel(false);
-    tokio::spawn(metrics::serve(
+    let mut tasks = JoinSet::new();
+    tasks.spawn(metrics::serve(
         tokio::net::TcpListener::bind(a.metrics_address).await?,
         metrics.clone(),
         ready,
@@ -200,10 +214,10 @@ async fn run(a: Args) -> Result<(), BoxError> {
         t = elector.acquire() => t,
         _ = term.recv() => return Ok(()),
         _ = tokio::signal::ctrl_c() => return Ok(()),
+        e = ended(&mut tasks) => return Err(e),
     };
     tracing::info!(identity = %a.pod_name, "epitaxy-cbom-engine is the leader");
 
-    let mut tasks = tokio::task::JoinSet::new();
     let e = &engine;
     tasks.spawn(k8s::pods(e.clone(), kube.clone(), shutdown.clone()));
     tasks.spawn(k8s::namespaces(e.clone(), kube.clone(), shutdown.clone()));
@@ -238,13 +252,14 @@ async fn run(a: Args) -> Result<(), BoxError> {
     tokio::select! {
         r = hydrated => r?,
         _ = &mut held => return Err("lost the Lease".into()),
+        e = ended(&mut tasks) => return Err(e),
         _ = term.recv() => {
             elector.release().await;
             return Ok(());
         }
     }
     engine.lead();
-    let mut servers = tokio::task::JoinSet::new();
+    let mut servers = JoinSet::new();
     let auth = Authenticator::new(kube.clone(), grpc::AUDIENCE);
     let tls = Arc::new(channel::server_config(&a.tls_cert_file, &a.tls_key_file)?);
     let incoming = channel::tls_incoming(
@@ -288,16 +303,20 @@ async fn run(a: Args) -> Result<(), BoxError> {
             )
             .serve_with_incoming_shutdown(incoming, stopped(shutdown.clone())),
     );
-    tasks.spawn(engine.clone().run_restore(kube.clone(), shutdown.clone()));
+    let restore = engine.clone().run_restore(kube.clone(), shutdown.clone());
+    tasks.spawn(until_shutdown(restore, shutdown.clone()));
     tasks.spawn(engine.clone().run_slices(shutdown.clone()));
-    tasks.spawn(engine.clone().run_publisher(kube.clone(), shutdown.clone()));
-    let writer = tokio::spawn(engine.clone().run_writer(kube.clone(), shutdown.clone()));
+    let publisher = engine.clone().run_publisher(kube.clone(), shutdown.clone());
+    tasks.spawn(until_shutdown(publisher, shutdown.clone()));
+    let mut writer = tokio::spawn(engine.clone().run_writer(kube.clone(), shutdown.clone()));
 
     let lost = tokio::select! {
         _ = held => true,
         _ = term.recv() => false,
         _ = tokio::signal::ctrl_c() => false,
         r = servers.join_next() => return Err(format!("a server stopped: {r:?}").into()),
+        e = ended(&mut tasks) => return Err(e),
+        r = &mut writer => return Err(format!("the summary writer stopped: {r:?}").into()),
     };
     ready_tx.send_replace(false);
     engine.leading.store(false, Ordering::Release);
@@ -317,4 +336,27 @@ async fn run(a: Args) -> Result<(), BoxError> {
     .await;
     metrics.shutdown();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_background_task_that_ends_or_panics_is_a_failure() {
+        let (stop, shutdown) = watch::channel(false);
+        let mut tasks = JoinSet::new();
+        tasks.spawn(until_shutdown(async {}, shutdown.clone()));
+        let hour = Duration::from_secs(3600);
+        let early = tokio::time::timeout(hour, ended(&mut tasks)).await;
+        assert!(early.is_err(), "finished work is not a failure");
+        tasks.spawn(until_shutdown(async { panic!("dead") }, shutdown));
+        let e = tokio::time::timeout(hour, ended(&mut tasks)).await.unwrap();
+        assert!(e.to_string().contains("dead"), "{e}");
+        tasks.spawn(async {});
+        let e = tokio::time::timeout(hour, ended(&mut tasks)).await;
+        assert!(e.is_ok());
+        stop.send_replace(true);
+        assert!(tasks.join_next().await.unwrap().is_ok());
+    }
 }

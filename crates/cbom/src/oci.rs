@@ -685,8 +685,9 @@ impl Registry {
             return Ok(true);
         }
         // Without the API, the client keeps the index of the referrers tag schema.
-        let list = index["manifests"]
-            .as_array_mut()
+        let list = index
+            .get_mut("manifests")
+            .and_then(Value::as_array_mut)
             .ok_or_else(|| format!("the referrers index of {subject_digest} has no manifests"))?;
         if !list.iter().any(|m| m["digest"] == desc["digest"]) {
             list.push(desc);
@@ -1008,6 +1009,25 @@ pub(crate) mod tests {
         assert!(lock(&own.requests).last().unwrap().ends_with("Bearer t"));
         assert!(registry.fetch_document(&moved).await.is_err());
         assert!(!lock(&other.requests).iter().any(|r| r.contains("/v2/")));
+    }
+
+    #[tokio::test]
+    async fn an_index_of_another_json_type_is_an_error() {
+        let store = FakeRegistry::start().await;
+        let registry = store.client(&store.ca);
+        let signer = Signer::from_pem(signing_key().as_bytes()).unwrap();
+        let (repo, doc) = (store.repository(), document());
+        let (uri, _) = registry.publish(&repo, &signer, &doc).await.unwrap();
+        let tag = uri.split_once('@').unwrap().1.replace(':', "-");
+        for body in ["[]", "1", "\"x\"", "null", "{}", r#"{"manifests":{}}"#] {
+            let answer = (200, "content-type", MEDIA_INDEX.to_owned(), body.into());
+            let path = format!("/v2/{}/manifests/{tag}", repo.path);
+            lock(&store.fixed).insert(path, answer);
+            let published = registry.publish(&repo, &signer, &doc).await;
+            assert!(published.unwrap_err().contains("no manifests"), "{body}");
+            let keys = std::slice::from_ref(signer.public());
+            assert_eq!(registry.attested_by(&uri, keys).await, Ok(None), "{body}");
+        }
     }
 
     #[test]

@@ -1053,6 +1053,10 @@ pub async fn optional_watches(
         tokio::select! {
             _ = tokio::time::sleep(wait) => {}
             _ = shutdown.wait_for(|s| *s) => break,
+            Some(r) = tasks.join_next() => {
+                tracing::error!(result = ?r, "a watch stopped");
+                return;
+            }
         }
     }
     while tasks.join_next().await.is_some() {}

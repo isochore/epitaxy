@@ -137,6 +137,7 @@ The document must have an attestation by the current key or by a key in the Conf
 If a document does not load, the engine publishes nothing for its workload. A new document would lack the marks of the old one, and the loss would be permanent. After 20 attempts at intervals of 30 seconds, it logs the loss, removes the reference and publishes a new document. A document that the registry lost must not stop the inventory.
 
 A leader that stops normally publishes its pending changes and releases the Lease. A leader that loses the Lease exits at once and publishes nothing, because another leader can already write.
+A leader also exits when one of its background tasks stops. Otherwise it would keep the Lease without the function of this task.
 
 Cohort slices are not durable. A slice closes 2 seconds after its second ends, so late batches still count. After a leader change, the feed starts at the next second, and the missing slices are a gap. The breaker accepts a gap: it needs a recent slice and enough handshakes, and it does not need each slice.
 
