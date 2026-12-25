@@ -462,10 +462,14 @@ async fn credential_reload_evidence() {
             let open = |i| {
                 std::thread::sleep(Duration::from_millis(2));
                 let f = std::fs::File::create(dir.join(format!("leased-{i}"))).unwrap();
-                lease(&f).unwrap();
-                f
+                // The kernel refuses a lease while the agent has the file open for its event.
+                match lease(&f) {
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => None,
+                    r => r.map(|()| Some(f)).unwrap(),
+                }
             };
-            let _held: Vec<_> = (0..150).map(open).collect();
+            let held: Vec<_> = (0..150).filter_map(open).collect();
+            assert!(!held.is_empty());
             let _ = released.recv_timeout(Duration::from_secs(15));
         }
     });

@@ -98,12 +98,14 @@ impl Drop for Container {
     }
 }
 
+/// Below 32768, where the ports of outgoing connections start: such a connection could take the port
+/// before Envoy listens on it.
 fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
+    use std::sync::atomic::{AtomicU16, Ordering};
+    static NEXT: AtomicU16 = AtomicU16::new(20_000);
+    std::iter::repeat_with(|| NEXT.fetch_add(1, Ordering::Relaxed))
+        .find(|p| std::net::TcpListener::bind(("127.0.0.1", *p)).is_ok())
         .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
 }
 
 struct Client(Arc<rustls::ClientConfig>);
