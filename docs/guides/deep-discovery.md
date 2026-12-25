@@ -43,6 +43,7 @@ The third point is the audit. A security review of the cluster must include this
 | Java | None | Nothing. Epitaxy does not detect the library |
 
 Deep discovery reports certificates only. Handshakes come from the default probe, which continues to run.
+For each process, it examines the executable and at most 4 files of the shared OpenSSL library.
 A certificate from a library disappears from the CBOM 24 hours after its last use.
 
 ## Turn it on

@@ -49,6 +49,9 @@ const MAPS_MAX: Duration = Duration::from_secs(300);
 /// Binaries that one round reads for the first time. The others wait for the next round, so a
 /// pod that starts many large binaries does not stop the loop.
 const MAX_NEW_BINARIES: usize = 8;
+/// Paths of libcrypto of one process. With its executable they are fewer than
+/// [`MAX_NEW_BINARIES`], so one process does not use a whole round.
+const MAX_CRYPTO_PATHS: usize = 4;
 /// Verifiers of one rustls executable.
 const MAX_FUNCTIONS: usize = 16;
 const GO_OWN: &str = "crypto/tls.selectSignatureScheme";
@@ -422,7 +425,7 @@ impl Uprobes {
                     continue;
                 }
             }
-            let files = self.inspect(pid);
+            let (files, complete) = self.inspect(pid);
             // The new users come first, so a file that stays keeps its uprobes.
             for f in &files {
                 if let Some(b) = self.binaries.get_mut(f) {
@@ -432,7 +435,7 @@ impl Uprobes {
             let p = Proc {
                 identity,
                 files,
-                maps_at: now + every,
+                maps_at: if complete { now + every } else { now },
                 maps_every: every,
             };
             if let Some(old) = self.procs.insert(pid, p) {
@@ -458,9 +461,10 @@ impl Uprobes {
         self.binaries.retain(|_, b| b.users > 0);
     }
 
-    /// Finds the libraries of a process, tells the kernel programs and attaches them.
-    fn inspect(&mut self, pid: i32) -> HashSet<FileId> {
-        let mut files = HashSet::new();
+    /// Finds the libraries of a process, tells the kernel programs and attaches them. The result
+    /// is not complete when [`MAX_NEW_BINARIES`] left out a file.
+    fn inspect(&mut self, pid: i32) -> (HashSet<FileId>, bool) {
+        let (mut files, mut complete) = (HashSet::new(), true);
         let mut candidates: Vec<(File, Classify)> = Vec::new();
         // The link leads to the executable that runs, whatever its path has now.
         if let Ok(f) = File::open(format!("/proc/{pid}/exe")) {
@@ -484,6 +488,10 @@ impl Uprobes {
             let Ok(meta) = file.metadata() else { continue };
             let id = file_id(&meta);
             if !self.binaries.contains_key(&id) {
+                if self.new_binaries >= MAX_NEW_BINARIES {
+                    complete = false;
+                    continue;
+                }
                 self.new_binaries += 1;
                 let findings = classify(&file).unwrap_or_else(|e| {
                     tracing::debug!(pid, error = %e, "read a binary of a pod");
@@ -511,7 +519,7 @@ impl Uprobes {
                 }
             }
         }
-        files
+        (files, complete)
     }
 
     fn attach(&self, pid: i32, file: &File, findings: Vec<Finding>) -> Binary {
@@ -635,7 +643,10 @@ fn parse_maps(text: &str) -> Mapped {
                     (x, y) => (x.min(a), y.max(b)),
                 };
             }
-        } else if name.starts_with("libcrypto") && !m.crypto.iter().any(|p| p == Path::new(path)) {
+        } else if name.starts_with("libcrypto")
+            && m.crypto.len() < MAX_CRYPTO_PATHS
+            && !m.crypto.iter().any(|p| p == Path::new(path))
+        {
             m.crypto.push(path.into());
         }
     }
@@ -660,6 +671,17 @@ mod tests {
         assert_eq!(m.ssl, (0xffff_5000, 0xffff_6000));
         assert_eq!(m.crypto, [PathBuf::from("/usr/lib/libcrypto.so.3")]);
         assert_eq!(parse_maps(""), Mapped::default());
+    }
+
+    #[test]
+    fn a_process_has_a_limited_number_of_libraries() {
+        let mut maps: String = (0..20_000)
+            .map(|i| format!("1000-2000 r-xp 00000000 fd:01 {i} /tmp/{i}/libcrypto.so\n"))
+            .collect();
+        maps += "5000-6000 r-xp 00000000 fd:01 14 /usr/lib/libssl.so.3\n";
+        let m = parse_maps(&maps);
+        assert_eq!(m.crypto.len(), MAX_CRYPTO_PATHS);
+        assert_eq!(m.ssl, (0x5000, 0x6000));
     }
 
     #[test]
