@@ -21,14 +21,20 @@ There are two installations. Both have the same chart.
 | Envoy Gateway | v1.10 with Gateway API v1.4, only for policies on a Gateway | Not used |
 | Helm | 3 or 4, with OCI support | 3 or 4 |
 
-On Google Kubernetes Engine (GKE), use a Standard cluster. On private nodes, the webhooks need no additional firewall rule.
-
-GKE Dataplane V2 works, but Google [does not support custom eBPF programs](https://docs.cloud.google.com/kubernetes-engine/docs/concepts/dataplane-v2) on its nodes. All end-to-end tests passed with GKE 1.37.3 on Container-Optimized OS. Test each new GKE version in a separate cluster first, because Google can change its own programs. If you need the support of Google, use a cluster without Dataplane V2.
-
-Nodes with SELinux in enforcing mode work. The test used one node with Rocky Linux 10.3, CRI-O 1.37 and container-selinux 2.250. Other distributions, and containerd with SELinux, are not tested.
+On Google Kubernetes Engine (GKE), use a Standard cluster. With private nodes, the default firewall can [limit the control plane to the ports 443 and 10250](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/private-clusters) of the nodes. Then add a rule for the pod ports 9443 and 9444 of the operator and 6443 of the API server.
 
 The agent runs a privileged container, and the probe needs `CAP_BPF` and `CAP_NET_ADMIN`. With inventory only, there is no agent, and the probe needs the same capabilities. A cluster with Pod Security Admission must permit this in `epitaxy-system`.
 The [security model](../concepts/security-model.md) lists all privileges.
+
+### Tested platforms
+
+The end-to-end tests ran in kind with Kubernetes 1.37 and Helm 4, in a Linux virtual machine on arm64. The test of the inventory-only installation uses Kubernetes 1.33.
+No test installs the chart with Helm 3, or the full installation on Kubernetes 1.36. On x86-64, the recorded results are only benchmarks of the probe.
+
+A development version passed the end-to-end tests on two other platforms on 2026-12-23. Later versions are not tested there:
+
+- GKE 1.37.3 with Dataplane V2 and Container-Optimized OS. Google [does not support custom eBPF programs](https://docs.cloud.google.com/kubernetes-engine/docs/concepts/dataplane-v2) on these nodes, and can change its own programs. Test each new GKE version in a separate cluster first. If you need the support of Google, use a cluster without Dataplane V2.
+- One node with SELinux in enforcing mode: Rocky Linux 10.3, CRI-O 1.37 and container-selinux 2.250. Other distributions, and containerd with SELinux, are not tested.
 
 ## Inventory only
 
@@ -90,6 +96,8 @@ The old client is the ServiceAccount `old-client`, and the group 29 is `X25519`;
 - [Deep discovery](../guides/deep-discovery.md). The chart refuses it together with `inventoryOnly`.
 - The counters from the access logs of Envoy, and the downgrade detection that uses them.
 - The CBOM documents, while `cbom.ociRepository` is empty. When you set it, the engine signs and pushes each document as in the full installation. Do [step 3](#3-prepare-the-registry) first, and read a document with [cosign](../guides/cbom-registry.md#verify-a-document-with-cosign).
+
+The sensor still obeys the pod label `epitaxy.isochore.github.io/ratchet-strict: "true"`, and drops classical connections to a pod that has it. See [the kernel guard](../concepts/sensor.md#the-kernel-guard).
 
 Without a registry, a new engine leader starts from the summaries. They keep the callers without a hybrid offer (up to 10 for each workload) and the classical destinations.
 The levels, the counters and the other connections come back with the next traffic. A workload without new traffic shows no key exchange until then.
@@ -295,12 +303,6 @@ An empty list means that no TLS, QUIC or SSH handshake occurred, or that telemet
 3. Run the same `helm upgrade --install` command. The CRDs are templates of the chart, so the upgrade updates them.
 
 You can upgrade during a rollout. The stage and the generation are in the status of the policy, and the agents keep their fence on disk. The breaker windows start again, so the current step needs new evidence.
-
-An agent of an earlier version rejects a volume with `mode: telemetry`. An Envoy pod with this volume waits in `ContainerCreating` until the agent on its node is updated.
-
-Earlier versions read only the first Gateway in `targetRefs`. When a policy names more listeners, it moves all of them after the upgrade. Remove the ones that must not change.
-
-In earlier versions, the operator created the two webhook configurations and the `APIService`. Helm refuses objects that another program created: `exists and cannot be imported into the current release`. For the first upgrade from such a version, add `--take-ownership` to the command, and with Helm 4 also `--force-conflicts`.
 
 ## Uninstall
 

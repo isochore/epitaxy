@@ -13,7 +13,7 @@ Two consequences follow, and they have different deadlines.
 The standard answers exist. TLS 1.3 has hybrid groups such as `X25519MLKEM768`, which combine an elliptic curve with ML-KEM.
 Certificates can use ML-DSA.
 
-Upgrades do most of the work for the key exchange. Current releases of Go, OpenSSL, rustls, nginx, HAProxy, Envoy and the JDK negotiate the hybrid group with their default settings. The [interoperability tables](reference/interoperability.md) show the result of each pair. When your clients and servers are current and nobody set a group list, you need no canary for this step.
+Upgrades do most of the work for the key exchange. Current releases of Go, OpenSSL, rustls, nginx, HAProxy and the JDK negotiate the hybrid group with their default settings. Envoy does this as a server. As a client, it uses at most TLS 1.2 by default, but Envoy Gateway v1.10 permits TLS 1.3 for a `BackendTLSPolicy`. The [interoperability tables](reference/interoperability.md) show the result of each pair. When your clients and servers are current and nobody set a group list, you need no canary for this step.
 
 These parts stay open after the upgrades:
 
@@ -29,8 +29,8 @@ It works in four steps on each workload. You decide how far each workload goes.
 
 1. **Observe.** An eBPF sensor on each node reads the plaintext part of TLS, QUIC and SSH handshakes, and names the callers of each workload. It does not terminate or change a connection. See [Sensor](concepts/sensor.md).
 2. **Record.** An inventory service writes a cryptography bill of materials (CBOM) in CycloneDX 1.7 format for each workload. It signs the document and stores it in your OCI registry. See [Live CBOM](concepts/live-cbom.md).
-3. **Migrate.** A `CryptoMigrationPolicy` moves a Gateway listener, a Gateway backend or a Deployment to hybrid key exchange, and optionally to ML-DSA certificates, in canary steps. A circuit breaker compares the canary with the baseline and rolls back. See [Rollout](concepts/rollout.md) and [Circuit breaker](concepts/circuit-breaker.md).
-4. **Enforce.** A policy can reject classical handshakes, in Envoy or in the kernel. Before that, it waits for 24 hours in which each caller offered a hybrid group. See [Callers that cannot use a hybrid group](concepts/rollout.md#callers-that-cannot-use-a-hybrid-group). Epitaxy also reports a connection that becomes weaker than before, and denies new uses of an algorithm after a date that you set. See [Sunset rules](guides/sunset-rules.md).
+3. **Migrate.** A `CryptoMigrationPolicy` moves a Gateway listener, a Gateway backend or a Deployment to hybrid key exchange, and optionally to ML-DSA certificates, in canary steps. ML-DSA on a Gateway listener is behind an alpha gate. A circuit breaker compares the canary with the baseline and rolls back. See [Rollout](concepts/rollout.md) and [Circuit breaker](concepts/circuit-breaker.md).
+4. **Enforce.** A policy can reject classical handshakes, in Envoy or in the kernel. Before that, it waits for 24 hours in which each caller that Epitaxy saw offered a hybrid group. See [Callers that cannot use a hybrid group](concepts/rollout.md#callers-that-cannot-use-a-hybrid-group). Epitaxy also reports a connection that becomes weaker than before, and denies new uses of an algorithm after a date that you set. See [Sunset rules](guides/sunset-rules.md).
 
 You can use steps 1 and 2 without a policy. They change nothing in your workloads.
 For step 1 alone, there is a smaller [inventory-only installation](getting-started/installation.md#inventory-only). It needs no cert-manager and no registry, and you can change it to the full installation later.
@@ -41,12 +41,12 @@ Epitaxy needs no service mesh. The sensor reads the handshakes in the kernel, an
 
 | Your cluster has | Inventory | Policies |
 | :--- | :--- | :--- |
-| No mesh | All TLS, QUIC and SSH handshakes of the pods | Envoy Gateway v1.10 and Deployments |
+| No mesh | The TLS, QUIC and SSH handshakes of the pods, within the [limits of the sensor](concepts/sensor.md#limits) | Envoy Gateway v1.10 and Deployments |
 | Istio Ambient | The tunnel of ztunnel appears at the pod that it carries, with the type `HBONE`. TLS inside the tunnel is a separate connection | The same. A policy does not configure ztunnel, so its handshakes are no evidence for a rollout |
 | A sidecar mesh, for example Istio sidecars or Linkerd | The handshakes of the sidecar appear as those of its pod | Do not select pods whose sidecar terminates TLS. A policy configures the application and not the sidecar, so it would measure the wrong process |
 | Cilium with WireGuard | The edge between two nodes has the tunnel type `WireGuard` | The same as without a mesh |
 
-The end-to-end tests cover Istio Ambient. Sidecar meshes are not tested.
+An end-to-end test checks the inventory with Istio Ambient. No test in a cluster covers policies with Istio Ambient, sidecar meshes, or Cilium with WireGuard.
 To change the groups of a mesh, use the settings of the mesh. The inventory shows you the callers first.
 
 ## Security level of the groups
@@ -54,7 +54,7 @@ To change the groups of a mesh, use the settings of the mesh. The inventory show
 `X25519MLKEM768` and `SecP256r1MLKEM768`, the default of `preferredTlsGroups`, use ML-KEM-768. This is NIST category 3.
 CNSA 2.0, the algorithm suite for US national security systems, requires ML-KEM-1024 and ML-DSA-87. The defaults do not meet it.
 For this level, set `preferredTlsGroups` to `SecP384r1MLKEM1024` or `MLKEM1024`, and `targetSignatureAlgorithm` to `ML-DSA-87`. Envoy offers only `MLKEM1024` of the two groups. Fewer clients support these groups, and the [interoperability tables](reference/interoperability.md#features-as-a-client) show which ones.
-The connections between the components of Epitaxy always use `X25519MLKEM768`.
+The gRPC connections between the components of Epitaxy accept only `X25519MLKEM768`. The connections with the kube-apiserver, the registry, Prometheus and the OTLP endpoint do not have this rule.
 
 ## What Epitaxy does not do
 
@@ -63,12 +63,13 @@ The connections between the components of Epitaxy always use `X25519MLKEM768`.
 - It does not issue certificates. cert-manager and your issuers sign them.
 - It does not migrate StatefulSets, DaemonSets or bare pods. They appear in the inventory. A policy accepts a Gateway listener or a Deployment.
 - It does not migrate clients, email, disk encryption or signatures on documents. It observes TLS over TCP, QUIC and SSH.
-- It does not see clients outside the cluster that connect less often than once in 24 hours. See [Limits of the caller data](concepts/rollout.md#callers-that-cannot-use-a-hybrid-group).
+- Its evidence does not contain a client that connects less often than once in 24 hours. You can set a longer period. See [Limits of the caller data](concepts/rollout.md#callers-that-cannot-use-a-hybrid-group).
 
 ## Feature status
 
 Epitaxy is alpha software. The API version is `v1alpha1`, and it can change without conversion.
 No release exists. You build the images from the source.
+The end-to-end tests ran in kind clusters in a Linux virtual machine on arm64. [Tested platforms](getting-started/installation.md#tested-platforms) has the versions.
 
 | Feature | Status | Needs |
 | :--- | :--- | :--- |
@@ -77,13 +78,13 @@ No release exists. You build the images from the source.
 | Hybrid key exchange on a Gateway listener or backend | Per policy | Envoy Gateway v1.10 |
 | Hybrid key exchange on native pods | Per policy | A TLS library that supports the group |
 | ML-DSA certificates on native pods | Per policy | An issuer that signs ML-DSA, clients that verify it |
-| ML-DSA certificates on Envoy | Alpha gate `EnvoyMLDSACertificates`, off | An Envoy build whose TLS library accepts them |
+| ML-DSA certificates on Envoy | Alpha gate `EnvoyMLDSACertificates`, off. No end-to-end test covers it | `deliveryMode: EnvoySds`, clients that verify ML-DSA |
 | Kernel guard `SocketReset` | Per policy, off by default | Native pods |
 | Pod certificates from the kubelet | Per policy | Kubernetes 1.37 |
-| ML-DSA keys in pod certificates | Alpha gate `PodCertificateMLDSA`, off | Kubernetes 1.38 with the Kubernetes gate of the same name |
+| ML-DSA keys in pod certificates | Alpha gate `PodCertificateMLDSA`, off. No test in a cluster covers it | Kubernetes 1.38 with the Kubernetes gate of the same name |
 | Sunset rules | Per rule, each rule needs a confirmation | None |
 | Deep discovery of certificates | Off by default | Linux 6.6. Read [its risks](guides/deep-discovery.md#risks) first |
-| Composite ML-DSA, trust anchor identifiers, Merkle tree certificates | Alpha gates, off | Test peers. No released TLS library supports them |
+| Composite ML-DSA, trust anchor identifiers, Merkle tree certificates | Alpha gates, off | An external issuer and TLS libraries that support the format. Only the [test peers](guides/alpha-certificates.md) of this repository are tested |
 
 The [feature gates reference](reference/feature-gates.md) lists the names and the defaults of the gates.
 

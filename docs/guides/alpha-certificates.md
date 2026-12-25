@@ -1,9 +1,9 @@
 # Alpha certificates
 
-This guide lets you test three certificate formats that are not standards yet, or that no released TLS library supports.
-All of them make a post-quantum handshake smaller or safer. Use this guide to see their effect, and to prepare your own CA or TLS library.
+This guide lets you test three certificate formats whose use in TLS is still a draft.
+Two of them make a post-quantum handshake smaller, and one signs with two algorithms. Use this guide to see their effect, and to prepare your own CA or TLS library.
 
-> **Use a test cluster only.** The issuer of this guide keeps its keys in memory. Only the test peers of this repository can complete the handshakes. The formats can change with each draft, without compatibility.
+> **Use a test cluster only.** The issuer of this guide keeps its keys in memory. Only the test peers of this repository are tested. For composite certificates, they use private codepoints, so other TLS libraries cannot complete the handshake. The formats can change with each draft, without compatibility.
 
 ## The three features
 

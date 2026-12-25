@@ -143,12 +143,14 @@ A dashboard that shows no classical traffic is only as good as the sensor behind
 
 ## Capacity
 
-| Component | Measured use | Limit in the chart |
+| Component | Memory and CPU use | Limit in the chart |
 | :--- | :--- | :--- |
-| Probe | 117 MiB and 5 percent of one CPU at 3,900 connections per second | 512 MiB |
-| Engine | 490 MiB with 10,000 workloads and 200,000 connections | 1 GiB |
-| API server | At most 256 MiB of cached documents and 16 parallel requests | 768 MiB |
+| Probe | 83 MiB and 1.2 percent of one CPU at 1,000 TLS handshakes per second. 141 MiB with 10,000 open handshakes | 512 MiB |
+| Engine | A test keeps it below 512 MiB with 10,000 workloads and 200,000 connections, the limits of the model | 1 GiB |
+| API server | At most 256 MiB of cached documents, and 16 parallel requests to the registry | 768 MiB |
 | Operator | Grows with the number of pods, because it caches them | 1 GiB |
+
+The probe values are from one Linux 7.0 virtual machine with 8 CPUs on arm64. Measure your own nodes before you lower a limit.
 
 ## Logs
 

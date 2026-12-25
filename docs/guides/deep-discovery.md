@@ -11,13 +11,13 @@ Read this section before you turn it on.
 
 **The pods of `epitaxy-probe-deep` can read every private key and every service account token on their node.**
 They need the PID namespace of the host, `CAP_SYS_PTRACE` and `CAP_PERFMON` to find processes and their files. The Linux kernel has no smaller privilege for this.
-Epitaxy opens only files with the name of a certificate, and never a file whose name contains `key` or `token`. This is a rule of the program and not a limit of the kernel. An attacker who controls the process can ignore it.
+Epitaxy opens only files with the name of a certificate, and never a file whose name contains `key` or `token`. A file with a permitted name, for example `server.pem`, can still contain a private key. This is a rule of the program and not a limit of the kernel. An attacker who controls the process can ignore it.
 
 The second risk is the kernel. Deep discovery attaches uprobes to TLS libraries in all pods of the node.
 
 - Linux gives such a program one stack for each CPU, from version 6.13 on x86-64 and from 6.17 on arm64. But the program can be interrupted. A second run then damages the data of the first one, and the kernel can panic. The Epitaxy programs avoid this with a tail call, which keeps their stack on the task.
 - A unit test checks this property on Linux 5.15, 6.1, 6.6, 6.12, 6.18 and 7.2.
-- A load test passed on arm64, and on x86-64 guests with Linux 6.18 and 7.2.
+- The only load measurement in the repository used Linux 7.0 on arm64, with 500 handshakes per second.
 
 Use a node pool for tests first, and watch it under real load before you extend it.
 
@@ -44,6 +44,7 @@ The third point is the audit. A security review of the cluster must include this
 
 Deep discovery reports certificates only. Handshakes come from the default probe, which continues to run.
 For each process, it examines the executable and at most 4 files of the shared OpenSSL library.
+The tests use OpenSSL 3.5, Go 1.27 and rustls 0.23.
 A certificate from a library disappears from the CBOM 24 hours after its last use.
 
 ## Turn it on

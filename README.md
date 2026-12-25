@@ -4,16 +4,16 @@
 [![e2e](https://github.com/isochore/epitaxy/actions/workflows/e2e.yaml/badge.svg?branch=main)](https://github.com/isochore/epitaxy/actions/workflows/e2e.yaml)
 
 **Find the clients that still need classical TLS, and enforce post-quantum TLS on Kubernetes when none is left.**
-Epitaxy shows which clients of each workload still use classical key exchange. A policy can then refuse classical handshakes, after 24 hours in which every client that Epitaxy saw offered a post-quantum group. Epitaxy also moves servers to ML-DSA certificates in canary steps, and rolls back when clients fail.
+Epitaxy shows which clients of each workload still use classical key exchange. A policy can then refuse classical handshakes, after 24 hours in which every client that Epitaxy saw offered a post-quantum group. Epitaxy also moves Deployments to ML-DSA certificates in canary steps, and rolls back when too many handshakes fail.
 
 [Quickstart](docs/getting-started/quickstart.md) · [Documentation](docs/README.md) · [Architecture](docs/concepts/architecture.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 > [!WARNING]
-> Epitaxy is alpha software. The API is `v1alpha1` and can change without conversion. There's no release and no published image yet, so you build from source.
+> Epitaxy is alpha software. The API is `v1alpha1` and can change without conversion. There's no release and no published image yet, so you build from source. The tests ran in kind clusters in a Linux VM on arm64, and an earlier version passed on [two other platforms](docs/getting-started/installation.md#tested-platforms).
 
 ## Why Epitaxy
 
-While TLS 1.3 has support for quantum-safe key exchange, and current releases of Go, OpenSSL, Envoy and the JDK [negotiate the hybrid group `X25519MLKEM768` by default](docs/reference/interoperability.md), an upgrade doesn't finish the migration:
+While TLS 1.3 has support for quantum-safe key exchange, and current releases of Go, OpenSSL and the JDK, and Envoy as a server, [negotiate the hybrid group `X25519MLKEM768` by default](docs/reference/interoperability.md), an upgrade doesn't finish the migration:
 
 - Old clients and explicit group lists keep connections classical. The server falls back without an error, so you don't see which connection it is or who opened it.
 - No default refuses a classical client. Before you turn classical groups off, you must know who still needs them.
@@ -27,9 +27,9 @@ Epitaxy starts where the defaults stop. The [overview](docs/overview.md) describ
 | Feature | What it does |
 | :--- | :--- |
 | Classical callers by name | An eBPF sensor on each node reads TLS, QUIC and SSH handshakes, and names the callers of each workload by service account or network. It doesn't terminate connections or decrypt application data. |
-| Evidence before enforcement | A policy that refuses classical clients waits until each caller offered a hybrid group for 24 hours. The 24 hours start again when a node stops reporting or loses events. A client that connects less often isn't in this evidence, and you can set a longer period. |
+| Evidence before enforcement | A policy that refuses classical clients waits until each caller that Epitaxy saw offered a hybrid group for 24 hours. The 24 hours start again when a node stops reporting or loses events. A client that connects less often isn't in this evidence, and you can set a longer period. |
 | Refusal in the proxy or in the kernel | Envoy Gateway rejects the handshake, or the sensor drops the connection to a pod. The application doesn't take part. |
-| ML-DSA certificates with a way back | A canary gets the new certificate first, and a circuit breaker compares it with the baseline. A local fuse on each node replaces a failing certificate without the control plane. |
+| ML-DSA certificates with a way back | In a Deployment, a canary gets the new certificate first, and a circuit breaker compares it with the baseline. A local fuse on each node replaces a failing certificate without the control plane. On Envoy, ML-DSA is behind an alpha gate. |
 | Hybrid groups where defaults don't reach | The same canary moves an Envoy Gateway listener, a Gateway backend or a Deployment that has a fixed list of classical groups. |
 | Signed CBOM for each workload | Epitaxy writes a CycloneDX 1.7 cryptography bill of materials, signs it and stores it in your OCI registry. You read it with `kubectl get livecboms`. |
 | Protection after the migration | Epitaxy reports downgrades, and denies new uses of an old algorithm after a date that you set. |
@@ -80,7 +80,7 @@ When a caller offers no hybrid group, the policy doesn't enforce anything. It wa
 
 ## Quick start
 
-You need Linux 5.15 or later with BTF, Docker, kind, kubectl, Helm, jq and make. On macOS, run `make lima-up` and `make lima-shell` first. They give you a VM with all of these tools.
+You need Linux 5.15 or later with BTF, Docker, kind, kubectl, Helm, jq and make. On macOS, run `make lima-up` and `make lima-shell` first. They give you a VM with all of these tools. It needs Lima 2.0, macOS 15 and Apple M3, or later versions.
 
 ```sh
 git clone https://github.com/isochore/epitaxy.git
@@ -95,7 +95,7 @@ hack/e2e-images.sh localhost:5001 quickstart
 
 Then follow the [quickstart](docs/getting-started/quickstart.md#2-install-what-epitaxy-needs) from step 2. It installs Epitaxy, shows the inventory of a sample service and migrates the service.
 
-For your own cluster, start with the [inventory-only installation](docs/getting-started/installation.md#inventory-only). It shows the classical callers and can't change a workload. It runs only the probe and the engine, and needs Kubernetes 1.33 or later.
+For your own cluster, start with the [inventory-only installation](docs/getting-started/installation.md#inventory-only). It shows the classical callers and has no policies. It runs only the probe and the engine, and needs Kubernetes 1.33 or later.
 
 The full installation needs Kubernetes 1.36 or later, cert-manager 1.22 and an OCI registry with HTTPS. Policies on a Gateway also need Envoy Gateway 1.10. The [installation guide](docs/getting-started/installation.md) has all requirements.
 
