@@ -42,7 +42,7 @@ config := &tls.Config{CurvePreferences: groups} // nil selects the defaults of G
 
 When the OpenSSL configuration of your image has another path, name it in the annotation `epitaxy.isochore.github.io/openssl-conf-include` of the pod template.
 
-The webhook never changes a value that the container sets. It skips init containers, and containers with `envFrom`, because it cannot see what they already set. Configure those yourself.
+The webhook keeps `OPENSSL_CONF`, `EPITAXY_TLS_GROUPS` and a JDK group list that the container sets. When `JDK_JAVA_OPTIONS` has no group list, the webhook adds one to its value. It skips init containers, and containers with `envFrom`, because it cannot see what they already set. Configure those yourself.
 When a setting removes the hybrid groups, for example `GODEBUG=tlsmlkem=0`, the policy stops in `PreFlight` with the reason `RuntimeGroupsDisabled`.
 
 ## Move to hybrid key exchange

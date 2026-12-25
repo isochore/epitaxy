@@ -10,7 +10,7 @@ No images are published, so the first step builds them from the source. The buil
 You need Linux 5.15 or later with BTF, 4 CPUs and 8 GiB of memory for the cluster, and these tools: Docker, kind, kubectl, Helm, jq and make.
 Run the commands in the root directory of this repository.
 
-On macOS, the kernel of Docker Desktop is not sufficient. Use the Lima VM of the repository, which contains all tools. Run all later commands in its shell:
+On macOS, the kernel of Docker Desktop is not sufficient. Use the Lima VM of the repository, which contains all tools. It needs Lima 2.0, macOS 15 and Apple M3, or later versions. The VM uses 8 CPUs, 12 GiB of memory and up to 100 GiB of disk. Run all later commands in its shell:
 
 ```sh
 make lima-up
@@ -90,11 +90,11 @@ kubectl get workloadcryptosummaries,livecboms -n shop
 ```
 
 ```text
-NAME                                                          KEM-LEVEL   OUTBOUND-KEM-LEVEL   SIGNATURE-LEVEL   QUIC   TUNNELS   OBSERVED
-workloadcryptosummary.epitaxy.isochore.github.io/deployment-callers    0                                0                                  24s
-workloadcryptosummary.epitaxy.isochore.github.io/deployment-shop       0                                0                                  4s
+NAME                                                                  KEM-LEVEL   OUTBOUND-KEM-LEVEL   SIGNATURE-LEVEL   QUIC   TUNNELS   OBSERVED
+workloadcryptosummary.epitaxy.isochore.github.io/deployment-callers   0                                0                                  24s
+workloadcryptosummary.epitaxy.isochore.github.io/deployment-shop      0                                0                                  4s
 
-NAME                                                 VERIFIED   REASON     DIGEST         COMPONENTS   GENERATED
+NAME                                                          VERIFIED   REASON     DIGEST         COMPONENTS   GENERATED
 livecbom.agility.epitaxy.isochore.github.io/deployment-shop   True       Verified   4ac4d8b24db8   7            42s
 ```
 

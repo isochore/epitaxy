@@ -227,7 +227,7 @@ Decide which case you have.
       epitaxy.isochore.github.io/emergency-bypass: "true"
   ```
 
-  Remove the annotation after the emergency. Each use raises the alert `EpitaxyEmergencyBypass`.
+  Remove the annotation after the emergency. While the operator runs, each use raises the alert `EpitaxyEmergencyBypass`.
 
 - **The message says `failed calling webhook`.** The operator doesn't answer, and `webhooks.sunset.failurePolicy` is `Fail`. Go to [The operator is down](#the-operator-is-down). To unblock the cluster first, set the policy to `Ignore`.
 
@@ -324,7 +324,7 @@ kubectl -n shop get livecbom deployment-shop -o jsonpath='{.status.conditions[0]
 2. When the status is `Unknown` with the reason `RegistryUnavailable`, check the registry, the pull Secret and the CA in `cbom.registryCAConfigMap`.
 
 3. When one document fails and the keys are correct, somebody changed or deleted it. Treat a changed document as an incident of the registry: read its access log.
-   The engine publishes the document again when the posture of the workload changes, or when you restart the engine.
+   The engine publishes the document again when the posture of the workload changes, or about 10 minutes after you restart the engine.
 
 ## A serving certificate does not rotate
 

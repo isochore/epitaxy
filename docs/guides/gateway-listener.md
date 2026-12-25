@@ -254,8 +254,8 @@ To go back, set `certificateRefs` to your certificate Secret first, and then del
 
 ## ML-DSA certificates
 
-The strategy `PureMLDSA` or `DualStackECDSAAndMLDSA` on a listener needs `deliveryMode: EnvoySds` and the feature gate `EnvoyMLDSACertificates`, which is off. The TLS library of the released Envoy builds does not accept ML-DSA certificates.
-On native pods, you can use them now. See [Workload pods](workload-pods.md#move-to-ml-dsa-certificates).
+The strategy `PureMLDSA` or `DualStackECDSAAndMLDSA` on a listener needs `deliveryMode: EnvoySds` and the feature gate `EnvoyMLDSACertificates`, which is off. Envoy 1.40.2 serves ML-DSA certificates in the [interoperability tests](../reference/interoperability.md#features-as-a-server), but no end-to-end test with Envoy Gateway covers these strategies. Each client must verify ML-DSA.
+On native pods, these strategies need no gate. See [Workload pods](workload-pods.md#move-to-ml-dsa-certificates).
 
 ## Next steps
 
