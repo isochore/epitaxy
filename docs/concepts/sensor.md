@@ -95,6 +95,7 @@ This takes about 0.8 seconds in a local network, and up to about 3 seconds on sl
 
 The guard reads only what the server sends. A client cannot avoid it with split, reordered or invalid segments.
 When a server starts a ServerHello and the programs cannot read it to its end, the guard drops the connection too.
+The programs read at most four IPv6 extension headers. The guard drops a packet with more of them, also when it starts a connection.
 A connection without TLS passes, for example an HTTP health check on a different port of the pod.
 
 A client cannot add a second TCP connection to a Multipath TCP connection of a protected pod. The first connection continues alone.

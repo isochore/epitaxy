@@ -1854,6 +1854,135 @@ fn guard_multipath(env: &mut Env) -> T {
     res
 }
 
+const ADDR6_RAW: &str = "fd00:231::9";
+const SYN: u8 = 0x02;
+const ACK: u8 = 0x10;
+
+/// An Ethernet frame from ADDR6_RAW to the server, with destination options headers before TCP.
+fn tcp6_frame(
+    mac: [u8; 6],
+    ports: [u16; 2],
+    [seq, ack]: [u32; 2],
+    flags: u8,
+    options: usize,
+    data: &[u8],
+) -> Vec<u8> {
+    let ip = |s: &str| s.parse::<std::net::Ipv6Addr>().expect("address").octets();
+    let addrs = [ip(ADDR6_RAW), ip(ADDR6_S)].concat();
+    let mut tcp = Vec::new();
+    ports.iter().for_each(|p| tcp.extend(p.to_be_bytes()));
+    [seq, ack].iter().for_each(|n| tcp.extend(n.to_be_bytes()));
+    tcp.extend([5 << 4, flags, 0xff, 0xff, 0, 0, 0, 0]);
+    tcp.extend(data);
+    let mut pseudo = [&addrs[..], &(tcp.len() as u32).to_be_bytes(), &[0, 0, 0, 6]].concat();
+    pseudo.extend(&tcp);
+    let mut sum: u32 = pseudo
+        .chunks(2)
+        .map(|c| u32::from(c[0]) << 8 | u32::from(*c.get(1).unwrap_or(&0)))
+        .sum();
+    while sum > 0xffff {
+        sum = (sum & 0xffff) + (sum >> 16);
+    }
+    tcp[16..18].copy_from_slice(&(!(sum as u16)).to_be_bytes());
+
+    let next = |i: usize| if i == options { 6 } else { 60 };
+    let mut f = [&mac[..], &[2, 0, 0, 0, 0, 9, 0x86, 0xdd, 0x60, 0, 0, 0]].concat();
+    f.extend(((8 * options + tcp.len()) as u16).to_be_bytes());
+    f.extend([next(0), 64]);
+    f.extend(&addrs);
+    for i in 0..options {
+        f.extend([next(i + 1), 0, 1, 4, 0, 0, 0, 0]);
+    }
+    f.extend(&tcp);
+    f
+}
+
+/// Waits for the SYN and ACK of the server. Returns its sequence number.
+fn syn_ack(wire: &File, [client, server]: [u16; 2]) -> Option<u32> {
+    let end = Instant::now() + Duration::from_millis(500);
+    let ports = [server.to_be_bytes(), client.to_be_bytes()].concat();
+    let mut f = [0u8; 65536];
+    loop {
+        let left = end.saturating_duration_since(Instant::now()).as_millis() as i32;
+        let mut p = libc::pollfd {
+            fd: wire.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: one valid pollfd.
+        if unsafe { libc::poll(&mut p, 1, left) } != 1 {
+            return None;
+        }
+        let mut r = wire;
+        let n = r.read(&mut f).expect("frame");
+        if n >= 74 && f[12..14] == [0x86, 0xdd] && f[54..58] == ports && f[67] == SYN | ACK {
+            return Some(u32::from_be_bytes(f[58..62].try_into().expect("4 bytes")));
+        }
+    }
+}
+
+/// A client can put more IPv6 extension headers before TCP than the program reads. A strict server gets
+/// no such segment: not as the start of a connection, and not later.
+fn guard_unparsed(env: &mut Env) -> T {
+    sh(&format!(
+        "ip -n {NS_S} neigh replace {ADDR6_RAW} lladdr 02:00:00:00:00:09 dev {IF_S} nud permanent"
+    ))?;
+    let o = Command::new("ip")
+        .args(["-n", NS_S, "-br", "link", "show", "dev", IF_S])
+        .output()
+        .map_err(|e| e.to_string())?;
+    let o = String::from_utf8_lossy(&o.stdout);
+    let mac = o.split_whitespace().nth(2).ok_or("no MAC address")?;
+    let mac: Vec<u8> = mac
+        .split(':')
+        .map(|b| u8::from_str_radix(b, 16).map_err(|e| e.to_string()))
+        .collect::<Result<_, _>>()?;
+    let mac: [u8; 6] = mac.try_into().map_err(|_| "no MAC address")?;
+    let p = port();
+    let l = listen(NS_S, ADDR6_S, p);
+    let mut wire = in_ns(NS_C, packet_socket).join().expect("packet socket");
+    let mut send = |port: u16, nums: [u32; 2], flags: u8, options: usize, data: &[u8]| {
+        let f = tcp6_frame(mac, [port, p], nums, flags, options, data);
+        wire.write_all(&f).expect("send");
+        (flags == SYN).then(|| syn_ack(&wire, [port, p])).flatten()
+    };
+    let receive = |s: &mut TcpStream| {
+        let mut b = [0; 8];
+        s.set_read_timeout(Some(Duration::from_millis(300)))
+            .expect("timeout");
+        s.read(&mut b).map(|n| b[..n].to_vec()).ok()
+    };
+
+    for guarded in [false, true] {
+        let mut run = || {
+            let first = 1001 + 2 * u16::from(guarded);
+            eq!(send(first, [1, 0], SYN, 5, b"").is_none(), guarded);
+            let c = first + 1;
+            let isn = send(c, [1, 0], SYN, 4, b"").ok_or("no answer to the SYN")?;
+            let nums = [2, isn.wrapping_add(1)];
+            send(c, nums, ACK, 4, b"");
+            let (mut s, _) = l.accept().map_err(|e| e.to_string())?;
+            send(c, nums, ACK, 5, b"many");
+            eq!(receive(&mut s), (!guarded).then(|| b"many".to_vec()));
+            send(
+                c,
+                [nums[0] + 4 * u32::from(!guarded), nums[1]],
+                ACK,
+                4,
+                b"few",
+            );
+            eq!(receive(&mut s), Some(b"few".to_vec()));
+            Ok(())
+        };
+        if guarded {
+            strict(env, |_| run())?;
+        } else {
+            run()?;
+        }
+    }
+    Ok(())
+}
+
 /// A strict server that does not speak TLS is not affected and causes no event.
 fn guard_plaintext(env: &mut Env) -> T {
     strict(env, |env| {
@@ -2423,6 +2552,7 @@ fn main() {
         ("guard/half_closed", guard_half_closed),
         ("guard/multipath", guard_multipath),
         ("guard/plaintext", guard_plaintext),
+        ("guard/unparsed", guard_unparsed),
         ("tcp/hello_on_listener", hello_on_listener),
         ("tcp/hello_after_listener", hello_after_listener),
         ("tls13/starttls_preamble", starttls_preamble),

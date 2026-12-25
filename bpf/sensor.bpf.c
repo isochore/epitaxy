@@ -884,6 +884,21 @@ static __always_inline int ep_listener(struct __sk_buff *skb, struct bpf_sock *s
 	return !ep_joins_multipath(skb, p);
 }
 
+/* The guard cannot follow a segment that ep_parse() does not reach. The client selects the headers,
+ * so a server that is, or can become, guarded does not get the segment. */
+static __always_inline int ep_drop_unparsed(struct __sk_buff *skb, struct bpf_sock *sk)
+{
+	struct epitaxy_conn *conn = bpf_sk_storage_get(&conn_store, sk, 0, 0);
+	__u64 cg;
+
+	if (conn)
+		return conn->guard != EPITAXY_GUARD_OFF;
+	if (sk->state != BPF_TCP_LISTEN)
+		return 0;
+	cg = bpf_skb_cgroup_id(skb);
+	return bpf_map_lookup_elem(&strict_cgroups, &cg) && !bpf_map_lookup_elem(&cgroup_skip, &cg);
+}
+
 static __always_inline int ep_skb(struct __sk_buff *skb, __u8 egress)
 {
 	struct epitaxy_conn *conn;
@@ -909,7 +924,7 @@ static __always_inline int ep_skb(struct __sk_buff *skb, __u8 egress)
 	__builtin_memset(&p, 0, sizeof(p));
 	p.egress = egress;
 	if (ep_parse(skb, &p, &proto))
-		return 1;
+		return egress || sk->protocol != IPPROTO_TCP || !ep_drop_unparsed(skb, sk);
 	p.cookie = bpf_get_socket_cookie(skb);
 	if (proto == IPPROTO_UDP) {
 		cg = bpf_skb_cgroup_id(skb);
