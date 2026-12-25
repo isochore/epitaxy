@@ -112,11 +112,14 @@ fn path_mtu(mtu: u32) -> T {
     ))
 }
 
-fn drop_icmp_errors() -> T {
+/// The router drops large packets and does not say so. The errors stop first: a connection of the
+/// case before can still send again, and one error would teach the client the path MTU.
+fn black_hole() -> T {
     router(
         "nft 'add table inet f; add chain inet f o { type filter hook output priority 0; }; \
          add rule inet f o icmp type destination-unreachable drop'",
-    )
+    )?;
+    path_mtu(PATH_MTU)
 }
 
 fn netem(args: &str) -> T {
@@ -291,8 +294,7 @@ fn pmtu_icmp(n: &Node, s: &Server) -> T {
 /// Classical callers work and the hybrid ClientHello disappears. A server sees no ClientHello and
 /// so no handshake, but the evidence must stop a rollout.
 fn black_hole_client_hello(n: &Node, s: &Server) -> T {
-    path_mtu(PATH_MTU)?;
-    drop_icmp_errors()?;
+    black_hole()?;
     let (ok, fail) = n.clients(s, 20, &["-classical"])?;
     check!((ok, fail) == (20, 0), "classical: {ok} ok, {fail} failed");
     let e = n.wait_evidence(s, |e| e.handshakes >= 20)?;
@@ -316,8 +318,7 @@ fn black_hole_client_hello(n: &Node, s: &Server) -> T {
 
 /// The large server flight disappears after a small ClientHello.
 fn black_hole_server_flight(n: &Node, s: &Server) -> T {
-    path_mtu(PATH_MTU)?;
-    drop_icmp_errors()?;
+    black_hole()?;
     let (ok, fail) = n.clients(s, 1, &["-classical"])?;
     check!((ok, fail) == (0, 1), "{ok} ok, {fail} failed");
     let e = n.wait_evidence(s, |e| e.handshakes >= 1)?;
