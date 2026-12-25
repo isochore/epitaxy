@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 apiVersion: v2
 name: epitaxy
-description: Finds the clients that still need classical TLS, and enforces post-quantum TLS on Kubernetes. Live crypto inventory, evidence before enforcement, and canary rollout of ML-DSA certificates and hybrid groups.
+description: Alpha software. Finds the clients that still need classical TLS, and enforces post-quantum TLS on Kubernetes. Live crypto inventory, evidence before enforcement, and canary rollout of ML-DSA certificates and hybrid groups.
 type: application
 version: 0.1.0
 appVersion: 0.1.0

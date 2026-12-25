@@ -22,7 +22,7 @@ The chart `charts/epitaxy` takes these values. `values.schema.json` rejects unkn
 
 | Key | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `image.registry` | string | `"ghcr.io/isochore"` |  |
+| `image.registry` | string | `"ghcr.io/isochore"` | No images are published here yet. Set the registry that you push your own build to. |
 | `image.tag` | string | `""` | The tag of every image. Empty uses appVersion. A component digest takes precedence. |
 | `image.pullPolicy` | string: Always, IfNotPresent, Never | `"IfNotPresent"` |  |
 
@@ -101,7 +101,7 @@ The chart `charts/epitaxy` takes these values. `values.schema.json` rejects unkn
 | `engine.repository` | string | `"epitaxy-cbom-engine"` |  |
 | `engine.digest` | string | `""` |  |
 | `engine.replicas` | integer | `2` | One replica leads; the others take over when it stops. |
-| `engine.resources` | object | `{"limits":{"memory":"1Gi"},"requests":{"cpu":"100m","memory":"128Mi"}}` | The model takes 490 MiB at its caps of 10,000 workloads and 200,000 edges. |
+| `engine.resources` | object | `{"limits":{"memory":"1Gi"},"requests":{"cpu":"100m","memory":"128Mi"}}` | A test keeps the model below 512 MiB at its caps of 10,000 workloads and 200,000 edges. |
 | `engine.nodeSelector` | object | `{}` |  |
 | `engine.tolerations` | array | `[]` |  |
 | `engine.extraArgs` | array | `[]` |  |
@@ -126,7 +126,7 @@ The chart `charts/epitaxy` takes these values. `values.schema.json` rejects unkn
 | :--- | :--- | :--- | :--- |
 | `probe.repository` | string | `"epitaxy-probe"` |  |
 | `probe.digest` | string | `""` |  |
-| `probe.resources` | object | `{"limits":{"memory":"512Mi"},"requests":{"cpu":"50m","memory":"128Mi"}}` | 117 MiB and 5 percent of a core at 3,900 connections per second. The limit also covers the 32 MiB of ring buffers and 100 MiB of telemetry that the probe keeps while the engine is away. |
+| `probe.resources` | object | `{"limits":{"memory":"512Mi"},"requests":{"cpu":"50m","memory":"128Mi"}}` | On one Linux 7.0 arm64 VM: 83 MiB and 1.2 percent of a core at 1,000 TLS handshakes per second, and 141 MiB with 10,000 open handshakes. The limit also covers the 32 MiB of ring buffers and 100 MiB of telemetry that the probe keeps while the engine is away. |
 | `probe.nodeSelector` | object | `{}` |  |
 | `probe.tolerations` | array | `[{"operator":"Exists"}]` |  |
 | `probe.extraArgs` | array | `[]` |  |

@@ -3,7 +3,7 @@ Epitaxy {{ .Chart.AppVersion }} runs in namespace {{ .Release.Namespace }}.
 {{ if .Values.inventoryOnly -}}
 This is the inventory only: no policies, no credential agent and no LiveCBOM API.
 
-Look at the inventory after the first TLS connections. The probe reports every 30 seconds:
+Look at the inventory about one minute after the first TLS connections:
 
   kubectl get workloadcryptosummaries -A
 
