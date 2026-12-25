@@ -49,7 +49,7 @@ The bound has two effects that you can observe:
 - A trip means that a difference exists. The absence of a trip does not prove that no difference exists; it can also mean too little traffic. For this reason, a step needs `minCanarySampleHandshakes` before it can pass.
 
 A trip does not need `minCanarySampleHandshakes`. With fewer handshakes, the breaker trips when the canary has at least 5 failures and the difference is clear with a stricter confidence.
-A canary that fails every handshake therefore stops after 5 to 10 failures, also in a service with little traffic. A canary with fewer than 5 handshakes in `breakerWindow` never trips. Raise `breakerWindow` for such a service.
+In a step of at most 50 percent, a canary that fails every handshake therefore stops after 5 to 7 failures when the baseline has no failures. In a step of 98 percent, the baseline has few handshakes, and the canary can need more than 20 failures. A canary with fewer than 5 handshakes in `breakerWindow` never trips this breaker. Raise `breakerWindow` for such a service.
 
 An example with the default excess of 30 basis points (0.3 percent), cohorts of equal size and a baseline without failures: a canary with 500 handshakes trips at 6 failures (1.2 percent), and a canary with 50,000 handshakes trips at 171 failures (0.34 percent).
 
@@ -67,7 +67,7 @@ An HTTP error does not count. A handshake that the kernel guard blocked does not
 
 A limit for each client prefix protects the statistics. One broken client that connects 1,000 times per second gives at most 50 handshakes and 5 failures per second and node.
 A QUIC server without Retry does not verify the address of a client, so an attacker can forge it. All QUIC handshakes of such a server therefore share the limit of one prefix on each node. To give each QUIC client prefix its own limit, enable QUIC Retry in the server.
-The limit does not prevent an attack. With the default values, failures from one prefix can stop the rollout of a service with up to 1,000 handshakes per second. The result is the safe state, and you decide when the rollout continues. See the [threat table](security-model.md#threats).
+The limit does not prevent an attack. In the attack test with the default values, failures from one prefix stop the rollout of a service with 1,000 handshakes per second. In the step of 5 percent, one prefix is also sufficient at 10,000 handshakes per second. The attacker in this test sends to one node, and the limit applies to each node. The result is the safe state, and you decide when the rollout continues. See the [threat table](security-model.md#threats).
 
 A service with little traffic is more sensitive. Five failures from one client can stop a step that has no other canary traffic. It is also sensitive to scanners at the last step. Use a last step below 98 for it, so that the baseline shows the same failures.
 

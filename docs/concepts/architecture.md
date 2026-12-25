@@ -73,9 +73,10 @@ Three loops use this picture.
 | kube-apiserver | Operator | 9443, 9444 | Webhooks, and a canary endpoint for certificate rotation |
 | Engine, API server | OCI registry | HTTPS | CBOM documents and attestations |
 
-Every connection over the network uses TLS 1.3 with `X25519MLKEM768`.
+The connections to the engine and to the operator on the ports 8443 and 4317 use TLS 1.3 with `X25519MLKEM768` only.
+The connections from the kube-apiserver and to the registry use the TLS version and the group that both sides support.
 A cert-manager CA issuer in `epitaxy-system` signs the certificates.
-A caller authenticates with a bound service account token whose audience names the receiver. A token for the engine is thus useless at the operator.
+A probe, an agent or the operator authenticates with a bound service account token whose audience names the receiver. A token for the engine is thus useless at the operator.
 The receiver checks the token with a TokenReview. For a probe or an agent, it also checks that the reported pods run on the node of the caller.
 
 The chart installs NetworkPolicies for these connections. The ports that you must open for your registry, your collector and Prometheus are in the [installation guide](../getting-started/installation.md#network-policies).
@@ -118,3 +119,10 @@ Kubernetes objects of the rollout, for example the canary Deployment and the rou
 | Gateway API v1.4, Envoy Gateway v1.10, Envoy 1.40 | Epitaxy patches the listener through `EnvoyPatchPolicy` and delivers keys through an SDS reference. |
 | cert-manager v1.22 | It signs all certificates. The gate `MLDSAPrivateKeys` gives it ML-DSA keys. An inventory-only installation does not need it. |
 | On GKE: Standard clusters | Autopilot does not permit the privileges. With Dataplane V2, the programs of the probe run next to those of Cilium, but Google does not support custom eBPF programs there. |
+
+### Tested platforms
+
+Epitaxy has no release yet, and its API version is `v1alpha1`.
+The end-to-end suites run in kind clusters with Kubernetes 1.37. The suite for `inventoryOnly` also runs with 1.33. No suite runs with 1.36.
+The suites for the eBPF programs run in a Linux virtual machine on arm64, with the kernels 5.15, 6.1, 6.6, 6.12, 6.18 and 7.2.
+The suites use Envoy Gateway v1.10.1, Envoy 1.40.2 and cert-manager v1.22.0.

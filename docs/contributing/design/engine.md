@@ -19,7 +19,7 @@ A posture is a security statement, and each input can come from a compromised no
 - Each stream ends after 15 minutes, so the engine checks each token again.
 - Size, rate and count limits are in `grpc.rs` and `model.rs`. A full table rejects new entries and keeps the old ones. `memory_of_a_hostile_node` measures the largest effect of one node.
 
-All internal gRPC connections use TLS 1.3 with `X25519MLKEM768` only. Epitaxy has no classical fallback in its own traffic, and its components are part of the inventory.
+All internal gRPC connections use TLS 1.3 with `X25519MLKEM768` only. These connections have no classical fallback, and the components of Epitaxy are part of the inventory.
 
 ## Resolution of a peer
 

@@ -1,5 +1,7 @@
 # Releases
 
+Epitaxy has no release yet.
+
 A tag `vMAJOR.MINOR.PATCH`, with an optional `-PRERELEASE` suffix, starts
 `.github/workflows/release.yaml`. It runs `make e2e`, then `release-build.yaml`:
 

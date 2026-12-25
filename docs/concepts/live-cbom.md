@@ -1,6 +1,6 @@
 # Live CBOM
 
-This page explains the inventory of Epitaxy: what a cryptography bill of materials (CBOM) contains, when it changes, and why you can trust a document that you read.
+This page explains the inventory of Epitaxy: what a cryptography bill of materials (CBOM) contains, when it changes, and how the API server checks a document that you read.
 
 ## Two views of one workload
 

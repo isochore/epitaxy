@@ -25,6 +25,8 @@ The time that Envoy Gateway needs to program a rollback is not part of the last 
 ## Measured values
 
 `test/bench/results.json` has the complete results. They come from one Apple silicon host: a Linux 7.0 arm64 virtual machine with 8 CPUs, and a Linux 6.6 KVM guest with 2 CPUs in it for the kernel programs. No measurement on a physical server exists.
+The values are from 2026-12-23. The kernel programs changed after that, and these changes are not measured.
+The engine memory is not in the file. `make test-cbom-memory` prints it, and fails above 512 MiB.
 
 | Path | Measured | Target met |
 | :--- | :--- | :--- |
@@ -41,7 +43,7 @@ The time that Envoy Gateway needs to program a rollback is not part of the last 
 The probe sends the outcome of a connection to its agent queue 151 ms after the kernel decides it, and after 199 ms at p99. The instance of the next section gave these values. This time is one poll and one wait of 100 ms for the last chunks.
 It comes before the trip of the local fuse, so the 48 ms in the table do not contain it.
 
-The effect of the probe on a Go server and client is small, and the noise of the shared host is large. The interval has a confidence of 96 percent.
+The table gives the effect of the probe on a Go server and client. The noise of the shared host is large. The interval has a confidence of 96 percent, and only the interval of the p99 latency does not contain zero.
 
 | Value | Median change | Interval |
 | :--- | :--- | :--- |

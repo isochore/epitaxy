@@ -3,6 +3,8 @@
 This page tells you which privileges each component has, what an attacker gains from each one, and which attacks Epitaxy does and does not stop.
 Give it to the person who approves the installation.
 
+Epitaxy has no release yet, and its API version is `v1alpha1`. The test suites run in kind clusters and in a Linux virtual machine on arm64.
+
 ## Trust boundaries
 
 - The network is not trusted. All handshake data is attacker input. The kernel programs and the parsers have fixed limits.
@@ -62,7 +64,13 @@ A policy in a namespace without an entry gets `TargetResolved=False` with the re
 
 ## Connections between the components
 
-All connections use TLS 1.3 with `X25519MLKEM768`, and certificates from a CA that the chart creates for this purpose.
+The gRPC connections between the components and the access log stream of Envoy use TLS 1.3 with `X25519MLKEM768` only. Their certificates come from a CA that the chart creates for this purpose.
+The other connections have no such minimum:
+
+- The kube-apiserver and the servers for webhooks and `LiveCBOM` use the group that both sides support.
+- The registry and the OTLP collector select from the groups that Epitaxy offers. With an `http://` endpoint, the metrics go to the collector without encryption.
+- The `/metrics` endpoints use HTTP without encryption.
+
 With `inventoryOnly`, a hook Job of the chart creates this CA and the certificate of the engine, and then discards the key of the CA. The key of the engine is in the Secret `epitaxy-cbom-engine-tls`, and not in the Helm release. The probe mounts a ConfigMap with the CA only.
 A caller authenticates with a service account token of 1 hour lifetime. The audience names one receiver, so a stolen token does not work at another receiver. Envoy uses a client certificate in place of a token.
 For an agent, the operator answers a signing request only when:
@@ -97,8 +105,8 @@ When tenants need their own `EnvoyProxy`, set `provider.kubernetes.deploy.type: 
 | Tokens signed with RS256 after TLS is migrated | Reports the token algorithm in the CBOM and in the signature level | Epitaxy does not change tokens |
 | A policy author publishes a CA for the clients of another namespace | The operator sets the namespace of the policy on each trust bundle, and the projections of Epitaxy select it | A client that selects bundles without this label trusts the CAs of all namespaces |
 | A flood of handshakes exhausts the probe | Fixed map sizes, a limit for each prefix, counters for lost data | Missing data in the inventory during the flood |
-| An attacker causes failures to stop a rollout | A limit for each prefix and second. QUIC handshakes without Retry share the limit of one prefix | One prefix can stop the rollout of a service with up to 1,000 handshakes per second. The result is the safe state: classical or hybrid service continues |
-| An attacker sends many good handshakes to hide failures | The same limit applies to good handshakes | A few prefixes can hide a small regression of a service with little traffic |
+| An attacker causes failures to stop a rollout | A limit for each prefix and second. QUIC handshakes without Retry share the limit of one prefix | In the attack test, one prefix stops the rollout of a service with 1,000 handshakes per second. In the step of 5 percent, it also does this at 10,000. The result is the safe state: classical or hybrid service continues |
+| An attacker sends many good handshakes to hide failures | The same limit applies to good handshakes | In the attack test, 1 to 13 prefixes hide a regression of 5 percent in a service with 100 handshakes per second. In the step of 98 percent, 2 prefixes that cause failures in the baseline are sufficient at 10,000 |
 | Webhooks or rules lock the cluster | Protected namespaces, `failurePolicy: Ignore`, a break-glass annotation, a canary endpoint before each certificate change | With `failurePolicy: Fail`, a stopped operator blocks some objects outside the protected namespaces |
 | A compromised node asks for certificates | Only for pods on this node, and not for mirror pods | The attacker already controls these pods |
 | A tenant gives a pod the labels of a Gateway proxy | A policy selects only pods of its own namespace and of the Envoy Gateway namespace | A person who can create pods in the Envoy Gateway namespace |

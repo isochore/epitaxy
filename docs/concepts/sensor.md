@@ -93,9 +93,9 @@ Read [Deep discovery](../guides/deep-discovery.md) before you turn it on.
 A policy with `downgradeProtection.mode: SocketReset` lets the sensor act. An installation with `inventoryOnly: true` has no policies, so its sensor only observes.
 For a protected pod, the programs read each ServerHello. They drop the packets from the client after that point when the selected group has no ML-KEM part, when a session resumes without a key exchange, or when the version is below TLS 1.3. The client waits, and then receives a reset.
 The guard does not compare the level of the group with the policy. With `minKeyExchangeQuantumLevel: 0`, it checks only the version.
-This takes about 0.8 seconds in a local network, and up to about 3 seconds on slow paths.
+The time depends on the retransmission timeout of the server. In the test between two network namespaces, the reset arrives in less than 3 seconds.
 
-The guard reads only what the server sends. A client cannot avoid it with split, reordered or invalid segments.
+The guard reads only what the server sends. In the tests, connections with split, reordered or invalid segments of the client stay blocked.
 When a server starts a ServerHello and the programs cannot read it to its end, the guard drops the connection too.
 The programs read at most four IPv6 extension headers. The guard drops a packet with more of them, also when it starts a connection.
 A connection without TLS passes, for example an HTTP health check on a different port of the pod.
