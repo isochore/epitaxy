@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause) */
 #pragma once
-#define EPITAXY_ABI_VERSION 2
+#define EPITAXY_ABI_VERSION 3
 
 enum epitaxy_event_kind { EPITAXY_EV_CONN_SUMMARY = 1, EPITAXY_EV_CAPTURE_CHUNK = 2, EPITAXY_EV_QUIC_DGRAM = 3 };
 enum epitaxy_outcome { EPITAXY_OUT_PENDING = 0, EPITAXY_OUT_OK = 1, EPITAXY_OUT_ABORT_CLIENT_ALERT = 2,
@@ -97,8 +97,19 @@ struct epitaxy_capture_chunk {        /* 2,080 bytes, ring buffer capture */
 	__u8  data[2048];
 };
 
-struct epitaxy_quic_key { __u64 sock_cookie; __u8 peer[16]; __u16 peer_port; __u8 family, _pad[5]; };  /* 32 bytes */
-struct epitaxy_quic_flow { __u64 first_ns; __u8 n_init[2], done[2], retry_seen, vn_seen, _pad[2]; };   /* 16 bytes; index 0 ingress */
+/* Not the socket cookie: a server can receive and send the packets of a connection on different sockets. */
+struct epitaxy_quic_key { __u64 cgroup_id; __u8 peer[16]; __u16 peer_port, local_port; __u8 family, _pad[3]; };  /* 32 bytes */
+
+struct epitaxy_quic_flow {            /* 40 bytes; index 0 ingress */
+	__u64 odcid[2];                   /* the first 8 bytes of the connection IDs that the client chose or got in a Retry */
+	__u64 scid[2];                    /* the same of the source connection ID of each direction */
+	__u8  n_init[2], done[2];
+	__u8  new_dcid;                   /* after a Retry or a version negotiation: the next Initial can have a new ID */
+	__u8  _pad[3];
+};
+enum epitaxy_quic_start { EPITAXY_QUIC_START_NONE = 0,
+	EPITAXY_QUIC_START_NEW,           /* the datagram created the flow */
+	EPITAXY_QUIC_START_REUSE };       /* a new connection replaced an earlier one with the same addresses and ports */
 
 struct epitaxy_quic_dgram {           /* 1,616 bytes, ring buffer quic */
 	struct epitaxy_hdr hdr;
@@ -107,7 +118,7 @@ struct epitaxy_quic_dgram {           /* 1,616 bytes, ring buffer quic */
 	__u8  local_addr[16];
 	__u32 version;
 	__u16 dgram_len, copied_len, gso_size, local_port;  /* copied_len: min(dgram_len, 1500), 0 for SHORT */
-	__u8  dir, pkt_type, _pad[2];     /* dir: 0 ingress, 1 egress; pkt_type: enum epitaxy_quic_pkt */
+	__u8  dir, pkt_type, start, _pad; /* dir: 0 ingress, 1 egress; pkt_type, start: enum epitaxy_quic_pkt, _start */
 	__u8  data[1536];
 };
 
@@ -117,5 +128,5 @@ struct epitaxy_strict_sock { __u64 cgroup_id; struct epitaxy_strict min; };  /* 
 _Static_assert(sizeof(struct epitaxy_hdr) == 8 && sizeof(struct epitaxy_dir_cursor) == 36, "abi");
 _Static_assert(sizeof(struct epitaxy_sh_parser) == 52 && sizeof(struct epitaxy_conn) == 176, "abi");
 _Static_assert(sizeof(struct epitaxy_conn_summary) == 112 && sizeof(struct epitaxy_capture_chunk) == 2080, "abi");
-_Static_assert(sizeof(struct epitaxy_quic_key) == 32 && sizeof(struct epitaxy_quic_flow) == 16, "abi");
+_Static_assert(sizeof(struct epitaxy_quic_key) == 32 && sizeof(struct epitaxy_quic_flow) == 40, "abi");
 _Static_assert(sizeof(struct epitaxy_quic_dgram) == 1616 && sizeof(struct epitaxy_strict) == 8, "abi");

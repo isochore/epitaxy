@@ -42,7 +42,7 @@ func main() {
 	flag.StringVar(&o.addr, "addr", "", "listen or dial address")
 	flag.IntVar(&o.version, "version", 1, "QUIC version: 1 or 2")
 	flag.BoolVar(&o.retry, "retry", false, "QUIC server: send Retry to every new client")
-	flag.StringVar(&o.src, "src", "", "tls-client: source IP address")
+	flag.StringVar(&o.src, "src", "", "tls-client: source IP address; quic-client: source address and port")
 	flag.StringVar(&o.cert, "cert", "", "server certificate (PEM)")
 	flag.StringVar(&o.key, "key", "", "server key (PEM)")
 	flag.StringVar(&o.ca, "ca", "", "client trust (PEM)")
@@ -333,7 +333,21 @@ func quicDial(o opts) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	c, err := quic.DialAddr(ctx, o.addr, cfg, quicConfig(o))
+	to, err := net.ResolveUDPAddr("udp", o.addr)
+	if err != nil {
+		return err
+	}
+	from := &net.UDPAddr{}
+	if o.src != "" {
+		if from, err = net.ResolveUDPAddr("udp", o.src); err != nil {
+			return err
+		}
+	}
+	uc, err := net.ListenUDP("udp", from)
+	if err != nil {
+		return err
+	}
+	c, err := quic.Dial(ctx, uc, to, cfg, quicConfig(o))
 	if err != nil {
 		return err
 	}

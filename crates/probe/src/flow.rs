@@ -61,6 +61,8 @@ pub mod kabi {
     pub const F_CAPTURE_TRUNC: u32 = 1 << 15;
     pub const CHUNK_TRUNCATED: u8 = 0x02;
     pub const QUIC_SHORT: u8 = 4;
+    pub const QUIC_START_NONE: u8 = 0;
+    pub const QUIC_START_REUSE: u8 = 2;
 }
 
 /// The kernel outcome is an abort.
@@ -109,6 +111,8 @@ pub struct Datagram<'a> {
     /// 0 ingress, 1 egress.
     pub dir: u8,
     pub pkt_type: u8,
+    /// `enum epitaxy_quic_start`.
+    pub start: u8,
     pub data: &'a [u8],
 }
 
@@ -290,7 +294,7 @@ pub struct Pipeline {
     tcp_order: VecDeque<u64>,
     capture_bytes: usize,
     /// Leaves at the next tick.
-    lost_heads: Vec<Observation>,
+    ready: Vec<Observation>,
     quic: HashMap<QuicKey, Quic>,
     quic_order: VecDeque<QuicKey>,
     quic_bytes: usize,
@@ -304,7 +308,7 @@ impl Pipeline {
             tcp: HashMap::new(),
             tcp_order: VecDeque::new(),
             capture_bytes: 0,
-            lost_heads: Vec::new(),
+            ready: Vec::new(),
             quic: HashMap::new(),
             quic_order: VecDeque::new(),
             quic_bytes: 0,
@@ -351,7 +355,7 @@ impl Pipeline {
     pub fn summary(&mut self, s: Summary, now: Instant) {
         // The connection can still start, with the same cookie, when its first segment arrives.
         if s.flags & kabi::F_HEAD_LOST != 0 {
-            self.lost_heads.extend(tcp_observation(&s, &Tcp::new(now)));
+            self.ready.extend(tcp_observation(&s, &Tcp::new(now)));
             return;
         }
         self.tcp_entry(s.cookie, now).summary = Some((s, now));
@@ -383,6 +387,13 @@ impl Pipeline {
             local: d.local,
             peer: d.peer,
         };
+        if d.start == kabi::QUIC_START_REUSE {
+            self.end_quic(&key);
+        }
+        // The rest of a connection that has its result already.
+        if d.start == kabi::QUIC_START_NONE && !self.quic.contains_key(&key) {
+            return;
+        }
         while (self.quic.len() >= MAX_QUIC_FLOWS && !self.quic.contains_key(&key))
             || self.quic_bytes + d.data.len() > MAX_QUIC_BYTES
         {
@@ -418,6 +429,15 @@ impl Pipeline {
         q.dirty = true;
     }
 
+    /// The peer used its port again: the earlier connection gets the result of its expiry now.
+    fn end_quic(&mut self, key: &QuicKey) {
+        if let Some(q) = self.quic.remove(key) {
+            self.quic_bytes -= q.bytes;
+            let r = q.flow.poll(q.first_ns + wire::quic::EXPIRY_NS);
+            self.ready.extend(r.and_then(|r| quic_observation(key, r)));
+        }
+    }
+
     fn evict_quic(&mut self) -> bool {
         while let Some(k) = self.quic_order.pop_front() {
             if let Some(q) = self.quic.remove(&k) {
@@ -435,7 +455,7 @@ impl Pipeline {
 
     /// Emits the observations whose outcome is final at `now`.
     pub fn tick(&mut self, now: Instant, out: &mut Vec<Observation>) {
-        out.append(&mut self.lost_heads);
+        out.append(&mut self.ready);
         let done: Vec<u64> = self
             .tcp
             .iter()
@@ -458,7 +478,7 @@ impl Pipeline {
         self.compact();
 
         let ns = self.ns(now);
-        let ready: Vec<(QuicKey, wire::QuicResult)> = self
+        let done: Vec<(QuicKey, wire::QuicResult)> = self
             .quic
             .iter_mut()
             .filter(|(_, q)| q.dirty || ns.saturating_sub(q.first_ns) >= wire::quic::EXPIRY_NS)
@@ -467,7 +487,7 @@ impl Pipeline {
                 q.flow.poll(ns).map(|r| (*k, r))
             })
             .collect();
-        for (k, r) in ready {
+        for (k, r) in done {
             if let Some(q) = self.quic.remove(&k) {
                 self.quic_bytes -= q.bytes;
                 out.extend(quic_observation(&k, r));
@@ -859,7 +879,11 @@ mod tests {
     }
 
     fn quic(p: &mut Pipeline, name: &str, client_egress: bool, now: Instant) {
-        for (dir, b) in load(name) {
+        quic_from(p, name, client_egress, 1, now);
+    }
+
+    fn quic_from(p: &mut Pipeline, name: &str, client_egress: bool, start: u8, now: Instant) {
+        for (i, (dir, b)) in load(name).into_iter().enumerate() {
             let egress = (dir == 0) == client_egress;
             p.datagram(
                 &Datagram {
@@ -872,6 +896,7 @@ mod tests {
                     } else {
                         0
                     },
+                    start: if i == 0 { start } else { kabi::QUIC_START_NONE },
                     data: &b,
                 },
                 now,
@@ -915,6 +940,44 @@ mod tests {
             (out[0].outcome, out[0].quic_version),
             (Outcome::Ok, wire::quic::VERSION_2)
         );
+    }
+
+    #[test]
+    fn quic_connections_on_one_client_port_count_separately() {
+        let t0 = Instant::now();
+        let mut p = Pipeline::new(t0);
+        let datagram = |p: &mut Pipeline, pkt_type, start, data: &[u8]| {
+            let d = Datagram {
+                cgroup_id: 3,
+                local: "10.0.0.5:443".parse().unwrap(),
+                peer: "198.51.100.7:4433".parse().unwrap(),
+                dir: 0,
+                pkt_type,
+                start,
+                data,
+            };
+            p.datagram(&d, t0);
+        };
+        // The first client sends its ClientHello and stops.
+        let hello = &load("quic-v1-retry.bin")[0].1;
+        datagram(&mut p, 0, 1, hello);
+        quic_from(&mut p, "quic-v2.bin", false, kabi::QUIC_START_REUSE, t0);
+        // A late packet after the result is not a connection.
+        let mut out = drain(&mut p, t0);
+        datagram(&mut p, kabi::QUIC_SHORT, kabi::QUIC_START_NONE, &[]);
+        out.extend(drain(
+            &mut p,
+            t0 + Duration::from_nanos(wire::quic::EXPIRY_NS),
+        ));
+        let got: Vec<_> = out.iter().map(|o| (o.role, o.outcome)).collect();
+        assert_eq!(
+            got,
+            [
+                (Role::Server, Outcome::AbortClose),
+                (Role::Server, Outcome::Ok)
+            ]
+        );
+        assert_eq!((p.len().1, p.quic_bytes), (0, 0));
     }
 
     #[test]
@@ -1036,6 +1099,7 @@ mod tests {
                     peer: SocketAddr::new("198.51.100.7".parse().unwrap(), port),
                     dir: 0,
                     pkt_type: 0,
+                    start: 1,
                     data: &initial,
                 },
                 t0,

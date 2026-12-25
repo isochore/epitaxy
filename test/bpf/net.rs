@@ -2310,6 +2310,8 @@ fn ssh_capture(env: &mut Env) -> T {
 fn quic_initial(version: u32, ty: u8, len: usize, tag: u8) -> Vec<u8> {
     let mut v = vec![0xc0 | (ty << 4)];
     v.extend_from_slice(&version.to_be_bytes());
+    // Two connection IDs of length 0.
+    v.extend_from_slice(&[0, 0]);
     v.resize(len, tag);
     v
 }
@@ -2426,14 +2428,14 @@ fn quic_sampling(env: &mut Env) -> T {
         client_tx
             .iter()
             .enumerate()
-            .all(|(i, q)| q.dgram_len == 1200 && q.copied_len == 1200 && q.data()[5] == i as u8)
+            .all(|(i, q)| q.dgram_len == 1200 && q.copied_len == 1200 && q.data()[7] == i as u8)
     );
     eq!(server_rx.len(), 8);
     check!(
         server_rx
             .iter()
             .enumerate()
-            .all(|(i, q)| q.dgram_len == 1200 && q.data()[5] == i as u8 && q.version == 1)
+            .all(|(i, q)| q.dgram_len == 1200 && q.data()[7] == i as u8 && q.version == 1)
     );
     println!(
         "     quic: ingress gso_size {:?}",

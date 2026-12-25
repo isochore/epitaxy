@@ -24,8 +24,8 @@ pub mod abi {
         epitaxy_conn_summary as ConnSummary, epitaxy_counter as Counter, epitaxy_dir as Dir,
         epitaxy_event_kind as EventKind, epitaxy_flag as Flag, epitaxy_outcome as Outcome,
         epitaxy_quic_dgram as QuicDatagram, epitaxy_quic_key as QuicKey,
-        epitaxy_quic_pkt as QuicPkt, epitaxy_role as Role, epitaxy_strict as Strict,
-        epitaxy_transport as Transport,
+        epitaxy_quic_pkt as QuicPkt, epitaxy_quic_start as QuicStart, epitaxy_role as Role,
+        epitaxy_strict as Strict, epitaxy_transport as Transport,
     };
 
     /// `EPITAXY_ABI_VERSION`. Pinned maps are reused only when it is unchanged.
@@ -39,7 +39,7 @@ pub mod abi {
     const _: () = assert!(size_of::<ConnSummary>() == 112);
     const _: () = assert!(size_of::<CaptureChunk>() == 2080);
     const _: () = assert!(size_of::<QuicKey>() == 32);
-    const _: () = assert!(size_of::<crate::skel::types::epitaxy_quic_flow>() == 16);
+    const _: () = assert!(size_of::<crate::skel::types::epitaxy_quic_flow>() == 40);
     const _: () = assert!(size_of::<QuicDatagram>() == 1616);
     const _: () = assert!(size_of::<Strict>() == 8);
 

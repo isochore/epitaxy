@@ -108,7 +108,7 @@ pub struct QuicResult {
     pub malformed_packets: u32,
 }
 
-/// The QUIC state of one flow (socket cookie, peer address and port).
+/// The QUIC state of one flow (cgroup, addresses and ports).
 ///
 /// Datagrams of both directions can arrive in any order. Packets that need a key not yet
 /// known wait, up to 32 KiB, until a client Initial gives the key. Keys come from at
