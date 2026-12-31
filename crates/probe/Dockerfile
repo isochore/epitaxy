@@ -7,7 +7,7 @@ FROM docker.io/library/ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a4
 RUN apt-get update && apt-get install -y --no-install-recommends libelf-dev && rm -rf /var/lib/apt/lists/* \
 	&& mkdir /libelf && cp /usr/lib/*-linux-gnu/libelf.a /libelf/
 
-FROM docker.io/library/rust:1.100.1-trixie@sha256:a3425cc9e3be1e8aca3742fa9d3e149779c8c53f444da067f6747d5d0d6af882 AS build
+FROM docker.io/library/rust:1.100.1-trixie@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f AS build
 # The image has the pinned toolchain; the variable keeps rustup from adding components.
 ENV RUSTUP_TOOLCHAIN=1.100.1
 # clang compiles the BPF object, libbpf builds against the libelf headers, and libbpf-cargo
